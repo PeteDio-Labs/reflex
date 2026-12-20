@@ -350,7 +350,8 @@ jobs:
           secrets: |
             kv/data/services/lab-agent-plane token | LAB_PLANE_TOKEN ;
             kv/data/services/lab-agent-search token | LAB_SEARCH_TOKEN ;
-            kv/data/services/hippocampus token_claude | LAB_HIPPOCAMPUS_TOKEN
+            kv/data/services/hippocampus token_claude | LAB_HIPPOCAMPUS_TOKEN ;
+            kv/data/services/hippocampus token_tidy | LAB_HIPPOCAMPUS_TIDY_TOKEN
 
       # The media assistant's tracerr token and Bazarr key (PET-869). Absent path allowed,
       # as above. The play refuses a deploy that would drop an installed token, so once
@@ -518,6 +519,7 @@ jobs:
               "lab_agent_search_token":     os.environ.get("LAB_SEARCH_TOKEN", ""),
               # .get for the same reason. Empty keeps the journal tools off (PET-1158, CHG-0005).
               "lab_agent_hippocampus_token": os.environ.get("LAB_HIPPOCAMPUS_TOKEN", ""),
+              "lab_agent_hippocampus_tidy_token": os.environ.get("LAB_HIPPOCAMPUS_TIDY_TOKEN", ""),
               # .get for the same reason. Empty keeps the media assistant off (PET-869).
               "lab_agent_mtrace_token":     os.environ.get("LAB_MTRACE_TOKEN", ""),
               "lab_agent_bazarr_key":       os.environ.get("LAB_BAZARR_KEY", ""),
