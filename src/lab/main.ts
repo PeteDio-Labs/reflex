@@ -30,6 +30,7 @@ import { bazarrFindTool, bazarrStatusTool, searchMissing } from './tools/bazarr.
 import { countLogsTool, queryLogsTool, traceRequestTool } from './tools/loki.js';
 import { whatChangedTool } from './tools/changes.js';
 import { alertTool, listPostsTool } from './tools/alerts.js';
+import { runHippocampusTidy } from './hippocampusTidy.js';
 import { catchUpTool, journalAppendTool, journalReadTool, noteReadTool, noteWriteTool, notesListTool } from './tools/hippocampus.js';
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
 import { glanceTool } from './tools/glance.js';
@@ -194,6 +195,26 @@ function scheduleDrift(): void {
   }, wait);
 }
 scheduleDrift();
+
+// The nightly Hippocampus tidy (CHG-0005). Needs the gateway: with no gateway there is no audited path, so it stays off and says so.
+if (cfg.hippocampusTidy && cfg.llmGateway) {
+  const tidyCfg = cfg.hippocampusTidy;
+  const gateway = cfg.llmGateway;
+  const runTidy = singleFlight(() => runHippocampusTidy({ baseUrl: tidyCfg.baseUrl, tidyToken: tidyCfg.tidyToken }, gateway));
+  const scheduleTidy = (): void => {
+    const wait = msUntil(tidyCfg.at, new Date());
+    log('hippocampus tidy scheduled', { at: `${tidyCfg.at}Z`, inMinutes: Math.round(wait / 60_000) });
+    setTimeout(() => {
+      runTidy()
+        .then((o) => log('hippocampus tidy', { ...o }))
+        .catch((err) => log('hippocampus tidy failed', { level: 'error', error: (err as Error).message }))
+        .finally(scheduleTidy);
+    }, wait);
+  };
+  scheduleTidy();
+} else if (cfg.hippocampusTidy) {
+  log('hippocampus tidy off: no llm gateway is configured, and the tidy only runs where every call is audited');
+}
 
 // The morning brief (PET-995). Checked each minute against the Eastern clock, so a clock change needs no
 // re-arm. `briefDate` is set before the run, so two runs never overlap and a sent brief is never sent twice.

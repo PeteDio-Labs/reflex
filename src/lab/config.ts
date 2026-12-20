@@ -70,6 +70,9 @@ const EnvSchema = z.object({
   // `claude` bearer of the Hippocampus service on LXC 253.
   LAB_HIPPOCAMPUS_URL: z.string().url().default('http://192.168.50.253:8530'),
   LAB_HIPPOCAMPUS_TOKEN: TOKEN.optional(),
+  // The nightly Hippocampus tidy (CHG-0005). It runs here so its model calls go through the gateway and show in its audit log.
+  LAB_HIPPOCAMPUS_TIDY_TOKEN: TOKEN.optional(),
+  LAB_HIPPOCAMPUS_TIDY_AT: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be HH:MM in UTC').default('08:15'),
   // ask_doctor: the read-only media-doctor process on 127.0.0.1. Offered only when the token is set.
   LAB_DOCTOR_URL: z.string().url().default('http://127.0.0.1:8241'),
   LAB_DOCTOR_TOKEN: TOKEN.optional(),
@@ -120,6 +123,8 @@ export interface LabConfig {
   ollama: { url: string; numCtx: number };
   /** petedio-llm, when both its URL and token are set. Null keeps Ollama direct. */
   llmGateway: { url: string; token: string } | null;
+  /** The nightly Hippocampus tidy; null leaves it off. */
+  hippocampusTidy: { baseUrl: string; tidyToken: string; at: string } | null;
   proxmox: { baseUrl: string; tokenId: string; tokenSecret: string; caPem: string };
   kuma: { baseUrl: string; slug: string };
   clones: { vault: string; iac: string; mediaIac: string };
@@ -241,6 +246,7 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
     plane: e.LAB_PLANE_TOKEN
       ? { baseUrl: e.LAB_PLANE_URL, workspace: e.LAB_PLANE_WORKSPACE, identifiers: e.LAB_PLANE_PROJECTS.split(','), token: e.LAB_PLANE_TOKEN }
       : null,
+    hippocampusTidy: e.LAB_HIPPOCAMPUS_TIDY_TOKEN ? { baseUrl: e.LAB_HIPPOCAMPUS_URL.replace(/\/$/, ''), tidyToken: e.LAB_HIPPOCAMPUS_TIDY_TOKEN, at: e.LAB_HIPPOCAMPUS_TIDY_AT } : null,
     hippocampus: e.LAB_HIPPOCAMPUS_TOKEN ? { baseUrl: e.LAB_HIPPOCAMPUS_URL.replace(/\/$/, ''), token: e.LAB_HIPPOCAMPUS_TOKEN } : null,
     doctor: e.LAB_DOCTOR_TOKEN ? { baseUrl: e.LAB_DOCTOR_URL.replace(/\/$/, ''), token: e.LAB_DOCTOR_TOKEN } : null,
     search: e.LAB_SEARCH_TOKEN ? { baseUrl: e.LAB_SEARCH_URL.replace(/\/$/, ''), token: e.LAB_SEARCH_TOKEN } : null,
