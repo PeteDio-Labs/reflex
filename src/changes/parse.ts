@@ -21,6 +21,8 @@ export interface ChangeEvent {
   pets: string[];
   url?: string;
   attributed?: string;
+  /** Whose idea the change was: pedro or claude. `none` is a solo PR; absent on events pushed before the field existed. */
+  ideaBy?: 'pedro' | 'claude' | 'none' | 'unknown';
 }
 
 const KINDS = new Set(['change.opened', 'change.closed', 'change.pr_merged']);
@@ -71,6 +73,7 @@ export function parseChange(line: string, now: number = Date.now()): ChangeEvent
     pets,
     url,
     attributed: typeof d.attributed === 'string' ? d.attributed.slice(0, 20) : undefined,
+    ideaBy: d.idea_by === 'pedro' || d.idea_by === 'claude' || d.idea_by === 'none' || d.idea_by === 'unknown' ? d.idea_by : undefined,
   };
 }
 
@@ -99,5 +102,6 @@ export function describeChange(e: ChangeEvent, now: number): string {
   const mins = Math.max(0, Math.round((now - Date.parse(e.at)) / 60_000));
   const ago = mins < 60 ? `${mins}m` : mins < 2880 ? `${Math.round(mins / 60)}h` : `${Math.round(mins / 1440)}d`;
   const what = e.kind === 'change.pr_merged' ? `${e.repo}#${e.pr}` : e.kind === 'change.opened' ? 'opened' : 'closed';
-  return `${ago} ago · ${e.changeId} ${what} · ${e.title}`.slice(0, 200);
+  const idea = e.ideaBy === 'pedro' || e.ideaBy === 'claude' ? ` · idea: ${e.ideaBy}` : '';
+  return `${ago} ago · ${e.changeId} ${what}${idea} · ${e.title}`.slice(0, 200);
 }
