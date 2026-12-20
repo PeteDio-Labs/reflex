@@ -30,6 +30,7 @@ const SYSTEM =
   'Never invent a fact, and never repeat a credential. Under 400 words.';
 
 const MAX_PROMPT_CHARS = 18_000;
+const READ_LIMIT = 500;
 const WRITTEN = /^Written (\d{4}-\d{2}-\d{2}T[0-9:.]+Z) from /m;
 
 async function api(cfg: TidyConfig, method: 'GET' | 'PUT', path: string, f: typeof fetch, body?: unknown): Promise<Response> {
@@ -56,6 +57,8 @@ export async function runHippocampusTidy(
 ): Promise<TidyOutcome> {
   const f = opts.fetch ?? fetch;
   const now = opts.now ?? (() => new Date());
+  // Taken before the read, so an entry written while the model runs is after the stamp and the next pass sees it.
+  const startedAt = now().toISOString();
 
   // The last digest says when the previous pass ran. A 404 means there has been none.
   const d = await api(cfg, 'GET', '/v1/digest', f);
@@ -65,7 +68,7 @@ export async function runHippocampusTidy(
     since = WRITTEN.exec(await d.text())?.[1] ?? null;
   }
 
-  const q = new URLSearchParams({ limit: '500' });
+  const q = new URLSearchParams({ limit: String(READ_LIMIT) });
   if (since) q.set('since', since);
   const j = await api(cfg, 'GET', `/v1/journal?${q}`, f);
   if (!j.ok) throw new Error(`hippocampus answered HTTP ${j.status} for the journal read`);
@@ -74,13 +77,27 @@ export async function runHippocampusTidy(
   const examined = Number(body.examined ?? body.entries.length);
   if (body.entries.length === 0) return { entries: 0, examined, wrote: false, reason: `no entries since ${since ?? 'the start'}` };
 
-  const lines = body.entries.map((e) => `- ${e.at} [${(e.tags ?? []).join(',')}] ${String(e.text).replace(/\s+/g, ' ')}`).join('\n').slice(0, MAX_PROMPT_CHARS);
+  // Take entries oldest first while they fit. When the prompt cap or the read limit stops short, the digest is stamped
+  // with the last entry it covers, so the next night continues from there and no entry is skipped for good.
+  const picked: string[] = [];
+  let used = 0;
+  let last = '';
+  for (const e of body.entries) {
+    const line = `- ${e.at} [${(e.tags ?? []).join(',')}] ${String(e.text).replace(/\s+/g, ' ')}`;
+    if (picked.length > 0 && used + line.length + 1 > MAX_PROMPT_CHARS) break;
+    picked.push(line.slice(0, MAX_PROMPT_CHARS));
+    used += line.length + 1;
+    last = e.at;
+  }
+  const partial = picked.length < body.entries.length || body.entries.length >= READ_LIMIT;
+  const lines = picked.join('\n');
   const text = (await gatewayAsk(gateway, { caller: 'hippocampus-tidy', provider: 'ollama', system: SYSTEM, prompt: `Journal entries:\n${lines}`, priority: 5, maxTokens: 1024 }, opts.timeoutMs ?? 120_000, f)).trim();
   if (!text) throw new Error('the gateway answered with no text, so no digest was written');
 
-  const digest = `# Digest\n\nWritten ${now().toISOString()} from ${body.entries.length} entries.\n\n${text}\n`;
+  const stamp = partial ? last : startedAt;
+  const digest = `# Digest\n\nWritten ${stamp} from ${picked.length} entries.\n\n${text}\n`;
   const put = await api(cfg, 'PUT', '/v1/digest', f, { text: digest });
-  if (put.status === 422) return { entries: body.entries.length, examined, wrote: false, reason: "the service refused the digest as credential-like, so nothing was written" };
+  if (put.status === 422) return { entries: picked.length, examined, wrote: false, reason: "the service refused the digest as credential-like, so nothing was written" };
   if (!put.ok) throw new Error(`hippocampus answered HTTP ${put.status} for the digest write`);
-  return { entries: body.entries.length, examined, wrote: true, reason: `${body.entries.length} entries` };
+  return { entries: picked.length, examined, wrote: true, reason: partial ? `${picked.length} of ${body.entries.length} entries, the rest wait for the next pass` : `${picked.length} entries` };
 }

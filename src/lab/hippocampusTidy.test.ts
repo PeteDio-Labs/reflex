@@ -52,4 +52,16 @@ describe('hippocampus tidy', () => {
     await expect(runHippocampusTidy(cfg, gw, { fetch: fake({ journal, ask: json({}, 502) }).f })).rejects.toThrow();
     await expect(runHippocampusTidy(cfg, gw, { fetch: fake({ digest: json({}, 403) }).f })).rejects.toThrow('refused the tidy token');
   });
+
+  it('stamps with the last covered entry when the prompt cap stops short, so nothing is skipped for good', async () => {
+    const big = 'x'.repeat(9_000);
+    const journal = { entries: [{ at: '2026-12-20T01:00:00.000Z', text: big }, { at: '2026-12-20T02:00:00.000Z', text: big }, { at: '2026-12-20T03:00:00.000Z', text: big }], examined: 3 };
+    const { f, seen } = fake({ journal });
+    const o = await runHippocampusTidy(cfg, gw, { fetch: f, now: () => new Date('2026-12-21T08:15:00Z') });
+    expect(o.wrote).toBe(true);
+    expect(o.entries).toBe(1);
+    expect(o.reason).toContain('1 of 3 entries');
+    const text = JSON.parse(seen.find((s) => s.method === 'PUT')!.body!).text as string;
+    expect(text).toContain('Written 2026-12-20T01:00:00.000Z from 1 entries.');
+  });
 });
