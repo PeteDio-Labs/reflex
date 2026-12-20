@@ -36,7 +36,7 @@ interface Entry {
   tags?: string[];
 }
 
-async function call(cfg: HippocampusConfig, method: 'GET' | 'POST', path: string, body?: unknown): Promise<Response> {
+async function call(cfg: HippocampusConfig, method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown): Promise<Response> {
   const url = new URL(path, cfg.baseUrl);
   const headers: Record<string, string> = { authorization: `Bearer ${cfg.token}` };
   if (body !== undefined) headers['content-type'] = 'application/json';
@@ -139,6 +139,70 @@ export function journalAppendTool(cfg: HippocampusConfig): LabTool {
       }
       if (!body.id) throw new LabToolError('hippocampus answered the append with no entry id, so the write is not confirmed');
       return { source: 'hippocampus POST /v1/journal', data: { id: body.id, at: body.at } };
+    },
+  };
+}
+
+// ---- Notes (PET-1165). Areas lab, claude and pedro hold notes Claude writes; proposals belongs to the tidy.
+// The `pedro` area is private: the service lets only the claude token read or write it, and this MCP is behind Access.
+// A note's text is returned to the caller and never logged or put in an error message.
+export const NOTE_AREAS = ['lab', 'claude', 'pedro'] as const;
+export const MAX_NOTE_CHARS = 20_000;
+const noteName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,60}$/);
+
+export function notesListTool(cfg: HippocampusConfig): LabTool {
+  const input = z.object({ area: z.enum(NOTE_AREAS) });
+  return {
+    name: 'notes_list',
+    description:
+      "List the note names in one area of Claude's notes on the Hippocampus box. Areas: lab (how the lab works), claude (how Claude works), pedro (private notes on Pedro, Claude sessions only).",
+    input,
+    async run({ area }: z.infer<typeof input>) {
+      const res = await call(cfg, 'GET', `/v1/notes/${area}`);
+      if (!res.ok) throw new LabToolError(`hippocampus answered HTTP ${res.status} for the ${area} note list`);
+      let body: { notes?: string[] };
+      try {
+        body = (await res.json()) as typeof body;
+      } catch {
+        throw new LabToolError('hippocampus answered with a note list that is not JSON');
+      }
+      if (!Array.isArray(body.notes)) throw new LabToolError('hippocampus answered with no notes field');
+      return { source: `${body.notes.length} notes in ${area} from hippocampus`, data: { area, notes: body.notes } };
+    },
+  };
+}
+
+export function noteReadTool(cfg: HippocampusConfig): LabTool {
+  const input = z.object({ area: z.enum(NOTE_AREAS), name: noteName });
+  return {
+    name: 'note_read',
+    description: 'Read one note from the Hippocampus box by area and name. An absent note is an error that says so.',
+    input,
+    async run({ area, name }: z.infer<typeof input>) {
+      const res = await call(cfg, 'GET', `/v1/notes/${area}/${name}`);
+      if (res.status === 404) throw new LabToolError(`no note ${area}/${name} on hippocampus`);
+      if (!res.ok) throw new LabToolError(`hippocampus answered HTTP ${res.status} for the note read`);
+      const text = await res.text();
+      return { source: `hippocampus note ${area}/${name}, ${text.length} characters`, data: { area, name, text: text.slice(0, MAX_NOTE_CHARS) } };
+    },
+  };
+}
+
+export function noteWriteTool(cfg: HippocampusConfig): LabTool {
+  const input = z.object({ area: z.enum(NOTE_AREAS), name: noteName, text: z.string().min(1).max(MAX_NOTE_CHARS) });
+  return {
+    name: 'note_write',
+    readOnly: false,
+    description:
+      'Write one note on the Hippocampus box, replacing the note of that name (the box keeps its history in git). ' +
+      'Never put a secret in it; the service refuses text that looks like one. Private facts about Pedro go in area pedro and nowhere else.',
+    input,
+    async run({ area, name, text }: z.infer<typeof input>) {
+      const res = await call(cfg, 'PUT', `/v1/notes/${area}/${name}`, { text });
+      if (res.status === 422) throw new LabToolError('hippocampus refused the note: it looks like it holds a secret. Remove it and write again');
+      if (res.status === 400) throw new LabToolError('hippocampus refused the note as malformed (name lowercase letters, digits and hyphens; text up to the service limit)');
+      if (!res.ok) throw new LabToolError(`hippocampus answered HTTP ${res.status} for the note write`);
+      return { source: `hippocampus PUT /v1/notes/${area}/${name}`, data: { area, name, characters: text.length } };
     },
   };
 }

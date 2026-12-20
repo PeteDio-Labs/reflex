@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { catchUpTool, journalAppendTool, journalReadTool } from './hippocampus.js';
+import { catchUpTool, journalAppendTool, journalReadTool, noteReadTool, noteWriteTool, notesListTool } from './hippocampus.js';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 type F = (url: string, init?: RequestInit) => Promise<Response>;
@@ -59,5 +59,36 @@ describe('journal_append', () => {
     await expect(journalAppendTool(cfg(async () => json({}, 422))).run({ text: 'x' })).rejects.toThrow('looks like it holds a secret');
     await expect(journalAppendTool(cfg(async () => json({}, 400))).run({ text: 'x' })).rejects.toThrow('malformed');
     await expect(journalAppendTool(cfg(async () => json({}, 201))).run({ text: 'x' })).rejects.toThrow('not confirmed');
+  });
+});
+
+describe('notes', () => {
+  it('lists, reads and reports an absent note', async () => {
+    const list = notesListTool(cfg(async (url) => { expect(url).toBe('http://h:8530/v1/notes/pedro'); return json({ notes: ['a', 'b'] }); }));
+    expect((await list.run({ area: 'pedro' })).source).toContain('2 notes in pedro');
+    const read = noteReadTool(cfg(async (url) => (url.endsWith('/x') ? new Response('', { status: 404 }) : new Response('# hi', { status: 200 }))));
+    expect((await read.run({ area: 'lab', name: 'y' })).data).toEqual({ area: 'lab', name: 'y', text: '# hi' });
+    await expect(read.run({ area: 'lab', name: 'x' })).rejects.toThrow('no note lab/x');
+  });
+
+  it('writes with the bearer, is a write tool, and maps refusals without echoing text', async () => {
+    let seen: { url: string; init?: RequestInit } | undefined;
+    const w = noteWriteTool(cfg(async (url, init) => { seen = { url, init }; return json({ ok: true }); }));
+    expect(w.readOnly).toBe(false);
+    const out = await w.run({ area: 'pedro', name: 'how-he-works', text: 'Prefers tables.' });
+    expect(seen!.url).toBe('http://h:8530/v1/notes/pedro/how-he-works');
+    expect(seen!.init!.method).toBe('PUT');
+    expect(JSON.stringify(out)).not.toContain('Prefers');
+    for (const [status, word] of [[422, 'secret'], [400, 'malformed']] as const) {
+      const e = await noteWriteTool(cfg(async () => json({}, status))).run({ area: 'lab', name: 'n', text: 'SECRETTEXT' }).catch((x: Error) => x);
+      expect((e as Error).message).toContain(word);
+      expect((e as Error).message).not.toContain('SECRETTEXT');
+    }
+  });
+
+  it('rejects the proposals area and a bad name by schema', () => {
+    const t = noteWriteTool(cfg(async () => json({})));
+    expect(t.input.safeParse({ area: 'proposals', name: 'a', text: 'x' }).success).toBe(false);
+    expect(t.input.safeParse({ area: 'lab', name: '../x', text: 'x' }).success).toBe(false);
   });
 });
