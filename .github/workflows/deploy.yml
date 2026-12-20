@@ -47,7 +47,7 @@ jobs:
       # kv/services/llm-gateway is seeded; the binary is built either way, as lab-agent's is.
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
-          repository: PeteDio-Labs/llm-gateway
+          repository: PeteDio-Labs/thalamus
           ref: 599eae759330d74940732a0864532b04fb50017b
           path: llm
 
