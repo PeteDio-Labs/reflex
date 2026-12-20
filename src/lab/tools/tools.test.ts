@@ -737,9 +737,11 @@ describe('list_backup_jobs', () => {
     expect(out.source).toContain('not read: pve02');
   });
 
-  it('errors when every node fails, and when the token sees no jobs', async () => {
+  it('errors when every node fails, when no task is visible, and when the token sees no jobs', async () => {
     const down = routes({ [t02]: json('{}', 500), [t03]: json('{}', 500) });
     expect(error(await callTool(pveBackupJobsTool(new ProxmoxClient({ ...cfg, fetch: stubFetch(down) })), {}))).toContain('every node');
+    const empty = routes({ [t02]: json('{"data":[]}'), [t03]: json('{"data":[]}') });
+    expect(error(await callTool(pveBackupJobsTool(new ProxmoxClient({ ...cfg, fetch: stubFetch(empty) })), {}))).toContain('0 vzdump tasks');
     const none = stubFetch({ '/cluster/backup': json('{"data":[]}') });
     expect(error(await callTool(pveBackupJobsTool(new ProxmoxClient({ ...cfg, fetch: none })), {}))).toContain('lists 0 jobs');
   });
