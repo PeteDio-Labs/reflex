@@ -14,7 +14,7 @@ import { VaultMetadataClient, vaultPresenceTool, type VaultConfig } from './vaul
 import { PlaneClient, planeItemTool, planeProjectsTool, type PlaneConfig } from './plane.js';
 import { labOverviewTool } from './overview.js';
 import { searchLabTool, type SearchConfig } from './search.js';
-import { ProxmoxClient, pveGuestsTool, pveGuestTool, type ProxmoxConfig } from './proxmox.js';
+import { ProxmoxClient, pveBackupJobsTool, pveGuestsTool, pveGuestTool, type ProxmoxConfig } from './proxmox.js';
 import { inputJsonSchema, type LabTool } from './types.js';
 
 export { callTool, capText, inputJsonSchema, LabToolError, type LabTool, type ToolResult } from './types.js';
@@ -51,6 +51,7 @@ export function buildLabTools(cfg: LabToolsConfig): Map<string, LabTool> {
     hostNoteTool(hosts),
     pveGuestsTool(pve),
     pveGuestTool(pve),
+    pveBackupJobsTool(pve),
     kumaStatusTool(cfg.kuma),
     gitHistoryTool(cfg.history),
     deskStatusTool({ healthUrl: cfg.deskHealthUrl }),

@@ -16,7 +16,7 @@ import { buildLabTools, toolDefinitions } from './index.js';
 import { kumaStatusTool } from './kuma.js';
 import { labOverviewTool } from './overview.js';
 import { PlaneClient, planeItemTool, planeProjectsTool } from './plane.js';
-import { ProxmoxClient, pveGuestsTool, pveGuestTool } from './proxmox.js';
+import { ProxmoxClient, pveBackupJobsTool, pveGuestsTool, pveGuestTool } from './proxmox.js';
 import { makeTestRepo, type TestRepo } from './testGit.js';
 import { callTool, capText, inputJsonSchema, LabToolError, type LabTool, type ToolResult } from './types.js';
 
@@ -598,7 +598,7 @@ describe('buildLabTools', () => {
     });
     const defs = toolDefinitions(tools);
     expect(defs.map((d) => d.name)).toEqual([
-      'get_overview', 'find_host', 'get_host_note', 'list_guests', 'get_guest', 'check_monitors', 'get_git_history', 'check_merge_desk', 'check_services', 'check_secrets',
+      'get_overview', 'find_host', 'get_host_note', 'list_guests', 'get_guest', 'list_backup_jobs', 'check_monitors', 'get_git_history', 'check_merge_desk', 'check_services', 'check_secrets',
     ]);
     // get_plane_item and list_plane_projects join only when a Plane token is configured.
     const withPlane = buildLabTools({
@@ -704,5 +704,43 @@ describe('get_overview', () => {
     const missing = data(await callTool(tool(healthy().slice(1)), {}));
     expect(missing.data.allSectionsRead).toBe(false);
     expect(missing.data.attention).toContain('monitors: could not be read (check_monitors is not offered by this server)');
+  });
+});
+
+describe('list_backup_jobs', () => {
+  const cfg = { baseUrl: 'https://192.168.50.10:8006', tokenId: 'lab-agent@pve!audit', tokenSecret: 's3cret', caPem: CA };
+  const jobs = '{"data":[{"id":"backup-a","schedule":"02:00","storage":"minio","all":1,"mode":"snapshot","enabled":1},{"id":"backup-b","schedule":"sun 03:00","storage":"minio","vmid":"110,236","mode":"stop","enabled":0}]}';
+  const t02 = '/nodes/pve02/tasks?typefilter=vzdump&limit=20';
+  const t03 = '/nodes/pve03/tasks?typefilter=vzdump&limit=20';
+  const routes = (tasks: Record<string, Route>): Record<string, Route> => ({
+    '/cluster/backup': json(jobs),
+    '/nodes': json('{"data":[{"node":"pve02"},{"node":"pve03"}]}'),
+    ...tasks,
+  });
+  const okTasks = {
+    [t02]: json('{"data":[{"starttime":1766200000,"endtime":1766200100,"status":"OK"}]}'),
+    [t03]: json('{"data":[{"starttime":1766300000,"endtime":1766300100,"status":"job errors"},{"starttime":1766100000,"endtime":1766100100,"status":"OK"}]}'),
+  };
+
+  it('lists jobs with their scope and the newest run on any node', async () => {
+    const out = data(await callTool(pveBackupJobsTool(new ProxmoxClient({ ...cfg, fetch: stubFetch(routes(okTasks)) })), {}));
+    const list = out.data.jobs as Array<{ id: string; enabled: boolean; scope: string; lastRun: { node: string; status: string } }>;
+    expect(list.map((j) => [j.id, j.enabled, j.scope])).toEqual([['backup-a', true, 'all guests'], ['backup-b', false, 'VMIDs 110,236']]);
+    expect(list[0]!.lastRun).toMatchObject({ node: 'pve03', status: 'job errors' });
+    expect(out.source).toContain('2 jobs (1 enabled)');
+    expect(out.source).toContain('2 node(s)');
+  });
+
+  it('names a node whose tasks cannot be read instead of skipping it', async () => {
+    const out = data(await callTool(pveBackupJobsTool(new ProxmoxClient({ ...cfg, fetch: stubFetch(routes({ ...okTasks, [t02]: json('{}', 500) })) })), {}));
+    expect(out.source).toContain('1 node(s)');
+    expect(out.source).toContain('not read: pve02');
+  });
+
+  it('errors when every node fails, and when the token sees no jobs', async () => {
+    const down = routes({ [t02]: json('{}', 500), [t03]: json('{}', 500) });
+    expect(error(await callTool(pveBackupJobsTool(new ProxmoxClient({ ...cfg, fetch: stubFetch(down) })), {}))).toContain('every node');
+    const none = stubFetch({ '/cluster/backup': json('{"data":[]}') });
+    expect(error(await callTool(pveBackupJobsTool(new ProxmoxClient({ ...cfg, fetch: none })), {}))).toContain('lists 0 jobs');
   });
 });

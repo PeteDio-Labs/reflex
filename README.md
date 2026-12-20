@@ -158,7 +158,7 @@ imports it: it runs in its own `lab-agent` process, never beside the desk key.
 | Tool | Reads |
 |---|---|
 | `find_host`, `get_host_note` | host notes and the live inventory table from a read-only `petedio-vault` clone |
-| `list_guests`, `get_guest` | the Proxmox API, GET only, with a `PVEAuditor` token and the cluster CA |
+| `list_guests`, `get_guest`, `list_backup_jobs` | the Proxmox API, GET only, with a `PVEAuditor` token and the cluster CA. `list_backup_jobs` reads `cluster/backup` and the newest vzdump task per node (PET-1142) |
 | `check_monitors` | Uptime Kuma's status-page JSON on Pete-Pi |
 | `get_git_history` | commits in the iac repos by path or message text, with their PET keys |
 
