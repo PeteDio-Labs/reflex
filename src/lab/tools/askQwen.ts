@@ -1,0 +1,76 @@
+/**
+ * ask_qwen (CHG-0005 follow-up): one prompt to Qwen, through the model gateway, for a session that has no LAN.
+ *
+ * A cloud thread reaches the lab MCP but not Ollama. This tool sends one prompt to `POST /v1/ask` with provider
+ * `ollama`, so the call is queued and audited as caller `mcp-ask-qwen`. It never names a hosted lane, so it spends
+ * no money, and it never falls back to Ollama direct: with no gateway the tool is not registered at all.
+ *
+ * ⚠ THE LIMITS LIVE HERE, IN ONE PLACE. At most RATE_MAX calls per RATE_WINDOW_MS and one call in flight, counted
+ * in this process. A refused call says why and when to retry. A prompt over MAX_PROMPT_CHARS is refused, never cut.
+ * The prompt and the reply are never logged by this tool.
+ */
+import { z } from 'zod';
+import { gatewayAsk, type GatewaySettings } from '../../clients/llmGateway.js';
+import { LabToolError, type LabTool } from './types.js';
+
+export const MAX_PROMPT_CHARS = 12_000;
+export const MAX_SYSTEM_CHARS = 2_000;
+export const MAX_REPLY_TOKENS = 1_024;
+export const RATE_MAX = 20;
+export const RATE_WINDOW_MS = 60 * 60 * 1000;
+const CALLER = 'mcp-ask-qwen';
+// The gateway queues the call and runs it under its own deadline, so the wait here is longer.
+const TIMEOUT_MS = 120_000;
+// Low priority: an alert or a lab-agent answer goes first.
+const PRIORITY = 8;
+
+export interface AskQwenOptions {
+  now?: () => number;
+  fetch?: typeof fetch;
+  timeoutMs?: number;
+}
+
+export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {}): LabTool {
+  const now = opts.now ?? Date.now;
+  const calls: number[] = [];
+  let inFlight = false;
+  const input = z
+    .object({
+      prompt: z.string().min(1).max(MAX_PROMPT_CHARS),
+      system: z.string().max(MAX_SYSTEM_CHARS).optional(),
+      maxTokens: z.number().int().min(1).max(MAX_REPLY_TOKENS).optional(),
+    })
+    .strict();
+  return {
+    name: 'ask_qwen',
+    description:
+      'Send one prompt to Qwen on the lab GPUs through the model gateway, and get its text back. Use it to hand a bounded, ' +
+      `mechanical job to Qwen: draft, classify, summarize. The prompt may hold up to ${MAX_PROMPT_CHARS} characters. ` +
+      `At most ${RATE_MAX} calls an hour and one at a time. Qwen has no tools and no memory here, so put everything it needs in the prompt. ` +
+      'Review its answer before you act on it. Never send a secret.',
+    input,
+    async run({ prompt, system, maxTokens }: z.infer<typeof input>) {
+      const t = now();
+      while (calls.length && calls[0]! <= t - RATE_WINDOW_MS) calls.shift();
+      if (inFlight) throw new LabToolError('ask_qwen already has a call in flight; wait for it and ask again');
+      if (calls.length >= RATE_MAX) {
+        const retryMin = Math.ceil((calls[0]! + RATE_WINDOW_MS - t) / 60_000);
+        throw new LabToolError(`ask_qwen is at its limit of ${RATE_MAX} calls an hour; try again in about ${retryMin} minutes`);
+      }
+      inFlight = true;
+      calls.push(t);
+      try {
+        const text = (
+          await gatewayAsk(gateway, { caller: CALLER, provider: 'ollama', ...(system ? { system } : {}), prompt, priority: PRIORITY, maxTokens: maxTokens ?? 512 }, opts.timeoutMs ?? TIMEOUT_MS, opts.fetch ?? fetch)
+        ).trim();
+        if (!text) throw new LabToolError('the gateway answered with no text');
+        return { source: `llm gateway /v1/ask, provider ollama, caller ${CALLER} (${calls.length} of ${RATE_MAX} calls this hour)`, data: { text } };
+      } catch (err) {
+        if (err instanceof LabToolError) throw err;
+        throw new LabToolError(`ask_qwen failed: ${(err as Error).message}`);
+      } finally {
+        inFlight = false;
+      }
+    },
+  };
+}
