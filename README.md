@@ -198,6 +198,7 @@ answers 404, and `lab-agent` starts without the route.
 
 | Tool | Reads |
 |---|---|
+| `what_changed` | The lab's change feed in Loki (petedio-pm `scripts/change_feed.py`): change opened and closed events and merged PRs, newest first by event time, each with its CHG ID or `solo`. Filters: `change_id`, `repo`, `pet`. Offered when `LAB_LOKI_URL` is set (PET-1099) |
 | `find_in_library`, `trace_request`, `list_queue`, `list_queue_errors`, `diagnose_dead_download`, `check_vpn`, `check_seerr_drift`, `get_now_playing`, `check_storage_pools`, `check_disk_space`, `check_indexers`, `check_app_versions`, `list_partial_files` | tracerr on 237, `POST /api/tool/<name>`, read-only. An `ok:false` answer reaches the model as a finding |
 | `search_knowledge` | petedio-search, when `LAB_SEARCH_TOKEN` is set |
 

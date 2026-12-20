@@ -61,6 +61,10 @@ export async function queryRange(
   minutes: number,
   limit: number,
   window?: { startMs: number; endMs: number },
+  /** Cut each line here. A caller that parses the line as JSON passes more than the log default. */
+  lineChars = LOKI_LINE_CHARS,
+  /** False leaves the line as Loki sent it, for a caller that parses it and redacts its own fields. */
+  redactLines = true,
 ): Promise<{ lines: Line[]; streams: number }> {
   const end = window?.endMs ?? (cfg.now ?? Date.now)();
   const start = window?.startMs ?? end - minutes * 60_000;
@@ -83,7 +87,7 @@ export async function queryRange(
   for (const s of body.data.result) {
     for (const [ts, text] of s.values ?? []) {
       if (!/^\d{19}$/.test(String(ts))) throw new LabToolError('Loki returned a line with a timestamp that is not 19 digits');
-      lines.push({ ts, host: s.stream?.host, unit: s.stream?.unit, level: s.stream?.level, job: s.stream?.job, stack: s.stream?.stack, app: s.stream?.app, event: s.stream?.event, line: redact(String(text)).slice(0, LOKI_LINE_CHARS) });
+      lines.push({ ts, host: s.stream?.host, unit: s.stream?.unit, level: s.stream?.level, job: s.stream?.job, stack: s.stream?.stack, app: s.stream?.app, event: s.stream?.event, line: (redactLines ? redact(String(text)) : String(text)).slice(0, lineChars) });
     }
   }
   lines.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));

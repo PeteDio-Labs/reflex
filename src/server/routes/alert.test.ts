@@ -822,3 +822,34 @@ describe('alert ID (observability)', () => {
     }
   });
 });
+
+describe('last changes on a DOWN (PET-1093)', () => {
+  async function appWithChanges(client: never, changes: import('../../changes/recent.js').RecentChanges | null) {
+    const express = (await import('express')).default;
+    const { createAlertHandler } = await import('./alert.js');
+    const app = express();
+    app.use(express.json());
+    app.post('/v1/alert', createAlertHandler(client, undefined, 20, null, changes));
+    return app;
+  }
+  const post = (app: Awaited<ReturnType<typeof appWithChanges>>, body: unknown) =>
+    request(app).post('/v1/alert').set('authorization', `Bearer ${TOKEN}`).send(body as object);
+  const fields = (send: { mock: { calls: unknown[][] } }) => ((send.mock.calls[0]![0] as { embeds: { data: { fields?: { name: string; value: string }[] } }[] }).embeds[0]!.data.fields ?? []);
+
+  it('adds the last changes to a DOWN after reading them', async () => {
+    const d = fakeDiscord();
+    const changes = { refresh: vi.fn().mockResolvedValue(undefined), get: () => '2h ago · CHG-0003 reflex#1 · A title' };
+    await post(await appWithChanges(d.client, changes), downPayload('vault')).expect(200);
+    expect(changes.refresh).toHaveBeenCalled();
+    expect(fields(d.send)).toEqual([{ name: 'Last 3 changes', value: '2h ago · CHG-0003 reflex#1 · A title' }]);
+  });
+  it('sends the DM as before when there is no feed or it is empty', async () => {
+    const a = fakeDiscord();
+    await post(await appWithChanges(a.client, null), downPayload('vault')).expect(200);
+    expect(fields(a.send)).toEqual([]);
+    reset();
+    const b = fakeDiscord();
+    await post(await appWithChanges(b.client, { refresh: async () => {}, get: () => '' }), downPayload('vault')).expect(200);
+    expect(fields(b.send)).toEqual([]);
+  });
+});
