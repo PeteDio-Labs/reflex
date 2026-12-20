@@ -66,6 +66,10 @@ const EnvSchema = z.object({
   // search_knowledge (PET-745). The tool is offered only when the token is set.
   LAB_SEARCH_URL: z.string().url().default('http://192.168.50.12:8526'),
   LAB_SEARCH_TOKEN: TOKEN.optional(),
+  // journal_append, journal_read and catch_up (PET-1158, PET-1162). Offered only when the token is set; it is the
+  // `claude` bearer of the Hippocampus service on LXC 253.
+  LAB_HIPPOCAMPUS_URL: z.string().url().default('http://192.168.50.253:8530'),
+  LAB_HIPPOCAMPUS_TOKEN: TOKEN.optional(),
   // ask_doctor: the read-only media-doctor process on 127.0.0.1. Offered only when the token is set.
   LAB_DOCTOR_URL: z.string().url().default('http://127.0.0.1:8241'),
   LAB_DOCTOR_TOKEN: TOKEN.optional(),
@@ -126,6 +130,8 @@ export interface LabConfig {
   plane: { baseUrl: string; workspace: string; identifiers: string[]; token: string } | null;
   /** null while no search token is set. */
   search: { baseUrl: string; token: string } | null;
+  /** null while no Hippocampus token is set. */
+  hippocampus: { baseUrl: string; token: string } | null;
   /** null while no doctor token is set. */
   doctor: { baseUrl: string; token: string } | null;
   /** null while no token is set: the MCP then offers no Codex review tools. */
@@ -235,6 +241,7 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
     plane: e.LAB_PLANE_TOKEN
       ? { baseUrl: e.LAB_PLANE_URL, workspace: e.LAB_PLANE_WORKSPACE, identifiers: e.LAB_PLANE_PROJECTS.split(','), token: e.LAB_PLANE_TOKEN }
       : null,
+    hippocampus: e.LAB_HIPPOCAMPUS_TOKEN ? { baseUrl: e.LAB_HIPPOCAMPUS_URL.replace(/\/$/, ''), token: e.LAB_HIPPOCAMPUS_TOKEN } : null,
     doctor: e.LAB_DOCTOR_TOKEN ? { baseUrl: e.LAB_DOCTOR_URL.replace(/\/$/, ''), token: e.LAB_DOCTOR_TOKEN } : null,
     search: e.LAB_SEARCH_TOKEN ? { baseUrl: e.LAB_SEARCH_URL.replace(/\/$/, ''), token: e.LAB_SEARCH_TOKEN } : null,
     trackerUrl: e.LAB_TRACKER_URL,

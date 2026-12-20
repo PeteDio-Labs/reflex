@@ -30,6 +30,7 @@ import { bazarrFindTool, bazarrStatusTool, searchMissing } from './tools/bazarr.
 import { countLogsTool, queryLogsTool, traceRequestTool } from './tools/loki.js';
 import { whatChangedTool } from './tools/changes.js';
 import { alertTool, listPostsTool } from './tools/alerts.js';
+import { catchUpTool, journalAppendTool, journalReadTool } from './tools/hippocampus.js';
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
 import { glanceTool } from './tools/glance.js';
 import { PlaneClient } from './tools/plane.js';
@@ -292,6 +293,7 @@ if (cfg.mcp) {
   const access = new AccessVerifier({ teamDomain: mcpCfg.teamDomain, aud: mcpCfg.aud, emails: mcpCfg.emails, agents: mcpCfg.agents });
   // The Codex review tools join the MCP only. `tools` also feeds the /lab model loop, which must not be able to start a review.
   const mcpTools = new Map(tools);
+  if (cfg.hippocampus) for (const t of [catchUpTool(cfg.hippocampus), journalReadTool(cfg.hippocampus), journalAppendTool(cfg.hippocampus)]) mcpTools.set(t.name, t);
   if (cfg.codexReview) for (const t of [queueCodexReviewTool(cfg.codexReview), codexReviewStatusTool(cfg.codexReview)]) mcpTools.set(t.name, t);
   // PET-815: threads and the Mac gate Plex patching on who is watching. This is the one tracerr read the MCP serves; the lab loop keeps its own media tools.
   if (cfg.tracerr) {
