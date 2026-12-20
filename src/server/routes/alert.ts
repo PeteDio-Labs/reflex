@@ -46,6 +46,7 @@ import { scheduleDecider, type MaintenanceDecider } from '../decider.js';
 import { addSample, deadlineMs, stats } from '../baseline.js';
 import { alertShortId, recordAlert, standaloneAlertId } from '../alertLog.js';
 import { TRIAGE_BUSY, triageNote, type Triager } from '../triage.js';
+import type { RecentChanges } from '../../changes/recent.js';
 
 /** Discord refuses an embed description over 4096 characters. Leave room for the code block of a single monitor. */
 const DESCRIPTION_BUDGET = 3800;
@@ -83,7 +84,7 @@ function humanise(seconds: number): string {
  * several are listed, so a node reboot reads as one event with eight lines rather than
  * eight events.
  */
-function renderBatch(batch: AlertBatch, detail: string, now = Date.now()): Embed {
+function renderBatch(batch: AlertBatch, detail: string, now = Date.now(), changes = ''): Embed {
   const entries = Object.entries(batch.monitors).sort(([a], [b]) => a.localeCompare(b));
   const stillDown = entries.filter(([, state]) => state.recoveredAt === undefined);
   const recovered = stillDown.length === 0;
@@ -120,6 +121,8 @@ function renderBatch(batch: AlertBatch, detail: string, now = Date.now()): Embed
   // The probe's own message is worth showing for one monitor and unreadable for eight.
   const body = single && detail ? `${lines.join('\n')}\n\`\`\`${detail.slice(0, 900)}\`\`\`` : lines.join('\n');
   embed.setDescription(body.slice(0, 4000));
+  // PET-1093: what changed lately, so the first question in an outage is already answered. Down incidents only.
+  if (changes && !recovered) embed.addFields({ name: 'Last 3 changes', value: changes.slice(0, 900) });
   // The ID is the same on every edit of this message.
   embed.setFooter({ text: alertShortId(batch.id) });
   return embed;
@@ -170,6 +173,8 @@ export function createAlertHandler(
   retryMs = 30_000,
   /** Adds a one-line hint to a DOWN after its DM is out. Null leaves every DM plain. */
   triager: Triager | null = null,
+  /** The last changes from the change feed (PET-1093). Null leaves the DM as it was. */
+  changes: RecentChanges | null = null,
 ) {
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Monitors whose deadline DM is in flight, with a promise that settles when the attempt ends. */
@@ -191,7 +196,7 @@ export function createAlertHandler(
   }
   const editBatch = (dm: DMChannel, batch: AlertBatch, detail: string): Promise<boolean> =>
     serial(batch.id, async () => {
-      const ok = await editInPlace(dm, batch.messageId!, renderBatch(batch, detail));
+      const ok = await editInPlace(dm, batch.messageId!, renderBatch(batch, detail, Date.now(), changes?.get() ?? ''));
       if (ok) recordBatch(batch, detail);
       return ok;
     });
@@ -227,7 +232,7 @@ export function createAlertHandler(
           const state = batch?.monitors[monitor];
           if (!batch?.messageId || !state || state.recoveredAt !== undefined || state.note) return;
           setNote(batchId, monitor, hint);
-          if (!(await editInPlace(dm, batch.messageId, renderBatch(batch, detail)))) {
+          if (!(await editInPlace(dm, batch.messageId, renderBatch(batch, detail, Date.now(), changes?.get() ?? '')))) {
             setNote(batchId, monitor, '');
             hinting.delete(key);
           }
@@ -244,6 +249,8 @@ export function createAlertHandler(
    * With a triager, a hint is edited in after the DM goes out (addHint). The DM itself never waits for the model.
    */
   async function sendDown(dm: DMChannel, monitor: string, detail: string, note?: string, since?: number) {
+    // A slow Loki must not hold a DOWN: wait one second at most, and use what the cache holds.
+    if (changes) await Promise.race([changes.refresh(), new Promise((r) => setTimeout(r, 1000))]);
     const { batch, action } = recordDown(monitor, { since });
     if (note) setNote(batch.id, monitor, note);
     if (action === 'edit' && batch.messageId && (await editBatch(dm, batch, detail))) {
@@ -252,7 +259,7 @@ export function createAlertHandler(
       addHint(dm, batch.id, monitor, detail);
       return { action: 'edited' as const, messageId: batch.messageId };
     }
-    const sent = await dm.send({ embeds: [renderBatch(batch, detail)] });
+    const sent = await dm.send({ embeds: [renderBatch(batch, detail, Date.now(), changes?.get() ?? '')] });
     recordBatch(batch, detail);
     attachMessage(batch.id, dm.id, sent.id);
     alertDms.inc({ action: 'sent', status: 'success' });

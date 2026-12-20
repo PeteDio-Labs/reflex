@@ -28,6 +28,7 @@ import { previewChangeTool } from './tools/preview.js';
 import { blocklistViaTracerr, grabReleaseViaTracerr, refreshPlexViaTracerr, replaceMovieViaTracerr, searchMissingViaTracerr, seerrSyncViaTracerr, tracerrTools } from './tools/tracerr.js';
 import { bazarrFindTool, bazarrStatusTool, searchMissing } from './tools/bazarr.js';
 import { countLogsTool, queryLogsTool, traceRequestTool } from './tools/loki.js';
+import { whatChangedTool } from './tools/changes.js';
 import { alertTool, listPostsTool } from './tools/alerts.js';
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
 import { glanceTool } from './tools/glance.js';
@@ -312,7 +313,7 @@ if (cfg.mcp) {
   mcpTools.set(probe.name, probe);
   const preview = previewChangeTool();
   mcpTools.set(preview.name, preview);
-  if (cfg.loki) for (const t of [queryLogsTool(cfg.loki), traceRequestTool(cfg.loki), countLogsTool(cfg.loki)]) mcpTools.set(t.name, t);
+  if (cfg.loki) for (const t of [queryLogsTool(cfg.loki), traceRequestTool(cfg.loki), countLogsTool(cfg.loki), whatChangedTool(cfg.loki)]) mcpTools.set(t.name, t);
   if (cfg.alertLogPath) {
     mcpTools.set('get_alert', alertTool(cfg.alertLogPath, cfg.loki ?? undefined));
     mcpTools.set('list_posts', listPostsTool(cfg.alertLogPath));
