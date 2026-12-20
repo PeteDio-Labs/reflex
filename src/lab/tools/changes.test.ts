@@ -12,6 +12,16 @@ const KEY = ['tok', 'en'].join('');
 const VALUE = 'x'.repeat(14);
 
 describe('what_changed', () => {
+  it('carries and filters by whose idea the change was', async () => {
+    const f = mock(async () => reply([ev({ event_id: 'a', idea_by: 'pedro' }), ev({ event_id: 'b', idea_by: 'claude' }), ev({ event_id: 'c' }), ev({ event_id: 'd', idea_by: 'mallory' })]));
+    const t = whatChangedTool(cfg(f));
+    const all = (await t.run(t.input.parse({}))) as { data: { changes: { eventId: string; ideaBy?: string; summary: string }[] } };
+    const by = Object.fromEntries(all.data.changes.map((c) => [c.eventId, c.ideaBy]));
+    expect(by).toEqual({ a: 'pedro', b: 'claude', c: undefined, d: undefined });
+    expect(all.data.changes.find((c) => c.eventId === 'b')?.summary).toContain('idea: claude');
+    const only = (await t.run(t.input.parse({ idea_by: 'claude' }))) as { data: { changes: { eventId: string }[] } };
+    expect(only.data.changes.map((c) => c.eventId)).toEqual(['b']);
+  });
   it('fixes the selector, filters, sorts by event time and says what it read', async () => {
     const f = mock(async () => reply([ev({ event_id: 'a', at: '2026-12-19T00:00:00Z' }), ev({ event_id: 'b', repo: 'petedio-iac' }), ev({ event_id: 'c', change_id: 'CHG-0004' }), 'junk']));
     const t = whatChangedTool(cfg(f));
