@@ -22,7 +22,7 @@
  */
 import { z } from 'zod';
 import type { HippocampusConfig } from './hippocampus.js';
-import { readReviews } from './reviews.js';
+import { latestPerReviewer, readReviews } from './reviews.js';
 import type { StagingState } from '../stagingClock.js';
 import type { GitClone } from './git.js';
 import type { PlaneClient } from './plane.js';
@@ -188,7 +188,8 @@ function stagingSection(cfg: GlanceConfig) {
 /** The review ledger's day: reviews recorded today by state, and the ones that did not finish. */
 async function readReviewsToday(h: HippocampusConfig, today: string, at: number) {
   const r = await readReviews({ ...h, now: () => at }, new Date(at - 2 * 86_400_000).toISOString());
-  const day = r.reviews.filter((x) => dayOf(Date.parse(x.at)) === today);
+  // One record per PR and reviewer, the newest, so a requested then done sequence counts once and as done.
+  const day = latestPerReviewer(r.reviews).filter((x) => dayOf(Date.parse(x.at)) === today);
   const count = (s: string) => day.filter((x) => x.state === s).length;
   const latest = [...day].sort((a, b) => (a.at < b.at ? 1 : -1))[0];
   return {
