@@ -85,13 +85,13 @@ export async function readReviews(cfg: HippocampusConfig, since?: string): Promi
   return { reviews, read: entries.length, tagged: tagged.length, unparsed: tagged.length - reviews.length, truncated: entries.length >= READ_LIMIT };
 }
 
-/** The reviews of one PR at its newest head: the review a merge decision should read. */
+/** The newest record for each PR, head, review type and reviewer, so a requested then done sequence reads as done. */
 export function latestPerReviewer(reviews: Review[]): Review[] {
   const best = new Map<string, Review>();
   for (const r of reviews) {
-    const k = `${r.repo}#${r.pr}|${r.reviewer}`;
+    const k = `${r.repo}#${r.pr}|${r.headSha}|${r.type}|${r.reviewer}`;
     const cur = best.get(k);
-    if (!cur || r.at > cur.at) best.set(k, r);
+    if (!cur || Date.parse(r.at) > Date.parse(cur.at)) best.set(k, r);
   }
   return [...best.values()];
 }
@@ -119,14 +119,14 @@ export function reviewsTool(cfg: HippocampusConfig): LabTool {
       const r = await readReviews(cfg, since);
       const rows = r.reviews
         .filter((x) => (!i.repo || x.repo === i.repo) && (!i.pr || x.pr === i.pr) && (!i.reviewer || x.reviewer === i.reviewer) && (!i.state || x.state === i.state))
-        .sort((a, b) => (a.at < b.at ? 1 : -1));
+        .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
       if (r.truncated) {
         // Older entries may sit beyond the read; a zero or a short list is then not complete.
         if (rows.length === 0) throw new LabToolError(`the journal read hit its ${READ_LIMIT} entry limit and none matched; narrow since_days to read fewer entries`);
       }
       return {
         source: `Hippocampus journal: read ${r.read} entries over ${days} d, ${r.tagged} tagged ${REVIEW_TAG}, ${r.unparsed} did not parse, ${rows.length} matched, ${Math.min(rows.length, limit)} shown${r.truncated ? `; READ HIT ITS ${READ_LIMIT} ENTRY LIMIT, older reviews may be missing` : ''}`,
-        data: { reviews: rows.slice(0, limit) },
+        data: { truncated: r.truncated, reviews: rows.slice(0, limit) },
       };
     },
   };

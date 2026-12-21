@@ -189,7 +189,7 @@ function stagingSection(cfg: GlanceConfig) {
 async function readReviewsToday(h: HippocampusConfig, today: string, at: number) {
   const r = await readReviews({ ...h, now: () => at }, new Date(at - 2 * 86_400_000).toISOString());
   // One record per PR and reviewer, the newest, so a requested then done sequence counts once and as done.
-  const day = latestPerReviewer(r.reviews).filter((x) => dayOf(Date.parse(x.at)) === today);
+  const day = latestPerReviewer(r.reviews).filter((x) => !Number.isNaN(Date.parse(x.at)) && dayOf(Date.parse(x.at)) === today);
   const count = (s: string) => day.filter((x) => x.state === s).length;
   const latest = [...day].sort((a, b) => (a.at < b.at ? 1 : -1))[0];
   return {
