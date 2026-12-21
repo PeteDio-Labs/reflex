@@ -175,7 +175,7 @@ async function startWeekly(s: ReportSettings, env: WeeklyEnv & BackupEnv & Repor
     hub = new ReportHub(w.dir);
     const gh = new GitHubApp({ appId: s.appId, installationId: s.installationId, privateKeyPem: s.privateKeyPem, org: s.org });
     const direct = ollamaSummarizer(w.ollamaUrl);
-    const gateway = gatewayFromEnv(env.LLM_GATEWAY_URL, env.LLM_GATEWAY_TOKEN);
+    const gateway = gatewayFromEnv(env.LLM_GATEWAY_URL, env.LLM_GATEWAY_TOKEN, env.LLM_GATEWAY_JOBS);
     const summarize = gateway ? gatewaySummarizer(gateway, direct) : direct;
     weeklyRunner = new WeeklyRunner({ gh, org: s.org, repos: s.repos, store, summarize, log: logger });
     const ledger = new Ledger(w.dir, (m) => logger.warn(`[Ledger] ${m}`));

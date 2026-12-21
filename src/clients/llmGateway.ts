@@ -12,6 +12,24 @@ import { outboundRequestIdHeaders } from '../utils/requestId.js';
 export interface GatewaySettings {
   url: string;
   token: string;
+  /** Callers that send a job class (PET-1074): names from `*_LLM_GATEWAY_JOBS`, or all of them. Absent means none. */
+  jobs?: ReadonlySet<string> | 'all';
+}
+
+/** The job class and retry flag a call may add. The gateway applies them only for a caller the switch names. */
+export interface JobHint {
+  /** A thalamus class: `cortex/fast`, `cortex/think` or `cortex/tools`. */
+  job?: 'cortex/fast' | 'cortex/think' | 'cortex/tools';
+  /** Safe to run twice: the gateway retries once on a timeout. Set it only on a call with no side effects. */
+  idempotent?: boolean;
+}
+
+/** Drops the job fields unless the switch names this caller, so a caller moves over on its own. */
+export function withJob<T extends JobHint & { caller: string }>(s: GatewaySettings, call: T): T {
+  const on = s.jobs === 'all' || (s.jobs instanceof Set && s.jobs.has(call.caller));
+  if (on) return call;
+  const { job: _job, idempotent: _idem, ...rest } = call;
+  return rest as T;
 }
 
 export class GatewayUnreachable extends Error {
@@ -36,7 +54,7 @@ function answered(status: number, text: string): GatewayAnswered {
   return new GatewayAnswered(`llm gateway answered HTTP ${status}: ${text.slice(0, 200)}`, status, typeof rec.result === 'string' ? rec.result : null, typeof rec.error === 'string' ? rec.error.slice(0, 200) : null);
 }
 
-export interface ChatCall {
+export interface ChatCall extends JobHint {
   caller: string;
   messages: unknown[];
   tools?: unknown[];
@@ -56,11 +74,12 @@ export interface OllamaLike {
 }
 
 /** Off unless both values are set. A URL without a token is a half-seeded deploy, so it stays off. */
-export function gatewayFromEnv(url: string | undefined, token: string | undefined): GatewaySettings | null {
+export function gatewayFromEnv(url: string | undefined, token: string | undefined, jobs: string | undefined = undefined): GatewaySettings | null {
   const u = (url ?? '').trim().replace(/\/+$/, '');
   const t = (token ?? '').trim();
   if (!/^https?:\/\//.test(u) || !t) return null;
-  return { url: u, token: t };
+  const names = (jobs ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  return { url: u, token: t, ...(names.includes('all') ? { jobs: 'all' as const } : names.length ? { jobs: new Set(names) } : {}) };
 }
 
 /** Connection errors raised before any byte of the request leaves: refused, unresolved or unroutable. */
@@ -77,7 +96,7 @@ export async function gatewayChat(s: GatewaySettings, call: ChatCall, timeoutMs:
     res = await fetchImpl(`${s.url}/v1/chat`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${s.token}`, ...outboundRequestIdHeaders() },
-      body: JSON.stringify({ ...call, requestId: call.requestId ?? crypto.randomUUID() }),
+      body: JSON.stringify({ ...withJob(s, call), requestId: call.requestId ?? crypto.randomUUID() }),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
   } catch (err) {
@@ -104,7 +123,7 @@ export async function gatewayChat(s: GatewaySettings, call: ChatCall, timeoutMs:
   };
 }
 
-export interface AskCall {
+export interface AskCall extends JobHint {
   caller: string;
   provider: 'ollama' | 'haiku' | 'sonnet' | 'opus';
   system?: string;
@@ -128,7 +147,7 @@ export async function gatewayAsk(s: GatewaySettings, call: AskCall, timeoutMs: n
     res = await fetchImpl(`${s.url}/v1/ask`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${s.token}`, ...outboundRequestIdHeaders() },
-      body: JSON.stringify({ ...call, requestId: call.requestId ?? crypto.randomUUID() }),
+      body: JSON.stringify({ ...withJob(s, call), requestId: call.requestId ?? crypto.randomUUID() }),
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {

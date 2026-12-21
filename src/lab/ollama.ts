@@ -95,7 +95,7 @@ export function ollamaCaller(baseUrl: string, numCtx: number, fetchImpl: typeof 
       try {
         data = await gatewayChat(
           gateway,
-          { caller: 'lab-agent', messages: payload.messages, tools: payload.tools, ...(payload.format ? { format: payload.format } : {}), numCtx, maxTokens: body.max_tokens as number },
+          { caller: 'lab-agent', job: 'cortex/tools', messages: payload.messages, tools: payload.tools, ...(payload.format ? { format: payload.format } : {}), numCtx, maxTokens: body.max_tokens as number },
           GATEWAY_TIMEOUT_MS,
           signal,
           fetchImpl,

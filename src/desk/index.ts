@@ -115,8 +115,8 @@ export function deskHealth(): { state: string; reason?: string } & Partial<DeskS
 }
 
 /** Through llm-gateway when LLM_GATEWAY_URL and LLM_GATEWAY_TOKEN are both set, and Ollama direct otherwise. */
-export function qwenReviewer(q: QwenSettings, env: { LLM_GATEWAY_URL?: string; LLM_GATEWAY_TOKEN?: string }): QwenReviewer {
+export function qwenReviewer(q: QwenSettings, env: { LLM_GATEWAY_URL?: string; LLM_GATEWAY_TOKEN?: string; LLM_GATEWAY_JOBS?: string }): QwenReviewer {
   const direct = ollamaReviewer(q);
-  const gateway = gatewayFromEnv(env.LLM_GATEWAY_URL, env.LLM_GATEWAY_TOKEN);
+  const gateway = gatewayFromEnv(env.LLM_GATEWAY_URL, env.LLM_GATEWAY_TOKEN, env.LLM_GATEWAY_JOBS);
   return gateway ? gatewayReviewer(gateway, q, direct) : direct;
 }
