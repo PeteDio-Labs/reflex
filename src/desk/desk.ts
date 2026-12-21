@@ -29,6 +29,7 @@ import { checkGate, decide, blockingRounds, MAX_ROUNDS, QUEUE_MAX_TRIES, type De
 import type { DeskSettings } from './config.js';
 import type { GitHubApp } from './github.js';
 import type { DeskStore, Outgoing } from './store.js';
+import { reviewTypeLabel } from './review-type.js';
 
 export interface Button {
   customId: string;
@@ -641,7 +642,7 @@ export class MergeDesk {
   private async merge(repo: string, f: Facts, sha: string, how: string, by: 'codex' | 'qwen' | 'ci' | 'claude' = 'codex'): Promise<{ ok: boolean; message: string }> {
     const { github, store } = this.deps;
     const n = f.pull.number;
-    const evidence = `tier ${f.classification.tier}; ${by === 'codex' ? `Codex ${f.codex.find((r) => r.commitId === sha)?.verdict ?? 'unknown'}` : by === 'claude' ? `Claude review: No blocking findings (${f.claude?.find((r) => sha.toLowerCase().startsWith(r.sha))?.url ?? 'link unknown'})` : by === 'qwen' ? 'Codex out, Qwen VERDICT: CLEAN' : 'Codex out, CI only (tier 0)'} at ${short(sha)}; ${f.checks.passed}/${f.checks.total} checks passed${gateNote(f)}; 0 open threads`;
+    const evidence = `tier ${f.classification.tier}; review type ${reviewTypeLabel(f.classification.tier, by)}; ${by === 'codex' ? `Codex ${f.codex.find((r) => r.commitId === sha)?.verdict ?? 'unknown'}` : by === 'claude' ? `Claude review: No blocking findings (${f.claude?.find((r) => sha.toLowerCase().startsWith(r.sha))?.url ?? 'link unknown'})` : by === 'qwen' ? 'Codex out, Qwen VERDICT: CLEAN' : 'Codex out, CI only (tier 0)'} at ${short(sha)}; ${f.checks.passed}/${f.checks.total} checks passed${gateNote(f)}; 0 open threads`;
     // The approval satisfies a required review where one exists, and records the evidence
     // where none does.
     const fail = async (why: string) => {
