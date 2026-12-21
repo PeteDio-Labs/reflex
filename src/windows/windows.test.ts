@@ -172,4 +172,22 @@ describe('WindowRunner state and failures', () => {
     await r.tick();
     expect(calls.filter((u) => u.endsWith('/dispatches'))).toHaveLength(2);
   });
+  it('does not post again after a 502 when the run is there, and waits when the lookup fails', async () => {
+    const calls: string[] = [];
+    let lookup: Response | Error = new Response('x', { status: 500 });
+    const f = (async (url: string, init?: RequestInit) => {
+      calls.push(url);
+      if (init?.method === 'POST') return new Response('', { status: 502 });
+      if (lookup instanceof Error) throw lookup;
+      return lookup.clone();
+    }) as unknown as typeof fetch;
+    const r = withState('', '2026-12-19T09:30:40Z', f, async () => {});
+    await r.tick();
+    await r.tick();
+    expect(calls.filter((u) => u.endsWith('/dispatches'))).toHaveLength(1);
+    lookup = new Response(JSON.stringify({ workflow_runs: [{ display_title: 'lab-window dispatch apps', created_at: '2026-12-19T09:30:12Z' }] }), { status: 200 });
+    await r.tick();
+    await r.tick();
+    expect(calls.filter((u) => u.endsWith('/dispatches'))).toHaveLength(1);
+  });
 });

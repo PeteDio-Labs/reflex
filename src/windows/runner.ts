@@ -34,6 +34,7 @@ const SLOT_RE = /^(apps|platform|plex)$/;
 export class WindowRunner {
   private fired = new Set<string>();
   private told = new Set<string>();
+  private uncertain = new Set<string>();
   private busy = false;
 
   constructor(private readonly d: WindowDeps) {
@@ -88,22 +89,24 @@ export class WindowRunner {
     }
   }
 
-  /** True when GitHub shows a dispatch run for this slot started in the last 15 minutes. Used only after a
-   * dispatch whose answer never arrived, so a timeout cannot start the slot twice. */
-  async dispatchRunExists(slot: WindowSlot, at: Date): Promise<boolean> {
+  /** 'yes' when GitHub shows a dispatch run for this slot created since the slot began, 'no' when it lists
+   * none, and 'unknown' when the lookup failed. Used before a retry of a dispatch whose answer was lost or was a
+   * server error, so a timeout cannot start the slot twice. */
+  async dispatchRun(slot: WindowSlot, since: Date): Promise<'yes' | 'no' | 'unknown'> {
     const { repo, workflow, token } = this.d.settings;
     try {
       const res = await (this.d.fetchImpl ?? fetch)(`https://api.github.com/repos/${repo}/actions/workflows/${workflow}/runs?event=workflow_dispatch&per_page=10`, {
         headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`, 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'pete-bot' },
         signal: AbortSignal.timeout(15_000),
       });
-      if (!res.ok) return false;
+      if (!res.ok) return 'unknown';
       const j = (await res.json()) as { workflow_runs?: Array<{ display_title?: string; created_at?: string }> };
-      return (j.workflow_runs ?? []).some(
-        (r) => r.display_title === `lab-window dispatch ${slot}` && r.created_at && at.getTime() - new Date(r.created_at).getTime() < 15 * 60_000,
+      const found = (j.workflow_runs ?? []).some(
+        (r) => r.display_title === `lab-window dispatch ${slot}` && r.created_at && new Date(r.created_at).getTime() >= since.getTime() - 60_000,
       );
+      return found ? 'yes' : 'no';
     } catch {
-      return false;
+      return 'unknown';
     }
   }
 
@@ -114,6 +117,20 @@ export class WindowRunner {
     try {
       const at = (this.d.now ?? (() => new Date()))();
       for (const w of dueWindows(at, this.fired)) {
+        // A slot whose last try gave a server error or no answer may have started. Look before trying again.
+        if (this.uncertain.has(w.key)) {
+          const seen = await this.dispatchRun(w.slot, new Date(at.getTime() - w.minutesLate * 60_000));
+          if (seen === 'yes') {
+            this.fired.add(w.key);
+            this.save();
+            this.d.log.info(`[Windows] ${w.slot} was dispatched although the answer was lost; counted as fired`);
+            continue;
+          }
+          if (seen === 'unknown') {
+            this.d.log.error(`[Windows] ${w.slot}: cannot tell whether the last dispatch started, so it waits`);
+            continue;
+          }
+        }
         try {
           await this.dispatch(w.slot);
           this.fired.add(w.key);
@@ -121,12 +138,8 @@ export class WindowRunner {
           this.d.log.info(`[Windows] Dispatched ${w.slot} ${w.minutesLate} minute(s) after its slot`);
         } catch (e) {
           this.d.log.error(`[Windows] Dispatch of ${w.slot} failed: ${(e as Error).message}`);
-          // No HTTP answer means GitHub may have accepted it. Look for the run before the next tick tries again.
-          if (!/^GitHub answered HTTP/.test((e as Error).message) && (await this.dispatchRunExists(w.slot, at))) {
-            this.fired.add(w.key);
-            this.save();
-            this.d.log.info(`[Windows] ${w.slot} was dispatched although the answer was lost; counted as fired`);
-          }
+          // Only a 4xx other than a timeout is a sure refusal. Anything else may have been accepted.
+          if (!/^GitHub answered HTTP 4\d\d/.test((e as Error).message)) this.uncertain.add(w.key);
         }
       }
       for (const w of missedWindows(at, this.fired)) {
