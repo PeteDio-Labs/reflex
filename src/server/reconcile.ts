@@ -1,0 +1,88 @@
+/**
+ * Replay the alerts Kuma sent while this process was down (PET-1068).
+ *
+ * Kuma sends one webhook when a monitor changes state and never resends it. pete-bot runs on pve03, so
+ * when pve03 reboots, the DOWN webhooks for the services that fell with it arrive at a closed port and
+ * are lost. Nobody hears about an outage that is still going.
+ *
+ * Every `intervalMs`, and once at start, this reads what Kuma shows now and compares it with the alert
+ * store:
+ *   - a monitor that is down in Kuma and has no open incident or hold gets a synthetic DOWN;
+ *   - a monitor that is up in Kuma and sits in an open incident, still down, gets a synthetic UP.
+ * Both go through the ordinary `/v1/alert` route on this process, so holds, grouping and edit-in-place
+ * apply unchanged. The sweep reports what it read, and a failed read throws instead of looking like
+ * "nothing to replay".
+ *
+ * ⚠ Kuma's status page lists only some monitors. The summary says how many it read.
+ */
+import { readKuma, type KumaConfig, type MonitorState } from '../lab/tools/kuma.js';
+import { activeBatches, getHold, isInBatch } from './alertStore.js';
+import { logger } from '../utils/index.js';
+
+export interface ReconcileSummary {
+  read: number;
+  down: number;
+  replayedDown: string[];
+  replayedUp: string[];
+  failed: number;
+}
+
+export interface ReconcileDeps {
+  read?: (cfg: KumaConfig) => Promise<MonitorState[]>;
+  /** Posts one synthetic webhook to this process's own alert route. Throws on a non-2xx answer. */
+  post: (body: unknown) => Promise<void>;
+}
+
+export async function reconcileOnce(cfg: KumaConfig, deps: ReconcileDeps): Promise<ReconcileSummary> {
+  const monitors = await (deps.read ?? readKuma)(cfg);
+  const summary: ReconcileSummary = { read: monitors.length, down: 0, replayedDown: [], replayedUp: [], failed: 0 };
+  const stillDown = new Set(
+    activeBatches().flatMap((b) => Object.entries(b.monitors).filter(([, s]) => s.recoveredAt === undefined).map(([n]) => n)),
+  );
+  for (const m of monitors) {
+    const isDown = m.status === 'down';
+    if (isDown) summary.down++;
+    let body: unknown = null;
+    if (isDown && !isInBatch(m.name) && !getHold(m.name)) {
+      body = { heartbeat: { status: 0, msg: `${m.message || 'down'} (replayed: Kuma shows it down since ${m.since ?? 'unknown'})` }, monitor: { name: m.name } };
+      summary.replayedDown.push(m.name);
+    } else if (m.status === 'up' && stillDown.has(m.name)) {
+      body = { heartbeat: { status: 1, msg: 'up (replayed)' }, monitor: { name: m.name } };
+      summary.replayedUp.push(m.name);
+    }
+    if (!body) continue;
+    try {
+      await deps.post(body);
+    } catch (err) {
+      summary.failed++;
+      logger.warn(`[reconcile] could not replay ${m.name}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  logger.info(
+    `[reconcile] read ${summary.read} monitors, ${summary.down} down; replayed ${summary.replayedDown.length} down and ${summary.replayedUp.length} up, ${summary.failed} failed`,
+  );
+  return summary;
+}
+
+/** Start the sweep. The first run waits for Discord to be ready, so a replay is not lost to a closed client. */
+export function startReconcile(
+  cfg: KumaConfig,
+  opts: { intervalMs: number; ready: () => boolean; post: ReconcileDeps['post'] },
+): () => void {
+  const tick = async () => {
+    if (!opts.ready()) return;
+    try {
+      await reconcileOnce(cfg, { post: opts.post });
+    } catch (err) {
+      logger.error(`[reconcile] cannot read Kuma, nothing was compared: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+  const first = setTimeout(() => void tick(), 15_000);
+  const timer = setInterval(() => void tick(), opts.intervalMs);
+  first.unref?.();
+  timer.unref?.();
+  return () => {
+    clearTimeout(first);
+    clearInterval(timer);
+  };
+}
