@@ -24,6 +24,11 @@ export interface JobHint {
   idempotent?: boolean;
 }
 
+/** True when the gateway refused a job field it does not know yet, so the call can go again without them. */
+function refusedJobField(call: JobHint, body: string): boolean {
+  return (call.job !== undefined || call.idempotent !== undefined) && /unknown field: (job|idempotent)\b/.test(body);
+}
+
 /** Drops the job fields unless the switch names this caller, so a caller moves over on its own. */
 export function withJob<T extends JobHint & { caller: string }>(s: GatewaySettings, call: T): T {
   const on = s.jobs === 'all' || (s.jobs instanceof Set && s.jobs.has(call.caller));
@@ -108,6 +113,8 @@ export async function gatewayChat(s: GatewaySettings, call: ChatCall, timeoutMs:
     throw new Error(`llm gateway call failed after the request may have been sent: ${(err as Error).message}`);
   }
   const text = await res.text();
+  // An older gateway refuses the job fields with a 400 before it runs anything, so one retry without them is safe.
+  if (res.status === 400 && refusedJobField(call, text)) return gatewayChat(s, { ...call, job: undefined, idempotent: undefined }, timeoutMs, signal, fetchImpl);
   if (!res.ok) throw answered(res.status, text);
   let j: { text?: string; toolCalls?: OllamaLike['message']['tool_calls']; doneReason?: string | null; tokensIn?: number; tokensOut?: number };
   try {
@@ -155,6 +162,7 @@ export async function gatewayAsk(s: GatewaySettings, call: AskCall, timeoutMs: n
     throw new Error(`llm gateway ask failed: ${(err as Error).message}`);
   }
   const text = await res.text();
+  if (res.status === 400 && refusedJobField(call, text)) return gatewayAsk(s, { ...call, job: undefined, idempotent: undefined }, timeoutMs, fetchImpl);
   if (!res.ok) throw answered(res.status, text);
   try {
     return String((JSON.parse(text) as { text?: unknown }).text ?? '');
