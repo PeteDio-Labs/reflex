@@ -110,17 +110,34 @@ export function cleanReading(text: string): string | null {
   return /[.!?"')]$/.test(t) ? t : null;
 }
 
-/** Services the logs say failed to start, found by code so a missed line in Qwen's reading cannot hide one. */
+/** At most this many services are named; the rest are counted, so one-off noise on many hosts stays one entry. */
+const MAX_SERVICES = 8;
+
+/**
+ * Services the logs say failed to start, found by code so a missed line in Qwen's reading cannot hide one. A service that
+ * failed on several hosts is one entry, named by its total and its hosts (up to 3), most failures first.
+ */
 export function failedServices(clusters: Cluster[]): string[] {
-  const out: string[] = [];
+  const by = new Map<string, { total: number; hosts: Map<string, number> }>();
   for (const c of clusters) {
     const m = /Failed to start ([\w@.-]+\.service)/.exec(c.sample);
-    if (m) out.push(`${m[1]} on ${c.host} (${c.count})`);
+    if (!m) continue;
+    const e = by.get(m[1]!) ?? { total: 0, hosts: new Map<string, number>() };
+    e.total += c.count;
+    e.hosts.set(c.host, (e.hosts.get(c.host) ?? 0) + c.count);
+    by.set(m[1]!, e);
   }
-  return out;
+  const all = [...by.entries()].sort((x, y) => y[1].total - x[1].total).map(([name, e]) => {
+    const hosts = [...e.hosts.entries()].sort((x, y) => y[1] - x[1]);
+    return hosts.length <= 3 ? `${name} on ${hosts.map(([h, n]) => `${h} (${n})`).join(', ')}` : `${name} on ${hosts.length} hosts (${e.total})`;
+  });
+  return all.length > MAX_SERVICES ? [...all.slice(0, MAX_SERVICES), `${all.length - MAX_SERVICES} more services`] : all;
 }
 
-const row = (c: Cluster): string => `| ${c.count} | ${c.fresh ? 'NEW' : ''} | ${c.host} | ${c.unit} | ${c.first.slice(11, 16)}-${c.last.slice(11, 16)}Z | ${c.sample.replace(/\|/g, '/')} |`;
+/** MM-DD HH:MM from an ISO time, so a window that crosses midnight reads in order. */
+const stamp = (iso: string): string => `${iso.slice(5, 10)} ${iso.slice(11, 16)}`;
+
+const row = (c: Cluster): string => `| ${c.count} | ${c.fresh ? 'NEW' : ''} | ${c.host} | ${c.unit} | ${stamp(c.first)} to ${stamp(c.last)}Z | ${c.sample.replace(/\|/g, '/')} |`;
 
 export async function runLogDigest(
   cfg: DigestConfig,
