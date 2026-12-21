@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'bun:test';
+import { askQwenTool, MAX_PROMPT_CHARS, RATE_MAX } from './askQwen.js';
+
+const gw = { url: 'http://127.0.0.1:3100', token: 'tok' };
+const ok = (text = 'hi') => async () => new Response(JSON.stringify({ text }), { status: 200 });
+
+describe('ask_qwen', () => {
+  it('asks the gateway as ollama with the caller and bearer, and returns the text', async () => {
+    let seen: { url: string; init?: RequestInit } | undefined;
+    const t = askQwenTool(gw, { fetch: (async (url: string, init?: RequestInit) => ((seen = { url, init }), new Response(JSON.stringify({ text: ' draft ' })))) as unknown as typeof fetch });
+    const out = await t.run({ prompt: 'p', system: 's' });
+    expect(seen!.url).toBe('http://127.0.0.1:3100/v1/ask');
+    expect((seen!.init!.headers as Record<string, string>).authorization).toBe('Bearer tok');
+    const body = JSON.parse(String(seen!.init!.body));
+    expect(body).toMatchObject({ caller: 'mcp-ask-qwen', provider: 'ollama', prompt: 'p', system: 's', priority: 8 });
+    expect((out.data as { text: string }).text).toBe('draft');
+    expect(out.source).toContain('1 of 20');
+  });
+
+  it('refuses a prompt over the cap and unknown keys', () => {
+    const t = askQwenTool(gw, { fetch: ok() as unknown as typeof fetch });
+    expect(t.input.safeParse({ prompt: 'x'.repeat(MAX_PROMPT_CHARS + 1) }).success).toBe(false);
+    expect(t.input.safeParse({ prompt: 'x', provider: 'opus' }).success).toBe(false);
+    expect(t.input.safeParse({ prompt: 'x', maxTokens: 5000 }).success).toBe(false);
+    expect(t.input.safeParse({ prompt: '   \n' }).success).toBe(false);
+    expect(t.readOnly).toBe(false);
+  });
+
+  it('stops at the hourly limit, says when to retry, and frees up after the window', async () => {
+    let clock = 1_000_000;
+    const t = askQwenTool(gw, { now: () => clock, fetch: ok() as unknown as typeof fetch });
+    for (let i = 0; i < RATE_MAX; i++) await t.run({ prompt: 'p' });
+    await expect(t.run({ prompt: 'p' })).rejects.toThrow('limit of 20 calls an hour; try again in about 60 minutes');
+    clock += 60 * 60 * 1000 + 1;
+    await expect(t.run({ prompt: 'p' })).resolves.toBeDefined();
+  });
+
+  it('allows one call at a time', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const t = askQwenTool(gw, { fetch: (async () => (await gate, new Response(JSON.stringify({ text: 'a' })))) as unknown as typeof fetch });
+    const first = t.run({ prompt: 'p' });
+    await expect(t.run({ prompt: 'q' })).rejects.toThrow('already has a call in flight');
+    release();
+    await first;
+  });
+
+  it('fails loudly on a gateway error and on empty text', async () => {
+    const bad = askQwenTool(gw, { fetch: (async () => new Response('{"echo":"SECRET-PROMPT","record":{"result":"error","error":"timeout"}}', { status: 502 })) as unknown as typeof fetch });
+    const err = await bad.run({ prompt: 'p' }).catch((e: Error) => e);
+    expect((err as Error).message).toContain('HTTP 502, result error, timeout');
+    expect((err as Error).message).not.toContain('SECRET-PROMPT');
+    const empty = askQwenTool(gw, { fetch: ok('  ') as unknown as typeof fetch });
+    await expect(empty.run({ prompt: 'p' })).rejects.toThrow('no text');
+  });
+});
