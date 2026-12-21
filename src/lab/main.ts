@@ -31,6 +31,7 @@ import { countLogsTool, queryLogsTool, traceRequestTool } from './tools/loki.js'
 import { whatChangedTool } from './tools/changes.js';
 import { alertTool, listPostsTool } from './tools/alerts.js';
 import { runHippocampusTidy } from './hippocampusTidy.js';
+import { runLogDigest } from './logDigest.js';
 import { askQwenTool } from './tools/askQwen.js';
 import { catchUpTool, journalAppendTool, journalReadTool, noteReadTool, noteWriteTool, notesListTool } from './tools/hippocampus.js';
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
@@ -215,6 +216,30 @@ if (cfg.hippocampusTidy && cfg.llmGateway) {
   scheduleTidy();
 } else if (cfg.hippocampusTidy) {
   log('hippocampus tidy off: no llm gateway is configured, and the tidy only runs where every call is audited');
+}
+
+// The overnight log digest (PET-1151). Needs Loki, the tidy token (it writes the proposals note) and the gateway.
+if (cfg.logDigest.mode === 'on') {
+  if (cfg.hippocampusTidy && cfg.llmGateway && cfg.loki) {
+    const dCfg = { baseUrl: cfg.hippocampusTidy.baseUrl, tidyToken: cfg.hippocampusTidy.tidyToken };
+    const loki = cfg.loki;
+    const gw = cfg.llmGateway;
+    const at = cfg.logDigest.at;
+    const runDigest = singleFlight(() => runLogDigest(dCfg, loki, gw));
+    const scheduleDigest = (): void => {
+      const wait = msUntil(at, new Date());
+      log('log digest scheduled', { at: `${at}Z`, inMinutes: Math.round(wait / 60_000) });
+      setTimeout(() => {
+        runDigest()
+          .then((o) => log('log digest', { ...o }))
+          .catch((err) => log('log digest failed', { level: 'error', error: (err as Error).message }))
+          .finally(scheduleDigest);
+      }, wait);
+    };
+    scheduleDigest();
+  } else {
+    log('log digest off: it needs LAB_LOKI_URL, the tidy token and the llm gateway', { level: 'error' });
+  }
 }
 
 // The morning brief (PET-995). Checked each minute against the Eastern clock, so a clock change needs no
