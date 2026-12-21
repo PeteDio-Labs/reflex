@@ -57,6 +57,27 @@ describe('log digest', () => {
     expect(failedServices(c)).toEqual(['lab-agent.service on media-dash-237 (1)']);
   });
 
+  it('folds one service failing on many hosts into one entry and caps the list', () => {
+    const l = (host: string, svc: string, n = 1) => Array.from({ length: n }, () => ({ ts: ns('2026-12-21T00:00:00Z'), host, unit: 'init.scope', line: `Failed to start ${svc}.service - x` }));
+    const lines = [...l('pve03', 'cups', 5), ...l('a', 'openipmi'), ...l('b', 'openipmi'), ...l('c', 'openipmi'), ...l('d', 'openipmi'), ...l('pve03', 'cups', 0)];
+    expect(failedServices(buildClusters(lines, new Set()))).toEqual(['cups.service on pve03 (5)', 'openipmi.service on 4 hosts (4)']);
+    const many = 'abcdefghij'.split('').map((x) => l('h', `svc${x}`)).flat();
+    const out = failedServices(buildClusters(many, new Set()));
+    expect(out).toHaveLength(9);
+    expect(out[8]).toBe('2 more services');
+  });
+
+  it('prints the window with dates, so a span across midnight reads in order', async () => {
+    const { f, seen } = fake({ loki: lokiBody([['2026-12-20T14:17:00Z', 'boom', ''], ['2026-12-21T08:18:00Z', 'boom', '']]) });
+    await runLogDigest(cfg, loki, gw, { fetch: f });
+    expect(JSON.parse(seen.find((x) => x.method === 'PUT')!.body!).text).toContain('12-20 14:17 to 12-21 08:18Z');
+  });
+
+  it('keeps first and last as full times for a span across midnight', () => {
+    const c = buildClusters([{ ts: ns('2026-12-20T14:17:00Z'), host: 'h', unit: 'u', line: 'x' }, { ts: ns('2026-12-21T08:18:00Z'), host: 'h', unit: 'u', line: 'x' }], new Set());
+    expect([c[0]!.first, c[0]!.last]).toEqual(['2026-12-20T14:17:00.000Z', '2026-12-21T08:18:00.000Z']);
+  });
+
   it('retries once when the first answer is reasoning, then says there is no reading', async () => {
     let n = 0;
     const base = fake({ loki: lokiBody([['2026-12-21T03:00:00Z', 'Failed to start cups.service', '']]) });
