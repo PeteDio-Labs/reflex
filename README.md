@@ -648,3 +648,12 @@ With the token and admin list set, pete-bot also starts `keys.yml` `list` 90 sec
 - **Every write waits on the tap.** A request here only asks. Six writes an hour at most, five seconds apart.
 - **Same origin only.** The CORS rule covers `GET /api/dashboard` alone, a request with another `Origin` is refused, and the body must be `application/json`. A dashboard on staging or on AWS cannot call it.
 - **Off until configured.** Without `GITHUB_KEYS_TOKEN` and `KEYS_ADMIN_EMAILS`, every `/api/keys` route answers 404. A signed-in email outside `KEYS_ADMIN_EMAILS` gets 403.
+
+## Quick-action buttons on a hub DM
+
+`POST /v1/post` and the lab MCP's `notify_pedro` accept an optional `actions` array of up to four
+`{ id, label }` buttons. `id` matches `^[a-z0-9-]{1,24}$` and must be unique; `label` is 1 to 30
+characters. Only the owner can tap one. The first tap records an `answer` event in the alert log,
+edits the DM to add `Answered: <label>` and removes the buttons. To read the answer, call `get_alert`
+with the returned `AL-` ID: it shows the action and time, or `no answer yet`. Code can call
+`readAnswers(alertId?)` from `src/server/alertLog.ts`.

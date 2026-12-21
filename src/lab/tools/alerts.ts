@@ -76,10 +76,18 @@ export function alertTool(logPath: string, loki?: LokiConfig): LabTool {
       const related = await relatedLogs(loki, events, requestIds);
       return {
         source: `alert log: ${events.length} event(s) for ${id}, from ${examined}; related logs: ${related.note}`,
-        data: { id, requestIds, events: events.slice(-MAX_EVENTS), relatedLogs: related.lines },
+        data: { id, answer: answerOf(events), requestIds, events: events.slice(-MAX_EVENTS), relatedLogs: related.lines },
       };
     },
   };
+}
+
+/** The first recorded tap on this alert's buttons, or the plain words `no answer yet`. */
+function answerOf(events: unknown[]): { action: string; at: string } | 'no answer yet' {
+  for (const e of events as { kind?: string; action?: string; ts?: string }[]) {
+    if (e.kind === 'answer' && typeof e.action === 'string') return { action: e.action, at: String(e.ts) };
+  }
+  return 'no answer yet';
 }
 
 /**
@@ -88,7 +96,7 @@ export function alertTool(logPath: string, loki?: LokiConfig): LabTool {
  */
 export function listPostsTool(logPath: string): LabTool {
   const input = z.object({
-    kind: z.enum(['down', 'up', 'info', 'notify', 'report', 'desk', 'hub']).optional().describe('Only this kind of event'),
+    kind: z.enum(['down', 'up', 'info', 'notify', 'report', 'desk', 'hub', 'answer']).optional().describe('Only this kind of event'),
     outcome: z.enum(['posted', 'repeat', 'recorded', 'failed']).optional().describe('Only hub events with this outcome: posted reached Discord, recorded and repeat did not'),
     limit: z.number().int().min(1).max(50).optional().describe('How many events, default 20'),
   });

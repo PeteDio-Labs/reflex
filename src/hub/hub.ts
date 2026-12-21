@@ -27,6 +27,23 @@ export interface Tap {
 }
 export interface PostOptions {
   taps?: Tap[];
+  /** Quick-action buttons. They become buttons with customId `hub:<alertId>:<actionId>`; `alertId` is required with them. */
+  actions?: PostAction[];
+  alertId?: string;
+}
+
+/** One quick-action button on a hub DM. */
+export interface PostAction {
+  id: string;
+  label: string;
+}
+
+/** The customId prefix of a hub button, and its parser. The whole customId stays under Discord's 100 characters. */
+export const HUB_BUTTON_PREFIX = 'hub';
+export const hubCustomId = (alertId: string, actionId: string): string => `${HUB_BUTTON_PREFIX}:${alertId}:${actionId}`;
+export function parseHubCustomId(customId: string): { alertId: string; actionId: string } | null {
+  const m = /^hub:(AL-[0-9A-HJKMNP-TV-Z]{5}):([a-z0-9-]{1,24})$/.exec(customId);
+  return m ? { alertId: m[1]!, actionId: m[2]! } : null;
 }
 
 /** A repeat of the same key inside this window is recorded, not posted again. */
