@@ -325,3 +325,50 @@ export function pveBackupJobsTool(client: ProxmoxClient): LabTool {
     },
   };
 }
+
+export interface NodeInterface {
+  iface: string;
+  type: string;
+  active: boolean;
+  address: string;
+  gateway: string;
+  bridgePorts: string;
+  autostart: boolean;
+}
+
+/** One node's network config, read-only (PET-931). Fields are an allowlist: nothing else leaves. */
+export async function readNodeNetwork(client: ProxmoxClient, node: string): Promise<NodeInterface[]> {
+  const raw = await client.get<Array<Record<string, unknown>>>(`/nodes/${node}/network`);
+  if (!Array.isArray(raw)) throw new LabToolError(`Proxmox nodes/${node}/network did not answer with a list`);
+  // Every node has at least a loopback or a bridge, so zero rows means the token sees nothing.
+  if (raw.length === 0) throw new LabToolError(`Proxmox nodes/${node}/network returned 0 interfaces; the token likely lacks Sys.Audit on /nodes/${node}`);
+  return raw.map((n) => ({
+    iface: String(n.iface ?? ''),
+    type: String(n.type ?? ''),
+    active: Number(n.active ?? 0) !== 0,
+    address: String(n.cidr ?? n.address ?? ''),
+    gateway: String(n.gateway ?? ''),
+    bridgePorts: String(n.bridge_ports ?? ''),
+    autostart: Number(n.autostart ?? 0) !== 0,
+  }));
+}
+
+export function pveNodeNetworkTool(client: ProxmoxClient): LabTool {
+  const input = z.object({ node: z.string().regex(/^[a-z0-9][a-z0-9-]{0,30}$/, 'a node name such as pve03') });
+  return {
+    name: 'get_node_network',
+    description:
+      'The network interfaces of one Proxmox node (bridges, addresses, gateway, bridge ports, active and autostart). ' +
+      'Use it to check which bridge carries the LAN and the gateway on pve02 or pve03 without a host step.',
+    input,
+    ignoredKeys: ['title'],
+    async run({ node }: z.infer<typeof input>) {
+      const interfaces = await readNodeNetwork(client, node);
+      const up = interfaces.filter((i) => i.active).length;
+      return {
+        source: `${interfaces.length} interfaces (${up} active) from Proxmox nodes/${node}/network`,
+        data: { node, interfaces },
+      };
+    },
+  };
+}

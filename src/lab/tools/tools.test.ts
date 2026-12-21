@@ -16,7 +16,7 @@ import { buildLabTools, toolDefinitions } from './index.js';
 import { kumaStatusTool } from './kuma.js';
 import { labOverviewTool } from './overview.js';
 import { PlaneClient, planeItemTool, planeProjectsTool } from './plane.js';
-import { ProxmoxClient, pveBackupJobsTool, pveGuestsTool, pveGuestTool } from './proxmox.js';
+import { ProxmoxClient, pveBackupJobsTool, pveNodeNetworkTool, pveGuestsTool, pveGuestTool } from './proxmox.js';
 import { makeTestRepo, type TestRepo } from './testGit.js';
 import { callTool, capText, inputJsonSchema, LabToolError, type LabTool, type ToolResult } from './types.js';
 
@@ -598,7 +598,7 @@ describe('buildLabTools', () => {
     });
     const defs = toolDefinitions(tools);
     expect(defs.map((d) => d.name)).toEqual([
-      'get_overview', 'find_host', 'get_host_note', 'list_guests', 'get_guest', 'list_backup_jobs', 'check_monitors', 'get_git_history', 'check_merge_desk', 'check_services', 'check_secrets',
+      'get_overview', 'find_host', 'get_host_note', 'list_guests', 'get_guest', 'list_backup_jobs', 'get_node_network', 'check_monitors', 'get_git_history', 'check_merge_desk', 'check_services', 'check_secrets',
     ]);
     // get_plane_item and list_plane_projects join only when a Plane token is configured.
     const withPlane = buildLabTools({
@@ -744,5 +744,21 @@ describe('list_backup_jobs', () => {
     expect(error(await callTool(pveBackupJobsTool(new ProxmoxClient({ ...cfg, fetch: stubFetch(empty) })), {}))).toContain('0 vzdump tasks');
     const none = stubFetch({ '/cluster/backup': json('{"data":[]}') });
     expect(error(await callTool(pveBackupJobsTool(new ProxmoxClient({ ...cfg, fetch: none })), {}))).toContain('lists 0 jobs');
+  });
+});
+
+describe('get_node_network', () => {
+  const cfg = { baseUrl: 'https://192.168.50.10:8006', tokenId: 'lab-agent@pve!audit', tokenSecret: 's3cret', caPem: CA };
+  const rows = '{"data":[{"iface":"vmbr0","type":"bridge","active":1,"autostart":1,"cidr":"192.168.50.10/24","gateway":"192.168.50.1","bridge_ports":"eno1"},{"iface":"vmbr1","type":"bridge","active":0}]}';
+  it('lists interfaces with the bridge ports and counts what it read', async () => {
+    const t = pveNodeNetworkTool(new ProxmoxClient({ ...cfg, fetch: stubFetch({ '/nodes/pve03/network': json(rows) }) }));
+    const out = data(await callTool(t, { node: 'pve03' }));
+    expect(out.source).toContain('2 interfaces (1 active)');
+    expect((out.data.interfaces as Array<{ iface: string; gateway: string; bridgePorts: string }>)[0]).toMatchObject({ iface: 'vmbr0', gateway: '192.168.50.1', bridgePorts: 'eno1' });
+  });
+  it('errors on an empty list and refuses a node name with a path in it', async () => {
+    const empty = pveNodeNetworkTool(new ProxmoxClient({ ...cfg, fetch: stubFetch({ '/nodes/pve03/network': json('{"data":[]}') }) }));
+    expect(error(await callTool(empty, { node: 'pve03' }))).toContain('0 interfaces');
+    expect(error(await callTool(empty, { node: '../cluster' }))).toBeTruthy();
   });
 });
