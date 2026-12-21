@@ -50,6 +50,7 @@ export function labOverviewTool(tools: Map<string, LabTool>, now: () => number =
       'Start here to learn what is wrong in the lab right now. One call returns the monitors that are not up, the guests that ' +
       'are not running, the merge desk state and the unit state on 237, each read on its own. `attention` lists what to look at. ' +
       '`allSectionsRead` is false when a source could not be read, and then an empty `attention` does not mean healthy. ' +
+      '`sections.desk.codex` says whether Codex has quota (ok, blocked or unknown), and `attention` names the window when it is out. ' +
       'Use check_monitors, list_guests, check_merge_desk or check_services for detail.',
     input,
     async run() {
@@ -74,12 +75,15 @@ export function labOverviewTool(tools: Map<string, LabTool>, now: () => number =
           };
         }),
         guard('check_merge_desk', (r) => {
-          const desk = r.data.desk as { mode?: unknown; lastPollAt?: string | null; lastPollError?: string | null };
+          const desk = r.data.desk as { mode?: unknown; lastPollAt?: string | null; lastPollError?: string | null; codex?: { state?: string; at?: string | null; blockedBy?: string | null; limits?: string[] } };
           const at = desk.lastPollAt ?? null;
           const age = at ? now() - Date.parse(at) : null;
           // No poll yet, an unreadable time, or an old one: the desk may have stalled with no error.
           const stalled = age === null || Number.isNaN(age) || age > DESK_STALE_MS;
-          return { ok: true, mode: desk.mode ?? null, lastPollAt: at, lastPollError: desk.lastPollError ?? null, stalled };
+          // `unknown` is kept as `unknown`: a desk that has run no review since it started cannot say Codex has quota.
+          const c = desk.codex;
+          const codex = { state: c?.state === 'ok' || c?.state === 'blocked' ? c.state : 'unknown', since: c?.at ?? null, blockedBy: c?.blockedBy ?? null, limits: Array.isArray(c?.limits) ? c.limits : [] };
+          return { ok: true, mode: desk.mode ?? null, lastPollAt: at, lastPollError: desk.lastPollError ?? null, stalled, codex };
         }),
         guard('check_services', (r) => {
           const units = list<{ unit: string; active: string; sub: string; restarts: number | null; result: string }>(r, 'units');
@@ -102,6 +106,10 @@ export function labOverviewTool(tools: Map<string, LabTool>, now: () => number =
       if (monitors.ok) for (const m of monitors.notUp as Array<{ name: string; status: string }>) attention.push(`monitor ${m.name} is ${m.status}`);
       if (guests.ok) for (const g of guests.notRunning as Array<{ vmid: number; name: string; status: string }>) attention.push(`guest ${g.vmid} ${g.name} is ${g.status}`);
       if (desk.ok && desk.stalled) attention.push(`desk has not polled in the last hour (last poll ${String(desk.lastPollAt ?? 'never')})`);
+      if (desk.ok) {
+        const c = desk.codex as { state: string; since: string | null; blockedBy: string | null; limits: string[] };
+        if (c.state === 'blocked') attention.push(`Codex is out of quota${c.blockedBy ? ` (blocked by ${c.blockedBy})` : ''} since ${String(c.since ?? 'an unknown time')}${c.limits.length ? `: ${c.limits.join('; ').slice(0, 300)}` : ''}`);
+      }
       if (desk.ok && desk.lastPollError) attention.push(`desk poll error: ${String(desk.lastPollError).slice(0, 200)}`);
       if (services.ok) for (const u of services.notActive as Array<{ unit: string; active: string; sub: string }>) attention.push(`unit ${u.unit} is ${u.active}/${u.sub}`);
 
