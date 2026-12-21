@@ -22,18 +22,26 @@ export interface CodexQuotaState {
   runsSeen: number;
 }
 
+/** /health is public, so only a line of exactly codex-quota's shape passes, and the window is one of two words. */
+const LIMIT_LINE = /^(5-hour|weekly): [\d.]{1,6}% used, limit [\d.]{1,6}%, resets [A-Za-z0-9:, ]{1,40}( \(over\))?$/;
+const WINDOWS = new Set(['5-hour', 'weekly']);
+/** A refusal on quota says so with one of these. A bare mention of `codex-quota` does not count. */
+const REFUSED = /rate_limit_reached|^BLOCKED BY:/m;
+
 export class CodexQuotaWatch {
   private s: CodexQuotaState = { state: 'unknown', at: null, blockedBy: null, limits: [], runsSeen: 0 };
 
   constructor(private readonly now: () => Date = () => new Date()) {}
 
   note(run: Pick<CodexRun, 'exitCode' | 'tail'>): void {
-    const result = usageResult(run);
+    // Stricter than usageResult: a failure that only mentions codex-quota is not a quota refusal.
+    const result = usageResult(run) === 'rate_limited' && REFUSED.test(run.tail) ? 'rate_limited' : usageResult(run) === 'ok' ? 'ok' : 'other';
     const at = this.now().toISOString();
     const runsSeen = this.s.runsSeen + 1;
     if (result === 'rate_limited') {
       const q = parseQuota(run.tail);
-      this.s = { state: 'blocked', at, blockedBy: q.blockedBy ?? null, limits: q.limits.slice(0, 6), runsSeen };
+      const blockedBy = q.blockedBy && WINDOWS.has(q.blockedBy) ? q.blockedBy : null;
+      this.s = { state: 'blocked', at, blockedBy, limits: q.limits.filter((l) => LIMIT_LINE.test(l)).slice(0, 6), runsSeen };
     } else if (result === 'ok') {
       this.s = { state: 'ok', at, blockedBy: null, limits: [], runsSeen };
     } else {

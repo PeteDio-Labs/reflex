@@ -82,7 +82,7 @@ export function labOverviewTool(tools: Map<string, LabTool>, now: () => number =
           const stalled = age === null || Number.isNaN(age) || age > DESK_STALE_MS;
           // `unknown` is kept as `unknown`: a desk that has run no review since it started cannot say Codex has quota.
           const c = desk.codex;
-          const codex = { state: c?.state ?? 'unknown', since: c?.at ?? null, blockedBy: c?.blockedBy ?? null, limits: Array.isArray(c?.limits) ? c.limits : [] };
+          const codex = { state: c?.state === 'ok' || c?.state === 'blocked' ? c.state : 'unknown', since: c?.at ?? null, blockedBy: c?.blockedBy ?? null, limits: Array.isArray(c?.limits) ? c.limits : [] };
           return { ok: true, mode: desk.mode ?? null, lastPollAt: at, lastPollError: desk.lastPollError ?? null, stalled, codex };
         }),
         guard('check_services', (r) => {
