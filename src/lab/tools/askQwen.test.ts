@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { inputJsonSchema } from '../../mcp-kit/tool.js';
-import { askQwenTool, MAX_PROMPT_CHARS, RATE_MAX } from './askQwen.js';
+import { askQwenTool, MAX_IN_FLIGHT, MAX_PROMPT_CHARS, RATE_MAX } from './askQwen.js';
 
 const gw = { url: 'http://127.0.0.1:3100', token: 'tok' };
 const ok = (text = 'hi') => async () => new Response(JSON.stringify({ text }), { status: 200 });
@@ -15,7 +15,7 @@ describe('ask_qwen', () => {
     const body = JSON.parse(String(seen!.init!.body));
     expect(body).toMatchObject({ caller: 'mcp-ask-qwen', provider: 'ollama', prompt: 'p', system: 's', priority: 8 });
     expect((out.data as { text: string }).text).toBe('draft');
-    expect(out.source).toContain('1 of 20');
+    expect(out.source).toContain('1 of 60');
   });
 
   it('has an input the MCP kit can turn into a JSON Schema (a refine here crashed lab-agent at startup)', () => {
@@ -38,19 +38,20 @@ describe('ask_qwen', () => {
     let clock = 1_000_000;
     const t = askQwenTool(gw, { now: () => clock, fetch: ok() as unknown as typeof fetch });
     for (let i = 0; i < RATE_MAX; i++) await t.run({ prompt: 'p' });
-    await expect(t.run({ prompt: 'p' })).rejects.toThrow('limit of 20 calls an hour; try again in about 60 minutes');
+    await expect(t.run({ prompt: 'p' })).rejects.toThrow('limit of 60 calls an hour; try again in about 60 minutes');
     clock += 60 * 60 * 1000 + 1;
     await expect(t.run({ prompt: 'p' })).resolves.toBeDefined();
   });
 
-  it('allows one call at a time', async () => {
+  it('allows MAX_IN_FLIGHT calls at a time', async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     const t = askQwenTool(gw, { fetch: (async () => (await gate, new Response(JSON.stringify({ text: 'a' })))) as unknown as typeof fetch });
-    const first = t.run({ prompt: 'p' });
-    await expect(t.run({ prompt: 'q' })).rejects.toThrow('already has a call in flight');
+    const running = Array.from({ length: MAX_IN_FLIGHT }, () => t.run({ prompt: 'p' }));
+    await expect(t.run({ prompt: 'q' })).rejects.toThrow(`already has ${MAX_IN_FLIGHT} calls in flight`);
     release();
-    await first;
+    await Promise.all(running);
+    await expect(t.run({ prompt: 'r' })).resolves.toBeDefined();
   });
 
   it('fails loudly on a gateway error and on empty text', async () => {

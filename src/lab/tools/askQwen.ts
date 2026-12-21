@@ -5,7 +5,7 @@
  * `ollama`, so the call is queued and audited as caller `mcp-ask-qwen`. It never names a hosted lane, so it spends
  * no money, and it never falls back to Ollama direct: with no gateway the tool is not registered at all.
  *
- * ⚠ THE LIMITS LIVE HERE, IN ONE PLACE. At most RATE_MAX calls per RATE_WINDOW_MS and one call in flight, counted
+ * ⚠ THE LIMITS LIVE HERE, IN ONE PLACE. At most RATE_MAX calls per RATE_WINDOW_MS and MAX_IN_FLIGHT calls in flight, counted
  * in this process. A refused call says why and when to retry. A prompt over MAX_PROMPT_CHARS is refused, never cut.
  * The prompt and the reply are never logged by this tool.
  */
@@ -16,7 +16,9 @@ import { LabToolError, type LabTool } from './types.js';
 export const MAX_PROMPT_CHARS = 12_000;
 export const MAX_SYSTEM_CHARS = 2_000;
 export const MAX_REPLY_TOKENS = 1_024;
-export const RATE_MAX = 20;
+export const RATE_MAX = 60;
+// One per Ollama lane the gateway round-robins over (LLM_OLLAMA_LANES), so parallel calls land on different GPUs.
+export const MAX_IN_FLIGHT = 2;
 export const RATE_WINDOW_MS = 60 * 60 * 1000;
 const CALLER = 'mcp-ask-qwen';
 // The gateway queues the call and runs it under its own deadline, so the wait here is longer.
@@ -33,7 +35,7 @@ export interface AskQwenOptions {
 export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {}): LabTool {
   const now = opts.now ?? Date.now;
   const calls: number[] = [];
-  let inFlight = false;
+  let inFlight = 0;
   const input = z
     .object({
       // A regex, not a refine: the MCP kit builds a JSON Schema from the zod type and refuses a refine (ZodEffects) at startup.
@@ -49,18 +51,18 @@ export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {})
     description:
       'Send one prompt to Qwen on the lab GPUs through the model gateway, and get its text back. Use it to hand a bounded, ' +
       `mechanical job to Qwen: draft, classify, summarize. The prompt may hold up to ${MAX_PROMPT_CHARS} characters. ` +
-      `At most ${RATE_MAX} calls an hour and one at a time. Qwen has no tools and no memory here, so put everything it needs in the prompt. ` +
+      `At most ${RATE_MAX} calls an hour and ${MAX_IN_FLIGHT} at a time; send them together to use every GPU. Qwen has no tools and no memory here, so put everything it needs in the prompt. ` +
       'Failed and timed-out calls count toward the limit. Review its answer before you act on it. Never send a secret.',
     input,
     async run({ prompt, system, maxTokens }: z.infer<typeof input>) {
       const t = now();
       while (calls.length && calls[0]! <= t - RATE_WINDOW_MS) calls.shift();
-      if (inFlight) throw new LabToolError('ask_qwen already has a call in flight; wait for it and ask again');
+      if (inFlight >= MAX_IN_FLIGHT) throw new LabToolError(`ask_qwen already has ${MAX_IN_FLIGHT} calls in flight; wait for one and ask again`);
       if (calls.length >= RATE_MAX) {
         const retryMin = Math.ceil((calls[0]! + RATE_WINDOW_MS - t) / 60_000);
         throw new LabToolError(`ask_qwen is at its limit of ${RATE_MAX} calls an hour; try again in about ${retryMin} minutes`);
       }
-      inFlight = true;
+      inFlight++;
       calls.push(t);
       try {
         const text = (
@@ -74,7 +76,7 @@ export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {})
         if (err instanceof GatewayAnswered) throw new LabToolError(`ask_qwen failed: the gateway answered HTTP ${err.status}${err.result ? `, result ${err.result}` : ''}${err.detail ? `, ${err.detail}` : ''}`);
         throw new LabToolError(`ask_qwen failed: ${(err as Error).message}`);
       } finally {
-        inFlight = false;
+        inFlight--;
       }
     },
   };
