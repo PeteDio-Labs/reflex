@@ -79,6 +79,9 @@ export interface DeskEnv {
   DESK_APP_KEY_PATH?: string;
   DESK_POLL_MS?: string;
   DESK_STATE_PATH?: string;
+  /** CHG-0024: the Hippocampus URL and token the review ledger writes to. Empty URL turns the ledger off. */
+  DESK_LEDGER_URL?: string;
+  DESK_LEDGER_TOKEN?: string;
   DESK_CLASSIFIER_REPO?: string;
   DESK_CLASSIFIER_PATH?: string;
   DESK_PYTHON?: string;

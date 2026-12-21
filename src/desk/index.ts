@@ -8,6 +8,7 @@ import type { Client } from 'discord.js';
 import { loadDeskSettings, type DeskState, type DeskEnv } from './config.js';
 import { CodexQueue } from './codex.js';
 import { CodexReviewRequests } from './review-requests.js';
+import { hippocampusLedger, offLedger } from './review-ledger.js';
 import { MergeDesk, type DeskStatus } from './desk.js';
 import { discordNotifier } from './discord.js';
 import { GitHubApp } from './github.js';
@@ -69,7 +70,20 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
   const github = new GitHubApp({ appId: s.appId, installationId: s.installationId, privateKeyPem: s.privateKeyPem, org: s.org });
   deskGithub = github;
   // A queued second opinion makes Codex required for that PR (decide.ts), so the mark is saved before the queue call.
+  // CHG-0024: DESK_LEDGER_URL turns the review ledger on. A URL with no token is a start-up error, not a silent skip.
+  const ledgerUrl = (env.DESK_LEDGER_URL ?? '').trim();
+  let ledger = offLedger;
+  if (ledgerUrl) {
+    try {
+      ledger = hippocampusLedger({ baseUrl: ledgerUrl, token: (env.DESK_LEDGER_TOKEN ?? '').trim(), log: logger });
+    } catch (err) {
+      // A bad ledger setting must not stop the merge desk or the reports that start after it. It stays off, and says why.
+      logger.error(`[Desk] Review ledger is OFF: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  logger.info(`[Desk] Review ledger ${ledger === offLedger ? 'off' : `on (${ledgerUrl})`}`);
   reviewRequests = new CodexReviewRequests({
+    ledger,
     queue: codex,
     github,
     // A requested review may name a review-only repo, which the desk never polls, so only a desk repo gets the mark.
