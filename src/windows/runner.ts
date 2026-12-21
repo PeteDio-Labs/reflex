@@ -45,9 +45,10 @@ export class WindowRunner {
     const p = this.d.settings.statePath;
     if (!p || !existsSync(p)) return;
     try {
-      const j = JSON.parse(readFileSync(p, 'utf8')) as { fired?: string[]; told?: string[] };
+      const j = JSON.parse(readFileSync(p, 'utf8')) as { fired?: string[]; told?: string[]; uncertain?: string[] };
       this.fired = new Set(j.fired ?? []);
       this.told = new Set(j.told ?? []);
+      this.uncertain = new Set(j.uncertain ?? []);
     } catch {
       this.d.log.error('[Windows] The state file could not be read; starting with none fired');
     }
@@ -61,7 +62,7 @@ export class WindowRunner {
     try {
       // Write a temporary file and rename it, so a crash never leaves a cut-off file that reads as "none fired".
       const tmp = `${p}.tmp`;
-      writeFileSync(tmp, JSON.stringify({ fired: keep(this.fired), told: keep(this.told) }));
+      writeFileSync(tmp, JSON.stringify({ fired: keep(this.fired), told: keep(this.told), uncertain: keep(this.uncertain) }));
       renameSync(tmp, p);
     } catch (e) {
       this.d.log.error(`[Windows] The state file could not be written: ${(e as Error).message}`);
@@ -131,6 +132,9 @@ export class WindowRunner {
             continue;
           }
         }
+        // Write the key down before the POST, so a restart that cuts the answer off looks for the run first.
+        this.uncertain.add(w.key);
+        this.save();
         try {
           await this.dispatch(w.slot);
           this.fired.add(w.key);
@@ -138,16 +142,33 @@ export class WindowRunner {
           this.d.log.info(`[Windows] Dispatched ${w.slot} ${w.minutesLate} minute(s) after its slot`);
         } catch (e) {
           this.d.log.error(`[Windows] Dispatch of ${w.slot} failed: ${(e as Error).message}`);
-          // Only a 4xx other than a timeout is a sure refusal. Anything else may have been accepted.
-          if (!/^GitHub answered HTTP 4\d\d/.test((e as Error).message)) this.uncertain.add(w.key);
+          // Only a 4xx other than 408 is a sure refusal. Anything else may have been accepted, so the key stays.
+          if (/^GitHub answered HTTP 4(?!08)\d\d/.test((e as Error).message)) {
+            this.uncertain.delete(w.key);
+            this.save();
+          }
         }
       }
       for (const w of missedWindows(at, this.fired)) {
         if (this.told.has(w.key)) continue;
+        let unsure = false;
+        if (this.uncertain.has(w.key)) {
+          // A try may have started the run although its answer was lost. Look once more before saying it did not.
+          const seen = await this.dispatchRun(w.slot, new Date(at.getTime() - w.minutesLate * 60_000));
+          if (seen === 'yes') {
+            this.fired.add(w.key);
+            this.save();
+            this.d.log.info(`[Windows] ${w.slot} was dispatched although the answer was lost; counted as fired`);
+            continue;
+          }
+          unsure = seen === 'unknown';
+        }
         // Mark it told only after the DM went out, so a failed DM is tried again until the miss window closes.
         try {
           await this.d.notify(
-            `The ${w.slot} patch window was not started: no dispatch to GitHub succeeded in ${w.minutesLate} minutes (it failed, or Reflex was down). The schedule backup patches nothing when it starts late.`,
+            unsure
+              ? `The ${w.slot} patch window may not have started: the dispatch answer was lost and GitHub could not be asked whether a run exists. Check the Actions tab for 'lab-window dispatch ${w.slot}'.`
+              : `The ${w.slot} patch window was not started: no dispatch to GitHub succeeded in ${w.minutesLate} minutes (it failed, or Reflex was down). The schedule backup patches nothing when it starts late.`,
           );
           this.told.add(w.key);
           this.save();

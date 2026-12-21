@@ -190,4 +190,15 @@ describe('WindowRunner state and failures', () => {
     await r.tick();
     expect(calls.filter((u) => u.endsWith('/dispatches'))).toHaveLength(1);
   });
+  it('looks for the run after a restart that cut the answer off, and treats 408 as unsure', async () => {
+    const p = join(dir, 'c.json');
+    const calls: string[] = [];
+    const f502 = (async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? 'GET'} ${url}`);
+      return init?.method === 'POST' ? new Response('', { status: 408 }) : new Response(JSON.stringify({ workflow_runs: [{ display_title: 'lab-window dispatch apps', created_at: '2026-12-19T09:30:12Z' }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    await withState(p, '2026-12-19T09:30:20Z', f502, async () => {}).tick();
+    await withState(p, '2026-12-19T09:31:00Z', f502, async () => {}).tick();
+    expect(calls.filter((c) => c.startsWith('POST'))).toHaveLength(1);
+  });
 });
