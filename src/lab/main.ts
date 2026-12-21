@@ -236,7 +236,7 @@ if (cfg.hippocampusTidy && cfg.drift.notifyUrl && cfg.drift.notifyToken) {
     statePath: process.env.LAB_WATCHDOG_STATE ?? 'host-watchdog-state.json',
   };
   const sentLog: number[] = [];
-  const answers = alertLogAnswers(process.env.ALERT_LOG_PATH ?? '');
+  const answers = alertLogAnswers(cfg.alertLogPath ?? '');
   const runWatchdog = singleFlight(() => runHostWatchdog(wdCfg, { answers, sentLog, log }));
   const tick = (): void => {
     runWatchdog()

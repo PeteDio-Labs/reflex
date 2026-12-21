@@ -105,7 +105,7 @@ export interface AnswerSource {
 
 /**
  * The real answer source. It follows the `kind: 'answer'` events the hub records in the alert log (the JSON lines
- * at ALERT_LOG_PATH, plus the rotated `.1` generation): an event with this alert's `id` carries the pressed button's
+ * at LAB_ALERT_LOG_PATH, plus the rotated `.1` generation): an event with this alert's `id` carries the pressed button's
  * id in `action` (or, when the hub stores it as text, in `detail`) and its time in `ts`. With no log path it
  * returns no answers, so an unconfigured watchdog never snoozes.
  */
