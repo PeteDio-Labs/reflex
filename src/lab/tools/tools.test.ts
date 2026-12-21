@@ -759,6 +759,9 @@ describe('get_node_network', () => {
   it('errors on an empty list and refuses a node name with a path in it', async () => {
     const empty = pveNodeNetworkTool(new ProxmoxClient({ ...cfg, fetch: stubFetch({ '/nodes/pve03/network': json('{"data":[]}') }) }));
     expect(error(await callTool(empty, { node: 'pve03' }))).toContain('0 interfaces');
-    expect(error(await callTool(empty, { node: '../cluster' }))).toBeTruthy();
+    const seen: Array<{ url: string }> = [];
+    const guarded = pveNodeNetworkTool(new ProxmoxClient({ ...cfg, fetch: stubFetch({}, seen) }));
+    expect(error(await callTool(guarded, { node: '../cluster' }))).toBeTruthy();
+    expect(seen).toHaveLength(0); // refused before any request left
   });
 });

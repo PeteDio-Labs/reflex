@@ -342,6 +342,7 @@ export async function readNodeNetwork(client: ProxmoxClient, node: string): Prom
   if (!Array.isArray(raw)) throw new LabToolError(`Proxmox nodes/${node}/network did not answer with a list`);
   // Every node has at least a loopback or a bridge, so zero rows means the token sees nothing.
   if (raw.length === 0) throw new LabToolError(`Proxmox nodes/${node}/network returned 0 interfaces; the token likely lacks Sys.Audit on /nodes/${node}`);
+  if (raw.some((n) => n === null || typeof n !== 'object')) throw new LabToolError(`Proxmox nodes/${node}/network answered with a row that is not an object`);
   return raw.map((n) => ({
     iface: String(n.iface ?? ''),
     type: String(n.type ?? ''),
