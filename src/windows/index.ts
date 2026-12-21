@@ -19,21 +19,26 @@ export interface WindowsEnv {
 export type WindowsState = { state: 'off' } | { state: 'misconfigured'; reason: string } | { state: 'ready'; settings: WindowSettings };
 
 export function loadWindowSettings(env: WindowsEnv): WindowsState {
-  if ((env.WINDOWS_DISPATCH ?? '').trim().toLowerCase() === 'off') return { state: 'off' };
-  const token = (env.WINDOWS_TOKEN ?? env.GITHUB_KEYS_TOKEN ?? '').trim();
+  if ((env.WINDOWS_DISPATCH || '').trim().toLowerCase() === 'off') return { state: 'off' };
+  const token = (env.WINDOWS_TOKEN?.trim() || env.GITHUB_KEYS_TOKEN?.trim() || '');
   if (!token) return { state: 'off' };
-  const repo = (env.WINDOWS_REPO ?? 'PeteDio-Labs/petedio-iac').trim();
-  const workflow = (env.WINDOWS_WORKFLOW ?? 'lab-window.yml').trim();
+  const repo = (env.WINDOWS_REPO?.trim() || 'PeteDio-Labs/petedio-iac');
+  const workflow = (env.WINDOWS_WORKFLOW?.trim() || 'lab-window.yml');
   if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(repo) || !/^[A-Za-z0-9._-]+\.ya?ml$/.test(workflow)) {
     return { state: 'misconfigured', reason: 'WINDOWS_REPO or WINDOWS_WORKFLOW is not a repository and a workflow file name' };
   }
-  return { state: 'ready', settings: { token, repo, workflow, statePath: (env.WINDOWS_STATE_PATH ?? '').trim() } };
+  const statePath = env.WINDOWS_STATE_PATH?.trim() || '';
+  // Without a state file a restart forgets which slots fired and dispatches one twice, so the dispatcher refuses to run.
+  if (!statePath) return { state: 'misconfigured', reason: 'WINDOWS_STATE_PATH is empty; a restart would repeat a slot' };
+  return { state: 'ready', settings: { token, repo, workflow, statePath } };
 }
 
 export function startWindows(client: Client, ownerUserId: string, env: WindowsEnv = process.env as WindowsEnv): void {
   const s = loadWindowSettings(env);
   if (s.state === 'off') {
-    logger.info('[Windows] The patch window dispatcher is off (WINDOWS_DISPATCH=off, or no token)');
+    const stopped = (env.WINDOWS_DISPATCH || '').trim().toLowerCase() === 'off';
+    // No token is a warning: with no dispatcher the only start is a schedule run that GitHub starts hours late.
+    (stopped ? logger.info : logger.warn)('[Windows] The patch window dispatcher is off (' + (stopped ? 'WINDOWS_DISPATCH=off' : 'no token reaches this host, so no window is started on time') + ')');
     return;
   }
   if (s.state === 'misconfigured') {

@@ -2,6 +2,9 @@ import { describe, it, expect } from 'bun:test';
 import { dueWindows, missedWindows } from './schedule.js';
 import { WindowRunner } from './runner.js';
 import { loadWindowSettings } from './index.js';
+import { mkdtempSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 // December is EST: 4:30 AM ET is 09:30 UTC.
 const at = (iso: string): Date => new Date(iso);
@@ -85,13 +88,88 @@ describe('loadWindowSettings', () => {
     expect(loadWindowSettings({}).state).toBe('off');
   });
   it('runs when a token is present and reuses the keys token', () => {
-    const s = loadWindowSettings({ GITHUB_KEYS_TOKEN: 'k' });
+    const s = loadWindowSettings({ GITHUB_KEYS_TOKEN: 'k', WINDOWS_STATE_PATH: '/x/w.json' });
     expect(s.state === 'ready' && s.settings.token).toBe('k');
-    const w = loadWindowSettings({ GITHUB_KEYS_TOKEN: 'k', WINDOWS_TOKEN: 'w' });
+    const w = loadWindowSettings({ GITHUB_KEYS_TOKEN: 'k', WINDOWS_TOKEN: 'w', WINDOWS_STATE_PATH: '/x/w.json' });
     expect(w.state === 'ready' && w.settings.token).toBe('w');
   });
   it('refuses a repository or workflow that is not a plain name', () => {
-    expect(loadWindowSettings({ WINDOWS_TOKEN: 't', WINDOWS_REPO: 'a/b/../c' }).state).toBe('misconfigured');
-    expect(loadWindowSettings({ WINDOWS_TOKEN: 't', WINDOWS_WORKFLOW: '../x.yml' }).state).toBe('misconfigured');
+    expect(loadWindowSettings({ WINDOWS_TOKEN: 't', WINDOWS_STATE_PATH: '/x', WINDOWS_REPO: 'a/b/../c' }).state).toBe('misconfigured');
+    expect(loadWindowSettings({ WINDOWS_TOKEN: 't', WINDOWS_STATE_PATH: '/x', WINDOWS_WORKFLOW: '../x.yml' }).state).toBe('misconfigured');
+  });
+  it('refuses to run with no state path, because a restart would repeat a slot', () => {
+    expect(loadWindowSettings({ WINDOWS_TOKEN: 't' }).state).toBe('misconfigured');
+    expect(loadWindowSettings({ WINDOWS_TOKEN: 't', WINDOWS_STATE_PATH: '  ' }).state).toBe('misconfigured');
+  });
+  it('treats an empty string as unset, so the defaults apply', () => {
+    const s = loadWindowSettings({ WINDOWS_TOKEN: '', GITHUB_KEYS_TOKEN: 'k', WINDOWS_STATE_PATH: '/x', WINDOWS_REPO: '', WINDOWS_WORKFLOW: ' ', WINDOWS_DISPATCH: '' });
+    expect(s.state === 'ready' && s.settings.repo).toBe('PeteDio-Labs/petedio-iac');
+    expect(s.state === 'ready' && s.settings.token).toBe('k');
+  });
+});
+
+describe('WindowRunner state and failures', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'win-'));
+  const withState = (statePath: string, now: string, fetchImpl: typeof fetch, notify: (t: string) => Promise<void>) =>
+    new WindowRunner({ settings: { ...settings, statePath }, fetchImpl, log, notify, now: () => at(now) });
+  const ok = (calls: string[]) => (async (url: string) => { calls.push(url); return new Response('', { status: 204 }); }) as unknown as typeof fetch;
+
+  it('does not repeat a slot or send a false miss after a restart', async () => {
+    const p = join(dir, 'a.json');
+    const calls: string[] = [];
+    await withState(p, '2026-12-19T09:30:10Z', ok(calls), async () => {}).tick();
+    expect(existsSync(p)).toBe(true);
+    expect(existsSync(`${p}.tmp`)).toBe(false);
+    const told: string[] = [];
+    const again = withState(p, '2026-12-19T09:35:00Z', ok(calls), async (t) => void told.push(t));
+    await again.tick();
+    const late = withState(p, '2026-12-19T09:50:00Z', ok(calls), async (t) => void told.push(t));
+    await late.tick();
+    expect(calls).toHaveLength(1);
+    expect(told).toHaveLength(0);
+  });
+  it('starts with none fired when the state file is cut off', async () => {
+    const p = join(dir, 'b.json');
+    await Bun.write(p, '{"fired":["2026');
+    const calls: string[] = [];
+    await withState(p, '2026-12-19T09:31:00Z', ok(calls), async () => {}).tick();
+    expect(calls).toHaveLength(1);
+  });
+  it('tries the miss message again when the DM fails, then once it is sent', async () => {
+    const told: string[] = [];
+    let fail = true;
+    const down = (async () => new Response('', { status: 500 })) as unknown as typeof fetch;
+    const r = withState('', '2026-12-19T09:45:00Z', down, async (t) => { if (fail) throw new Error('dm down'); told.push(t); });
+    await r.tick();
+    expect(told).toHaveLength(0);
+    fail = false;
+    await r.tick();
+    await r.tick();
+    expect(told).toHaveLength(1);
+    expect(told[0]).toContain('Reflex was down');
+  });
+  it('counts a dispatch as fired when the answer was lost but GitHub shows its run', async () => {
+    const calls: string[] = [];
+    const lost = (async (url: string, init?: RequestInit) => {
+      calls.push(url);
+      if (init?.method === 'POST') throw new Error('timeout');
+      return new Response(JSON.stringify({ workflow_runs: [{ display_title: 'lab-window dispatch apps', created_at: '2026-12-19T09:30:12Z' }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const r = withState('', '2026-12-19T09:30:40Z', lost, async () => {});
+    await r.tick();
+    await r.tick();
+    expect(calls.filter((u) => u.endsWith('/dispatches'))).toHaveLength(1);
+  });
+  it('tries again after a lost answer when GitHub shows no run', async () => {
+    const calls: string[] = [];
+    const lost = (async (url: string, init?: RequestInit) => {
+      calls.push(url);
+      if (init?.method === 'POST') throw new Error('timeout');
+      return new Response(JSON.stringify({ workflow_runs: [] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const r = withState('', '2026-12-19T09:30:40Z', lost, async () => {});
+    await r.tick();
+    await r.tick();
+    expect(calls.filter((u) => u.endsWith('/dispatches'))).toHaveLength(2);
   });
 });
