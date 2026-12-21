@@ -37,6 +37,7 @@ import { askQwenTool } from './tools/askQwen.js';
 import { catchUpTool, journalAppendTool, journalReadTool, noteReadTool, noteWriteTool, notesListTool } from './tools/hippocampus.js';
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
 import { glanceTool } from './tools/glance.js';
+import { reviewsTool } from './tools/reviews.js';
 import { PlaneClient } from './tools/plane.js';
 import { askDoctorTool } from './tools/doctor.js';
 import { proposeActionTool } from './tools/propose.js';
@@ -341,7 +342,7 @@ if (cfg.mcp) {
   const access = new AccessVerifier({ teamDomain: mcpCfg.teamDomain, aud: mcpCfg.aud, emails: mcpCfg.emails, agents: mcpCfg.agents });
   // The Codex review tools join the MCP only. `tools` also feeds the /lab model loop, which must not be able to start a review.
   const mcpTools = new Map(tools);
-  if (cfg.hippocampus) for (const t of [catchUpTool(cfg.hippocampus), journalReadTool(cfg.hippocampus), journalAppendTool(cfg.hippocampus), notesListTool(cfg.hippocampus), noteReadTool(cfg.hippocampus), noteWriteTool(cfg.hippocampus)]) mcpTools.set(t.name, t);
+  if (cfg.hippocampus) for (const t of [catchUpTool(cfg.hippocampus), journalReadTool(cfg.hippocampus), journalAppendTool(cfg.hippocampus), notesListTool(cfg.hippocampus), noteReadTool(cfg.hippocampus), noteWriteTool(cfg.hippocampus), reviewsTool(cfg.hippocampus)]) mcpTools.set(t.name, t);
   // Qwen for a session with no LAN. Only with the gateway: with none there is no audited path, so the tool is absent.
   if (cfg.llmGateway) mcpTools.set('ask_qwen', askQwenTool(cfg.llmGateway));
   if (cfg.codexReview) for (const t of [queueCodexReviewTool(cfg.codexReview), codexReviewStatusTool(cfg.codexReview)]) mcpTools.set(t.name, t);
@@ -357,6 +358,7 @@ if (cfg.mcp) {
     tracker: { url: cfg.trackerUrl, token: cfg.askToken },
     vault,
     staging: () => stagingState,
+    reviews: cfg.hippocampus ?? null,
     // Its own client, allowed that one project, so the count does not widen what get_plane_item reads.
     jobs: cfg.plane ? { plane: new PlaneClient({ ...cfg.plane, identifiers: [cfg.glanceJobsProject] }), identifier: cfg.glanceJobsProject } : null,
   });

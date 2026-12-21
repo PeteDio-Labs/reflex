@@ -86,6 +86,26 @@ describe('get_glance', () => {
   });
   const run = async (over: Partial<GlanceConfig> = {}) => callTool(glanceTool(cfg(over)), {});
 
+  it('adds a reviews section when the ledger is set, and counts only today', async () => {
+    const rec = (o: Record<string, unknown>) => JSON.stringify({ repo: 'reflex', pr: 7, head_sha: 'abcdef1', reviewer: 'codex', state: 'done', verdict: 'clean', ...o });
+    const entries = [
+      { id: '1', at: '2026-12-16T03:00:00Z', who: 'codex', text: rec({}), tags: ['review'] },
+      { id: '2', at: '2026-12-16T03:30:00Z', who: 'codex', text: rec({ pr: 8, state: 'rate_limited', verdict: undefined }), tags: ['review'] },
+      { id: '3', at: '2026-12-10T03:00:00Z', who: 'codex', text: rec({ pr: 9 }), tags: ['review'] },
+    ];
+    const hip = { baseUrl: 'http://h:8530', token: 't', fetch: fetchOf({ entries, examined: 3 }) };
+    const out = data(await run({ reviews: hip }));
+    expect(out.source).toBe(`7 of 7 sections read; day ${DAY} America/New_York`);
+    expect(out.data.sections.reviews).toMatchObject({ ok: true, today: 2, done: 1, rateLimited: 1, failed: 0, incomplete: false });
+  });
+
+  it('shows a failed review ledger read as unread, not as zero', async () => {
+    const hip = { baseUrl: 'http://h:8530', token: 't', fetch: fetchOf({}, 500) };
+    const out = data(await run({ reviews: hip }));
+    expect(out.data.sections.reviews).toMatchObject({ ok: false });
+    expect(out.source).toContain('unread: reviews');
+  });
+
   it('takes the day in New York, not UTC', () => {
     expect(dayOf(NOW)).toBe(DAY);
   });
