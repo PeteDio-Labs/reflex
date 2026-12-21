@@ -16,6 +16,10 @@ six hours is recorded and not posted again. A missing severity is record only. T
 `get_alert` reads one event by ID and `list_posts` lists recent ones, posted or not. Which bot
 posts is the `Poster` in `src/hub/hub.ts`; the default is this process's own bot.
 
+The lab MCP's `notify_pedro` (a write-tier tool) posts one `page` through this door and returns the
+`AL-` ID, so a session can reach Pedro when something needs him. It sends with the bearer that the
+drift check already holds, and it logs neither the bearer nor the message.
+
 **`/update`** starts petedio-media-iac's update workflow and reports what the run did.
 
 **The merge desk** merges low-risk PRs after a clean Codex review, and DMs a Merge button
