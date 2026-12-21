@@ -6,7 +6,8 @@
  * a failure he must act on. A status line belongs in the thread. A repeat with the same `key`
  * inside six hours is recorded and not sent again.
  *
- * The hub gives every post a reference such as AL-7K3F9. The tool returns it, and `get_alert` reads
+ * It asks the hub to send through the Synapse bot, Claude's own Discord app; the hub falls back to Reflex's
+ * bot when it cannot. The hub gives every post a reference such as AL-7K3F9. The tool returns it, and `get_alert` reads
  * it back. The bearer is Reflex's notify token, the same one the drift check already holds; it is
  * never returned, logged or put in an error. The message text is never logged.
  */
@@ -58,7 +59,7 @@ export function notifyPedroTool(notifyUrl: string, token: string, fetchImpl: typ
         res = await fetchImpl(url, {
           method: 'POST',
           headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-          body: JSON.stringify({ from: SENDER, message, severity: 'page', ...(key ? { key } : {}) }),
+          body: JSON.stringify({ from: SENDER, message, severity: 'page', bot: 'synapse', ...(key ? { key } : {}) }),
           signal: AbortSignal.timeout(15_000),
         });
       } catch (err) {

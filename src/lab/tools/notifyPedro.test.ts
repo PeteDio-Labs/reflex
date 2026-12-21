@@ -26,7 +26,7 @@ describe('notify_pedro', () => {
     expect(out.data).toMatchObject({ id: 'AL-7K3F9', outcome: 'posted', reached: true });
     expect(calls[0]!.url).toBe('http://127.0.0.1:3015/v1/post');
     expect((calls[0]!.init.headers as Record<string, string>).authorization).toBe(`Bearer ${TOKEN}`);
-    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ from: 'Claude via lab MCP', message: 'Test ping', severity: 'page', key: 'test-ping' });
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ from: 'Claude via lab MCP', message: 'Test ping', severity: 'page', bot: 'synapse', key: 'test-ping' });
     expect(JSON.stringify(out)).not.toContain(TOKEN);
   });
 

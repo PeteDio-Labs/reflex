@@ -18,7 +18,12 @@ posts is the `Poster` in `src/hub/hub.ts`; the default is this process's own bot
 
 The lab MCP's `notify_pedro` (a write-tier tool) posts one `page` through this door and returns the
 `AL-` ID, so a session can reach Pedro when something needs him. It sends with the bearer that the
-drift check already holds, and it logs neither the bearer nor the message.
+drift check already holds, and it logs neither the bearer nor the message. It asks for `bot: synapse`.
+
+`bot: synapse` on `/v1/post` sends a page through the Synapse bot, Claude's own Discord app, by Discord REST
+(`src/hub/synapse.ts`). Its token comes from `kv/services/synapse-bot` at deploy time as `SYNAPSE_BOT_TOKEN`.
+With no token, or when Discord refuses Synapse, the page goes through this process's own bot, and the alert log's
+`via` field says which bot carried it.
 
 **`/update`** starts petedio-media-iac's update workflow and reports what the run did.
 

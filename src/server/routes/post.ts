@@ -21,6 +21,8 @@ const PostSchema = z.object({
   severity: z.string().trim().min(1).max(20).default('log'),
   /** Same key, same problem: a repeat inside six hours is recorded and not posted again. */
   key: z.string().trim().min(1).max(200).optional(),
+  /** Which bot carries a page. `synapse` is Claude's own bot; the hub falls back to Reflex's when it cannot send. */
+  bot: z.enum(['reflex', 'synapse']).default('reflex'),
 });
 
 /** The bot this process runs, as the DM poster. */
@@ -36,7 +38,7 @@ export function discordPoster(client: Client, ownerUserId: string): Poster {
   };
 }
 
-export function createPostHandler(poster: Poster, gate: RepeatGate = new RepeatGate()) {
+export function createPostHandler(poster: Poster, gate: RepeatGate = new RepeatGate(), synapse: Poster | null = null) {
   return async function postHandler(req: Request, res: Response): Promise<void> {
     const expected = config.httpServer.notifyToken;
     const got = (req.header('authorization') ?? '').replace(/^Bearer\s+/i, '');
@@ -54,7 +56,8 @@ export function createPostHandler(poster: Poster, gate: RepeatGate = new RepeatG
     const severity: Severity = (SEVERITIES as readonly string[]).includes(sent) ? (sent as Severity) : 'log';
     const gateKey = key ? JSON.stringify([from, key]) : '';
     const id = standaloneAlertId(from);
-    const record = (outcome: Outcome): void => recordAlert('hub', id, [from], message, { severity: sent, outcome });
+    let via = 'reflex';
+    const record = (outcome: Outcome): void => recordAlert('hub', id, [from], message, { severity: sent, outcome, via });
 
     if (!wantsDm(severity)) {
       record('recorded');
@@ -67,10 +70,21 @@ export function createPostHandler(poster: Poster, gate: RepeatGate = new RepeatG
       return;
     }
     try {
-      const sent = await poster.post(`**${from}**\n${message}\n-# ref ${id}`);
+      const text = `**${from}**\n${message}\n-# ref ${id}`;
+      let sent: { messageId: string } | null = null;
+      if (parsed.data.bot === 'synapse' && synapse) {
+        try {
+          sent = await synapse.post(text);
+          via = 'synapse';
+        } catch (err) {
+          // Never lose a ping: Reflex's own bot carries it, and the log says why Synapse did not.
+          logger.warn(`/v1/post: Synapse could not send (${err instanceof Error ? err.message : 'unknown'}), falling back to Reflex (${id})`);
+        }
+      }
+      sent ??= await poster.post(text);
       record('posted');
-      logger.info(`/v1/post posted from ${from} as ${sent.messageId} (${id})`);
-      res.json({ ok: true, id, outcome: 'posted' satisfies Outcome, messageId: sent.messageId });
+      logger.info(`/v1/post posted from ${from} as ${sent.messageId} via ${via} (${id})`);
+      res.json({ ok: true, id, outcome: 'posted' satisfies Outcome, messageId: sent.messageId, via });
     } catch (err) {
       if (key) gate.forget(gateKey);
       record('failed');

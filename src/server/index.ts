@@ -28,6 +28,7 @@ import { createAlertHandler } from './routes/alert.js';
 import { recentChanges } from '../changes/recent.js';
 import { triagerFromEnv } from './triage.js';
 import { createNotifyHandler } from './routes/notify.js';
+import { synapsePoster } from '../hub/synapse.js';
 import { createPostHandler, discordPoster } from './routes/post.js';
 import { keepNotifyReport, reportsDm } from '../reports/index.js';
 import { codexReviewHandler } from './routes/codexReview.js';
@@ -90,7 +91,7 @@ export function createApp(client: Client): Express {
   app.post('/v1/notify', asyncHandler(createNotifyHandler(client, reportsDmOn() ? undefined : keepNotifyReport)));
 
   // ── The hub: severity in, ID and record out, a DM only for a page ─
-  app.post('/v1/post', asyncHandler(createPostHandler(discordPoster(client, config.discord.ownerUserId))));
+  app.post('/v1/post', asyncHandler(createPostHandler(discordPoster(client, config.discord.ownerUserId), undefined, config.discord.synapseBotToken ? synapsePoster(config.discord.synapseBotToken, config.discord.ownerUserId) : null)));
 
   // ── Second-opinion Codex review for a thread, via Pulse ──────
   app.post('/v1/codex-review', asyncHandler(codexReviewHandler()));
