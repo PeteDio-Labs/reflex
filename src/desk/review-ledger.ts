@@ -13,8 +13,8 @@
  * this module.
  *
  * ⚠ A LEDGER FAILURE NEVER CHANGES A REVIEW. The writer logs and returns false. A merge or a
- * Codex request does not wait on the journal, and a missing token turns the ledger off, loudly:
- * `DESK_LEDGER_URL` set with no token is a start-up error, never a silent skip.
+ * Codex request does not wait on the journal, and a missing token keeps the ledger off, loudly:
+ * `DESK_LEDGER_URL` set with no token logs an error at start-up, and the desk still starts.
  *
  * A record is the entry's first line, `REVIEW v=1 key=value ...`, so a reader parses one line and
  * ignores the rest. Values hold no spaces: a word, a number, a short SHA or `-` for none.

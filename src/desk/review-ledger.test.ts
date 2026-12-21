@@ -82,3 +82,23 @@ describe('Codex requests write to the ledger', () => {
     expect(seen[1]!.effort).toBe('high');
   });
 });
+
+describe('a rate-limited request carries its window into the record', () => {
+  it('writes blocked_by', async () => {
+    const { CodexReviewRequests } = await import('./review-requests.js');
+    const seen: ReviewRecord[] = [];
+    const sha = 'b'.repeat(40);
+    const deps = {
+      queue: { enqueue: async () => ({ ok: false as const, tail: 'rate_limit_reached\nBLOCKED BY: 5-hour (resets 9pm)', exitCode: 3 }) },
+      github: { getPull: async () => ({ state: 'open', merged: false, headSha: sha }), listReviews: async () => [] },
+      repos: ['reflex'], log,
+      ledger: { record: async (r: ReviewRecord) => { seen.push(r); return true; } },
+    } as unknown as ConstructorParameters<typeof CodexReviewRequests>[0];
+    await new CodexReviewRequests(deps).request('reflex', 8);
+    await new Promise((r) => setTimeout(r, 20));
+    const last = seen[seen.length - 1]!;
+    expect(last.state).toBe('rate_limited');
+    expect(last.blockedBy).toBe('5-hour_resets_9pm');
+    expect(parseRecord(encodeRecord(last))).toEqual(last);
+  });
+});

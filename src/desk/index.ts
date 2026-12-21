@@ -72,8 +72,16 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
   // A queued second opinion makes Codex required for that PR (decide.ts), so the mark is saved before the queue call.
   // CHG-0024: DESK_LEDGER_URL turns the review ledger on. A URL with no token is a start-up error, not a silent skip.
   const ledgerUrl = (env.DESK_LEDGER_URL ?? '').trim();
-  const ledger = ledgerUrl ? hippocampusLedger({ baseUrl: ledgerUrl, token: (env.DESK_LEDGER_TOKEN ?? '').trim(), log: logger }) : offLedger;
-  logger.info(`[Desk] Review ledger ${ledgerUrl ? `on (${ledgerUrl})` : 'off (DESK_LEDGER_URL is empty)'}`);
+  let ledger = offLedger;
+  if (ledgerUrl) {
+    try {
+      ledger = hippocampusLedger({ baseUrl: ledgerUrl, token: (env.DESK_LEDGER_TOKEN ?? '').trim(), log: logger });
+    } catch (err) {
+      // A bad ledger setting must not stop the merge desk or the reports that start after it. It stays off, and says why.
+      logger.error(`[Desk] Review ledger is OFF: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  logger.info(`[Desk] Review ledger ${ledger === offLedger ? 'off' : `on (${ledgerUrl})`}`);
   reviewRequests = new CodexReviewRequests({
     ledger,
     queue: codex,

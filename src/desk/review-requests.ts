@@ -127,7 +127,7 @@ export class CodexReviewRequests {
       void this.deps.ledger?.record({
         repo, pr, sha, by: 'codex', type: 'R3', state: state as ReviewState, effort: request.effort,
         verdict: state === 'done' ? detail : undefined,
-        blockedBy: request.blockedBy, requestedBy: 'thread',
+        blockedBy: request.blockedBy?.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^_+|_+$/g, ''), requestedBy: 'thread',
       });
     };
     try {
@@ -135,11 +135,10 @@ export class CodexReviewRequests {
       if (!r.ok) {
         const quota = QUOTA.test(r.tail);
         const q = quota ? parseQuota(r.tail) : undefined;
+        // Set before finish(), because finish() writes the ledger record that carries the window.
+        if (q?.blockedBy) request.blockedBy = q.blockedBy;
+        if (q && q.limits.length > 0) request.limits = q.limits;
         finish(quota ? 'rate_limited' : 'failed', quota ? `Codex refused the run${q?.blockedBy ? `: blocked by ${q.blockedBy}` : ' (the gate output names no window)'}. ${r.tail}` : `codex-review exited ${r.exitCode ?? 'killed'}. ${r.tail}`);
-        if (q) {
-          if (q.blockedBy) request.blockedBy = q.blockedBy;
-          if (q.limits.length > 0) request.limits = q.limits;
-        }
         this.deps.log.warn(`codex second opinion: ${repo}#${pr} at ${sha.slice(0, 7)} ${request.state}`);
         return;
       }
