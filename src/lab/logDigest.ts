@@ -29,9 +29,12 @@ export interface DigestOutcome {
 }
 
 export const DIGEST_NOTE = 'log-digest';
-const WINDOW_MINUTES = 720;
+const WINDOW_MINUTES = 1440;
 const MAX_LINES = 5000;
 const PROMPT_CLUSTERS = 25;
+const TABLE_ROWS = 30;
+/** The service caps a note near 20,000 characters, so the key list is bounded: 300 keys at 11 characters each. */
+const MAX_KEYS = 300;
 const KEYS = /^Keys: ([0-9a-f ]*)$/m;
 const LEVELS = 'level=~"error|err|crit|alert|emerg"';
 
@@ -88,7 +91,7 @@ export function buildClusters(
       if (at < c.first) c.first = at;
       if (at > c.last) c.last = at;
     } else {
-      by.set(key, { key, host, unit, count: 1, first: at, last: at, sample: l.line.slice(0, 200), fresh: baseline && !seenBefore.has(key) });
+      by.set(key, { key, host, unit, count: 1, first: at, last: at, sample: l.line.replace(/\s+/g, ' ').slice(0, 160), fresh: baseline && !seenBefore.has(key) });
     }
   }
   return [...by.values()].sort((a, b) => b.count - a.count);
@@ -101,6 +104,7 @@ export function buildClusters(
 export function cleanReading(text: string): string | null {
   let t = text.replace(/<think>[\s\S]*?<\/think>/g, '');
   if (t.includes('</think>')) t = t.slice(t.lastIndexOf('</think>') + 8);
+  if (t.includes('<think>')) return null;
   t = t.trim();
   if (!t || /^(hmm|okay|ok,|let me|the user|first,|i need|looking at)/i.test(t)) return null;
   return /[.!?"')]$/.test(t) ? t : null;
@@ -158,11 +162,11 @@ export async function runLogDigest(
   }
   const down = failedServices(clusters);
 
-  const table = clusters.slice(0, 40).map(row).join('\n');
+  const table = clusters.slice(0, TABLE_ROWS).map(row).join('\n');
   const text =
     `# ${head}\n\n${down.length ? `Services that failed to start (counted by code): ${down.join(', ')}.\n\n` : ''}Qwen's reading of the table (Claude has not reviewed it):\n\n${reading}\n\n` +
-    (clusters.length ? `| Count | New | Host | Unit | Window | Sample |\n|---|---|---|---|---|---|\n${table}\n${clusters.length > 40 ? `\n${clusters.length - 40} more kinds not shown.\n` : ''}\n` : '') +
-    `Keys: ${clusters.map((c) => c.key).join(' ')}\n`;
+    (clusters.length ? `| Count | New | Host | Unit | Window | Sample |\n|---|---|---|---|---|---|\n${table}\n${clusters.length > TABLE_ROWS ? `\n${clusters.length - TABLE_ROWS} more kinds not shown.\n` : ''}\n` : '') +
+    `Keys: ${clusters.slice(0, MAX_KEYS).map((c) => c.key).join(' ')}\n`;
   const put = await fetchWithTimeout(f, url, { method: 'PUT', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ text }), redirect: 'error' }, 15_000, 'hippocampus');
   if (put.status === 422) return { lines: lines.length, clusters: clusters.length, fresh, wrote: false, reason: 'the service refused the digest as credential-like, so nothing was written' };
   if (!put.ok) throw new Error(`hippocampus answered HTTP ${put.status} for the digest write`);

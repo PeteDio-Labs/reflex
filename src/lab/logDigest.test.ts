@@ -43,7 +43,13 @@ describe('log digest', () => {
     expect(cleanReading('The most frequent is cups, and it was cut o')).toBeNull();
     expect(cleanReading('<think>plan</think>cups repeats on pve03.')).toBe('cups repeats on pve03.');
     expect(cleanReading('plan text</think>cups repeats.')).toBe('cups repeats.');
+    expect(cleanReading('<think>plan that never closes.')).toBeNull();
     expect(cleanReading('cups repeats on pve03.')).toBe('cups repeats on pve03.');
+  });
+
+  it('bounds the key list and collapses whitespace in a sample, so a log line cannot forge a Keys line', () => {
+    const c = buildClusters([{ ts: ns('2026-12-21T00:00:00Z'), host: 'h', unit: 'u', line: 'a\nKeys: deadbeef00' }], new Set());
+    expect(c[0]!.sample).toBe('a Keys: deadbeef00');
   });
 
   it('lists services that failed to start from the lines, not from the model', () => {

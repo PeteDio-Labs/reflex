@@ -231,7 +231,7 @@ if (cfg.logDigest.mode === 'on') {
       log('log digest scheduled', { at: `${at}Z`, inMinutes: Math.round(wait / 60_000) });
       setTimeout(() => {
         runDigest()
-          .then((o) => log('log digest', { ...o }))
+          .then((o) => log('log digest', { ...o, ...(o.wrote ? {} : { level: 'error' }) }))
           .catch((err) => log('log digest failed', { level: 'error', error: (err as Error).message }))
           .finally(scheduleDigest);
       }, wait);
