@@ -21,6 +21,8 @@
  * COST. Lists are cut to a few rows and titles to 80 characters, so one call is about 2 KB.
  */
 import { z } from 'zod';
+import type { HippocampusConfig } from './hippocampus.js';
+import { latestPerReviewer, readReviews } from './reviews.js';
 import type { StagingState } from '../stagingClock.js';
 import type { GitClone } from './git.js';
 import type { PlaneClient } from './plane.js';
@@ -48,6 +50,8 @@ export interface GlanceConfig {
   staging: () => StagingState | null;
   /** The job board: a Plane client that may read that one project, and its identifier. Null when Plane is not set. */
   jobs: { plane: Pick<PlaneClient, 'createdTimes'>; identifier: string } | null;
+  /** The review ledger (the Hippocampus journal). Omitted where Hippocampus is not set: the section is then absent, not failed. */
+  reviews?: HippocampusConfig | null;
   now?: () => number;
 }
 
@@ -181,6 +185,28 @@ function stagingSection(cfg: GlanceConfig) {
     : { ok: true as const, state: s.state, upHours: null, checkedAt: s.checkedAt };
 }
 
+/** The review ledger's day: reviews recorded today by state, and the ones that did not finish. */
+async function readReviewsToday(h: HippocampusConfig, today: string, at: number) {
+  const r = await readReviews({ ...h, now: () => at }, new Date(at - 2 * 86_400_000).toISOString());
+  // One record per PR and reviewer, the newest, so a requested then done sequence counts once and as done.
+  const day = latestPerReviewer(r.reviews).filter((x) => !Number.isNaN(Date.parse(x.at)) && dayOf(Date.parse(x.at)) === today);
+  const count = (s: string) => day.filter((x) => x.state === s).length;
+  const latest = [...day].sort((a, b) => (a.at < b.at ? 1 : -1))[0];
+  return {
+    ok: true as const,
+    today: day.length,
+    done: count('done'),
+    waiting: count('requested') + count('queued'),
+    failed: count('failed'),
+    rateLimited: count('rate_limited'),
+    last: latest ? cut(`${latest.repo}#${latest.pr} ${latest.reviewer}: ${latest.verdict ?? latest.state}`) : null,
+    read: r.read,
+    unparsed: r.unparsed,
+    /** True when the journal read hit its limit: a count of zero is then not "no reviews today". */
+    incomplete: r.truncated,
+  };
+}
+
 export function glanceTool(cfg: GlanceConfig): LabTool {
   const input = z.object({});
   const now = cfg.now ?? Date.now;
@@ -245,7 +271,9 @@ export function glanceTool(cfg: GlanceConfig): LabTool {
         return { ok: true as const, count: m.count, date: m.date, complete: m.complete, reposRead: m.reposRead, reposTotal: m.reposTotal };
       });
 
-      const sections = { lab, needsMe, merged, threads, staging, jobs };
+      const reviews = cfg.reviews ? await guard(() => readReviewsToday(cfg.reviews!, today, at)) : null;
+      const sections = { lab, needsMe, merged, threads, staging, jobs, ...(reviews ? { reviews } : {}) };
+      const total = Object.keys(sections).length;
       const failed = Object.entries(sections).filter(([, s]) => !s.ok).map(([k]) => k);
       if (failed.length === Object.keys(sections).length) {
         throw new LabToolError(`every source failed: ${Object.entries(sections).map(([k, s]) => `${k}: ${(s as Failed).error}`).join('; ')}`);
@@ -270,7 +298,7 @@ export function glanceTool(cfg: GlanceConfig): LabTool {
       }
 
       return {
-        source: `${6 - failed.length} of 6 sections read${failed.length ? ` (unread: ${failed.join(', ')})` : ''}; day ${today} ${DAY_ZONE}`,
+        source: `${total - failed.length} of ${total} sections read${failed.length ? ` (unread: ${failed.join(', ')})` : ''}; day ${today} ${DAY_ZONE}`,
         data: { asOf: new Date(at).toISOString(), day: today, allSectionsRead: failed.length === 0, headline, sections },
       };
     },
