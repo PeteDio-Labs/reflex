@@ -22,6 +22,7 @@ import { discordBotUp, discordWebsocketLatency } from './metrics/index.js';
 import { logger } from './utils/index.js';
 import { startDesk } from './desk/index.js';
 import { startReports } from './reports/index.js';
+import { startWindows } from './windows/index.js';
 import { logRejection } from './server/asyncHandler.js';
 import packageJson from '../package.json' with { type: 'json' };
 
@@ -50,6 +51,7 @@ const onClientReady = async (): Promise<void> => {
   // The desk DMs through this client, so it starts once the client is logged in.
   startDesk(client, config.discord.ownerUserId);
   startReports(client, config.discord.ownerUserId);
+  startWindows(client, config.discord.ownerUserId);
 
   logger.info(`Pete Bot v${VERSION} ready — /status, /update, and /v1/alert`);
 };

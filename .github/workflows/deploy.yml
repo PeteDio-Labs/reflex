@@ -195,6 +195,27 @@ jobs:
           secrets: |
             kv/data/services/pete-bot codex_review_bearer_token | PB_CODEX_REVIEW_BEARER
 
+      # The token that starts the patch windows on time (PET-1032), optional in the same way and placed
+      # after the strict step for the same reason. ⚠ IT MUST ARRIVE HERE TOO. The play rewrites
+      # /etc/pete-bot.env from its extra vars on every deploy, so a push to main that omitted this
+      # field would blank WINDOWS_TOKEN and switch the dispatcher off without a failed check.
+      # Fine-grained, petedio-iac only, Actions read and write. scripts/seed-pete-bot-windows-token.sh
+      # in petedio-iac writes the field.
+      - name: Vault — the optional patch window token, absent is allowed
+        continue-on-error: true
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github # non-default mount — must be explicit or Vault 403s
+          role: pete-bot-cd
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: false
+          ignoreNotFound: true
+          secrets: |
+            kv/data/services/pete-bot windows_token | PB_WINDOWS_TOKEN
+
       # The App that starts a guest restart (PET-1069), optional in the same way and placed
       # after the strict step for the same reason. ⚠ ALL THREE MUST ARRIVE HERE TOO. The play
       # rewrites /etc/pete-bot.env from its extra vars on every deploy, so a push to main that
@@ -485,6 +506,8 @@ jobs:
               "pete_bot_notify_bearer":     os.environ["PB_NOTIFY_BEARER"],
               # .get for the same reason. Empty leaves /v1/codex-review closed and lab-agent without its Codex tools.
               "pete_bot_codex_review_bearer": os.environ.get("PB_CODEX_REVIEW_BEARER", ""),
+              # .get for the same reason. Empty leaves the patch window dispatcher off (PET-1032).
+              "pete_bot_windows_token": os.environ.get("PB_WINDOWS_TOKEN", ""),
               # .get for the same reason. All three or the play keeps the restart card off.
               "pete_bot_lab_restart_app_id":          os.environ.get("PB_LAB_RESTART_APP_ID", ""),
               "pete_bot_lab_restart_installation_id": os.environ.get("PB_LAB_RESTART_INSTALLATION_ID", ""),
