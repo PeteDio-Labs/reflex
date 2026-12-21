@@ -36,7 +36,8 @@ export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {})
   let inFlight = false;
   const input = z
     .object({
-      prompt: z.string().max(MAX_PROMPT_CHARS).refine((v) => v.trim().length > 0, 'the prompt is empty'),
+      // A string check, not .refine(): the kit's inputJsonSchema refuses ZodEffects, and lab-agent then fails to start.
+      prompt: z.string().max(MAX_PROMPT_CHARS).regex(/\S/, 'the prompt is empty'),
       system: z.string().max(MAX_SYSTEM_CHARS).optional(),
       maxTokens: z.number().int().min(1).max(MAX_REPLY_TOKENS).optional(),
     })

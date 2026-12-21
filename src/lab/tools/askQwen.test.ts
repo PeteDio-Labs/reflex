@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { askQwenTool, MAX_PROMPT_CHARS, RATE_MAX } from './askQwen.js';
+import { inputJsonSchema } from './types.js';
 
 const gw = { url: 'http://127.0.0.1:3100', token: 'tok' };
 const ok = (text = 'hi') => async () => new Response(JSON.stringify({ text }), { status: 200 });
@@ -15,6 +16,13 @@ describe('ask_qwen', () => {
     expect(body).toMatchObject({ caller: 'mcp-ask-qwen', provider: 'ollama', prompt: 'p', system: 's', priority: 8 });
     expect((out.data as { text: string }).text).toBe('draft');
     expect(out.source).toContain('1 of 20');
+  });
+
+  it('has an input schema the MCP handler can convert', () => {
+    const t = askQwenTool(gw, { fetch: ok() as unknown as typeof fetch });
+    const schema = inputJsonSchema(t.input) as { properties: { prompt: { maxLength: number } }; required: string[] };
+    expect(schema.properties.prompt.maxLength).toBe(MAX_PROMPT_CHARS);
+    expect(schema.required).toEqual(['prompt']);
   });
 
   it('refuses a prompt over the cap and unknown keys', () => {
