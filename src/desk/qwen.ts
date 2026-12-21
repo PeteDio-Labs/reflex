@@ -93,6 +93,7 @@ export function gatewayReviewer(g: GatewaySettings, s: QwenSettings, direct: Qwe
           g,
           {
             caller: 'desk-review',
+            job: 'cortex/think',
             priority: 7,
             numCtx: s.numCtx,
             maxTokens: 512,

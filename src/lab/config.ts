@@ -27,6 +27,8 @@ const EnvSchema = z.object({
   // The model gateway (PET-964). Both set routes every model call through it; either unset keeps Ollama direct.
   LAB_LLM_GATEWAY_URL: z.string().url().optional(),
   LAB_LLM_GATEWAY_TOKEN: z.string().optional(),
+  // Callers that send a thalamus job class (PET-1074): comma-separated names, or `all`. Unset sends none.
+  LAB_LLM_GATEWAY_JOBS: z.string().optional(),
   LAB_MODEL: z.string().min(1).optional(),
   LAB_PVE_URL: z.string().regex(/^https:\/\//, 'must be https://'),
   LAB_PVE_TOKEN_ID: z.string().regex(/^[^@\s]+@[^!\s]+![^\s=]+$/, 'must look like user@realm!name'),
@@ -235,7 +237,7 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
     askToken: e.LAB_ASK_TOKEN,
     model: e.LAB_MODEL ?? 'qwen3:8b',
     ollama: { url: e.LAB_OLLAMA_URL.replace(/\/$/, ''), numCtx: e.LAB_OLLAMA_NUM_CTX },
-    llmGateway: gatewayFromEnv(e.LAB_LLM_GATEWAY_URL, e.LAB_LLM_GATEWAY_TOKEN),
+    llmGateway: gatewayFromEnv(e.LAB_LLM_GATEWAY_URL, e.LAB_LLM_GATEWAY_TOKEN, e.LAB_LLM_GATEWAY_JOBS),
     proxmox: { baseUrl: e.LAB_PVE_URL, tokenId: e.LAB_PVE_TOKEN_ID, tokenSecret: e.LAB_PVE_TOKEN_SECRET, caPem },
     kuma: { baseUrl: e.LAB_KUMA_URL, slug: e.LAB_KUMA_SLUG },
     clones: { vault: e.LAB_VAULT_CLONE, iac: e.LAB_IAC_CLONE, mediaIac: e.LAB_MEDIA_IAC_CLONE },

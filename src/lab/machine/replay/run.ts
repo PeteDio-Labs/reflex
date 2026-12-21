@@ -15,7 +15,7 @@ import { evaluateBriefs, runBriefReplay } from './briefScore.js';
 
 const url = process.env.LAB_OLLAMA_URL ?? 'http://192.168.50.246:11434';
 const model = process.env.LAB_MODEL ?? 'qwen3:8b';
-const gateway = gatewayFromEnv(process.env.LLM_GATEWAY_URL, process.env.LLM_GATEWAY_TOKEN);
+const gateway = gatewayFromEnv(process.env.LLM_GATEWAY_URL, process.env.LLM_GATEWAY_TOKEN, process.env.LLM_GATEWAY_JOBS);
 const tools = [...new Set(Object.values(READ_INTENTS).flatMap((i) => i.tools))];
 const caller = ollamaCaller(url, 8192, fetch, gateway);
 const results = await runReplay(CASES, tools, caller, model);

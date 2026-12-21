@@ -207,7 +207,7 @@ export function gatewaySummarizer(g: GatewaySettings, direct: Summarize, fetchIm
     try {
       const body = await gatewayChat(
         g,
-        { caller: 'weekly-report', priority: 9, numCtx: 8192, maxTokens: 300, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] },
+        { caller: 'weekly-report', job: 'cortex/think', idempotent: true, priority: 9, numCtx: 8192, maxTokens: 300, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] },
         timeoutMs,
         undefined,
         fetchImpl,

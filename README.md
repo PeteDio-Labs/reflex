@@ -573,6 +573,7 @@ To turn it on, set `REPORTS_MODE=on` and these variables:
 | `WEEKLY_DASH_HOST`, `WEEKLY_DASH_PORT` | Listener address. Default `127.0.0.1:3018`. |
 | `WEEKLY_OLLAMA_URL` | Default `http://192.168.50.246:11434`. |
 | `LLM_GATEWAY_URL`, `LLM_GATEWAY_TOKEN` | Both set sends every pete-bot model call through llm-gateway's `POST /v1/chat`: Kuma triage as caller `kuma-triage` (priority 0), the merge desk's Qwen review as `desk-review` (priority 7) and the weekly summary as `weekly-report` (priority 9). Only an unreachable gateway falls back to Ollama direct, and the log says so. The deploy reads the bearer from `kv/callers/internal/llm-gateway-shared` first and from `kv/services/llm-gateway` (`ask_token`) as the fallback (`PET-986`). |
+| `LLM_GATEWAY_JOBS`, `LAB_LLM_GATEWAY_JOBS` | Comma-separated caller names (`kuma-triage`, `desk-review`, `weekly-report`, `lab-agent`), or `all`. A named caller sends its thalamus job class (`cortex/fast`, `cortex/think`, `cortex/tools`) and, for `kuma-triage` and `weekly-report`, `idempotent: true` so a timeout retries once. Unset sends none, so merging changes nothing. An older gateway that answers 400 `unknown field: job` gets the call again without the job fields, but deploy thalamus 0.1.7 first. Move one caller at a time and watch its `job` in the audit records (PET-1074). |
 
 If Qwen cannot answer, the week keeps its count and shows "Summary not generated" with the reason. `/health` on the bot reports `weekly`, and `/health` on port 3018 reports the stored weeks and the last attempt.
 
