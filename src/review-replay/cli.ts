@@ -1,0 +1,54 @@
+/**
+ * Writes the replay prompts for a list of cases, or runs them (`run outdir`). Usage: bun src/review-replay/cli.ts cases.json outdir [maxChars]
+ * cases.json: [{ "id": "iac957-9a8aa4a", "title": "...", "diff": "path/to/file.diff" }]
+ * Output: outdir/<id>.json holding { id, title, prompts: [{ system, prompt }] }. Diff and title only.
+ */
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { gatewayFromEnv } from '../clients/llmGateway.js';
+import { runCase } from './run.js';
+import { buildPrompt, parseDiff, splitDiff, type ReplayPrompt } from './split.js';
+
+if (process.argv[2] === 'run') {
+  // bun src/review-replay/cli.ts run outdir   (needs LLM_GATEWAY_URL and LLM_GATEWAY_TOKEN)
+  const dir = process.argv[3];
+  const g = gatewayFromEnv(process.env.LLM_GATEWAY_URL, process.env.LLM_GATEWAY_TOKEN);
+  if (!dir || !g) {
+    console.error('usage: cli.ts run outdir, with LLM_GATEWAY_URL and LLM_GATEWAY_TOKEN set');
+    process.exit(2);
+  }
+  const names = readdirSync(dir).filter((n) => n.endsWith('.json') && !n.endsWith('.result.json'));
+  let failed = 0;
+  for (const n of names) {
+    const c = JSON.parse(readFileSync(`${dir}/${n}`, 'utf8')) as { id: string; prompts: ReplayPrompt[] };
+    try {
+      const r = await runCase(g, c);
+      writeFileSync(`${dir}/${c.id}.result.json`, JSON.stringify(r, null, 1));
+      console.log(`${c.id}: ${r.verdict} (parts ${r.parts.join(',')})`);
+    } catch (err) {
+      failed++;
+      console.error(`${c.id}: failed: ${(err as Error).message.slice(0, 200)}`);
+    }
+  }
+  console.log(`ran ${names.length - failed} of ${names.length} cases`);
+  process.exit(names.length === 0 || failed ? 1 : 0);
+}
+
+const [casesPath, outDir, max = '9000'] = process.argv.slice(2);
+if (!casesPath || !outDir) {
+  console.error('usage: cli.ts cases.json outdir [maxChars]');
+  process.exit(2);
+}
+const cases = JSON.parse(readFileSync(casesPath, 'utf8')) as { id: string; title: string; diff: string }[];
+mkdirSync(outDir, { recursive: true });
+let calls = 0;
+for (const c of cases) {
+  const diff = readFileSync(c.diff, 'utf8');
+  const files = parseDiff(diff).map((f) => f.path);
+  const chunks = splitDiff(diff, Number(max));
+  const prompts = chunks.map((k) => buildPrompt(c.title, k, files));
+  writeFileSync(`${outDir}/${c.id}.json`, JSON.stringify({ id: c.id, title: c.title, prompts }));
+  calls += prompts.length;
+  console.log(`${c.id}: ${files.length} files, ${diff.length} chars, ${prompts.length} prompts, longest ${Math.max(...prompts.map((p) => p.prompt.length))}`);
+}
+console.log(`read ${cases.length} cases; wrote ${calls} prompts to ${outDir}`);
+if (cases.length === 0) process.exit(1);
