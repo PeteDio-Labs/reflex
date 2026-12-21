@@ -8,7 +8,7 @@
  * would run it twice off the record. Never log the token or a message's text.
  */
 
-import { outboundRequestIdHeaders } from '../utils/requestId.js';
+import { gatewayTraceHeaders } from '../utils/requestId.js';
 export interface GatewaySettings {
   url: string;
   token: string;
@@ -100,7 +100,7 @@ export async function gatewayChat(s: GatewaySettings, call: ChatCall, timeoutMs:
   try {
     res = await fetchImpl(`${s.url}/v1/chat`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${s.token}`, ...outboundRequestIdHeaders() },
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${s.token}`, ...gatewayTraceHeaders() },
       body: JSON.stringify({ ...withJob(s, call), requestId: call.requestId ?? crypto.randomUUID() }),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
@@ -153,7 +153,7 @@ export async function gatewayAsk(s: GatewaySettings, call: AskCall, timeoutMs: n
   try {
     res = await fetchImpl(`${s.url}/v1/ask`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${s.token}`, ...outboundRequestIdHeaders() },
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${s.token}`, ...gatewayTraceHeaders() },
       body: JSON.stringify({ ...withJob(s, call), requestId: call.requestId ?? crypto.randomUUID() }),
       signal: AbortSignal.timeout(timeoutMs),
     });

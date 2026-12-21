@@ -162,7 +162,7 @@ export function traceRequestTool(cfg: LokiConfig): LabTool {
     name: 'trace_request',
     description:
       'Follow one request ID across every host and service in Loki, oldest first: which hosts and units logged it, then the lines. ' +
-      'Each service logs the ID only if it has the request-ID support (Reflex, Pulse and the llm-gateway call). A missing hop can mean the service does not log it yet, or only ships warnings.',
+      'Each service logs the ID only if it has the request-ID support (Reflex, Pulse and Thalamus, which stores it as traceId with the lanes it tried as hops, so a model call shows its lane and tokens). A missing hop can mean the service does not log it yet, or only ships warnings.',
     input,
     async run(i: z.infer<typeof input>) {
       const minutes = i.since_minutes ?? 60;
