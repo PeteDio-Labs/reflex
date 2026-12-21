@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { notifyPedroTool, postUrlFrom } from './notifyPedro.js';
+import { MAX_PINGS_PER_HOUR, notifyPedroTool, postUrlFrom } from './notifyPedro.js';
 
 const TOKEN = 'tok-' + 'x'.repeat(30);
 const URL = 'http://127.0.0.1:3015/v1/notify';
@@ -16,6 +16,7 @@ function fake(status: number, body: unknown) {
 describe('notify_pedro', () => {
   test('derives the post URL from the notify URL', () => {
     expect(postUrlFrom(URL)).toBe('http://127.0.0.1:3015/v1/post');
+    expect(() => postUrlFrom('http://127.0.0.1:3015/other')).toThrow(/must end in/);
   });
 
   test('posts at page severity with the bearer, and returns the AL ref', async () => {
@@ -48,6 +49,29 @@ describe('notify_pedro', () => {
     const err = await notifyPedroTool(URL, TOKEN, f).run({ message: 'secret-ish text' }).catch((e: Error) => e);
     expect((err as Error).message).not.toContain(TOKEN);
     expect((err as Error).message).not.toContain('secret-ish');
+  });
+
+  test('caps pings per hour, then lets one through when the hour passes', async () => {
+    const { f, calls } = fake(200, { ok: true, id: 'AL-CCCCC', outcome: 'posted' });
+    let t = 0;
+    const tool = notifyPedroTool(URL, TOKEN, f, () => t);
+    for (let i = 0; i < MAX_PINGS_PER_HOUR; i++) await tool.run({ message: `m${i}` });
+    await expect(tool.run({ message: 'one more' })).rejects.toThrow(/pings an hour/);
+    expect(calls.length).toBe(MAX_PINGS_PER_HOUR);
+    t = 3_600_001;
+    await tool.run({ message: 'later' });
+    expect(calls.length).toBe(MAX_PINGS_PER_HOUR + 1);
+  });
+
+  test('masks a secret-looking string in the message before it is sent', async () => {
+    const { f, calls } = fake(200, { ok: true, id: 'AL-DDDDD', outcome: 'posted' });
+    const secret = 'ghp_' + 'a'.repeat(36);
+    await notifyPedroTool(URL, TOKEN, f).run({ message: `token ${secret} leaked` });
+    expect(calls[0]!.init.body as string).not.toContain(secret);
+  });
+
+  test('a bad payload answer is an error that says Pedro was not reached', async () => {
+    await expect(notifyPedroTool(URL, TOKEN, fake(400, { error: 'bad payload' }).f).run({ message: 'x' })).rejects.toThrow(/400/);
   });
 
   test('is a write-tier tool', () => {

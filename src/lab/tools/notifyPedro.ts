@@ -11,17 +11,23 @@
  * never returned, logged or put in an error. The message text is never logged.
  */
 import { z } from 'zod';
+import { redact } from '../../mcp-kit/index.js';
 import { LabToolError, type LabTool } from './types.js';
 
 const SENDER = 'Claude via lab MCP';
 
 /** The hub's post URL from the notify URL the lab-agent is configured with. */
 export function postUrlFrom(notifyUrl: string): string {
+  if (!/\/v1\/notify\/?$/.test(notifyUrl)) throw new Error('LAB_NOTIFY_URL must end in /v1/notify so notify_pedro can find /v1/post');
   return notifyUrl.replace(/\/v1\/notify\/?$/, '/v1/post');
 }
 
-export function notifyPedroTool(notifyUrl: string, token: string, fetchImpl: typeof fetch = fetch): LabTool {
+/** At most this many pings per hour from one lab-agent process, so a looping or injected caller cannot flood Pedro. */
+export const MAX_PINGS_PER_HOUR = 6;
+
+export function notifyPedroTool(notifyUrl: string, token: string, fetchImpl: typeof fetch = fetch, now: () => number = Date.now): LabTool {
   const url = postUrlFrom(notifyUrl);
+  const sent: number[] = [];
   const input = z.object({
     message: z.string().trim().min(1).max(1500).describe('What Pedro must know or do, in a few short sentences. Never a secret.'),
     key: z
@@ -40,7 +46,13 @@ export function notifyPedroTool(notifyUrl: string, token: string, fetchImpl: typ
       'It pings a person: use it only when something needs him (a decision, a tap, a failure he must act on), never for status. ' +
       'Pass `key` for a recurring problem so a repeat inside six hours is recorded and not sent again. Never put a secret in the message.',
     input,
-    async run({ message, key }: z.infer<typeof input>) {
+    async run({ message: raw, key }: z.infer<typeof input>) {
+      // Anything that looks like a secret is masked before it reaches Discord and the alert log.
+      const message = redact(raw).text;
+      const t = now();
+      while (sent.length && t - sent[0]! > 3_600_000) sent.shift();
+      if (sent.length >= MAX_PINGS_PER_HOUR) throw new LabToolError(`notify_pedro allows ${MAX_PINGS_PER_HOUR} pings an hour and that many went out; post the rest in the thread instead`);
+      sent.push(t);
       let res: Response;
       try {
         res = await fetchImpl(url, {
@@ -50,7 +62,7 @@ export function notifyPedroTool(notifyUrl: string, token: string, fetchImpl: typ
           signal: AbortSignal.timeout(15_000),
         });
       } catch (err) {
-        throw new LabToolError(`the hub could not be reached: ${(err as Error).name}`);
+        throw new LabToolError(`no answer from the hub (${(err as Error).name}); it is unknown whether Pedro was reached, so check list_posts before you retry`);
       }
       if (res.status === 401) throw new LabToolError('the hub refused the lab-agent bearer (HTTP 401), so nothing was sent');
       let body: { id?: string; outcome?: string } = {};
