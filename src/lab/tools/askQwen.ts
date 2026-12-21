@@ -10,7 +10,7 @@
  * The prompt and the reply are never logged by this tool.
  */
 import { z } from 'zod';
-import { gatewayAsk, type GatewaySettings } from '../../clients/llmGateway.js';
+import { GatewayAnswered, gatewayAsk, type GatewaySettings } from '../../clients/llmGateway.js';
 import { LabToolError, type LabTool } from './types.js';
 
 export const MAX_PROMPT_CHARS = 12_000;
@@ -36,18 +36,20 @@ export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {})
   let inFlight = false;
   const input = z
     .object({
-      prompt: z.string().min(1).max(MAX_PROMPT_CHARS),
+      prompt: z.string().max(MAX_PROMPT_CHARS).refine((v) => v.trim().length > 0, 'the prompt is empty'),
       system: z.string().max(MAX_SYSTEM_CHARS).optional(),
       maxTokens: z.number().int().min(1).max(MAX_REPLY_TOKENS).optional(),
     })
     .strict();
   return {
     name: 'ask_qwen',
+    // It queues an audited job on the lab GPUs, which changes something outside this process: the kit's `write` tier.
+    readOnly: false,
     description:
       'Send one prompt to Qwen on the lab GPUs through the model gateway, and get its text back. Use it to hand a bounded, ' +
       `mechanical job to Qwen: draft, classify, summarize. The prompt may hold up to ${MAX_PROMPT_CHARS} characters. ` +
       `At most ${RATE_MAX} calls an hour and one at a time. Qwen has no tools and no memory here, so put everything it needs in the prompt. ` +
-      'Review its answer before you act on it. Never send a secret.',
+      'Failed and timed-out calls count toward the limit. Review its answer before you act on it. Never send a secret.',
     input,
     async run({ prompt, system, maxTokens }: z.infer<typeof input>) {
       const t = now();
@@ -67,6 +69,8 @@ export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {})
         return { source: `llm gateway /v1/ask, provider ollama, caller ${CALLER} (${calls.length} of ${RATE_MAX} calls this hour)`, data: { text } };
       } catch (err) {
         if (err instanceof LabToolError) throw err;
+        // The gateway's error body can echo the prompt, so a refused call reports its status and record only.
+        if (err instanceof GatewayAnswered) throw new LabToolError(`ask_qwen failed: the gateway answered HTTP ${err.status}${err.result ? `, result ${err.result}` : ''}${err.detail ? `, ${err.detail}` : ''}`);
         throw new LabToolError(`ask_qwen failed: ${(err as Error).message}`);
       } finally {
         inFlight = false;

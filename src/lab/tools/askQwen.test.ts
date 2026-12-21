@@ -22,6 +22,8 @@ describe('ask_qwen', () => {
     expect(t.input.safeParse({ prompt: 'x'.repeat(MAX_PROMPT_CHARS + 1) }).success).toBe(false);
     expect(t.input.safeParse({ prompt: 'x', provider: 'opus' }).success).toBe(false);
     expect(t.input.safeParse({ prompt: 'x', maxTokens: 5000 }).success).toBe(false);
+    expect(t.input.safeParse({ prompt: '   \n' }).success).toBe(false);
+    expect(t.readOnly).toBe(false);
   });
 
   it('stops at the hourly limit, says when to retry, and frees up after the window', async () => {
@@ -44,8 +46,10 @@ describe('ask_qwen', () => {
   });
 
   it('fails loudly on a gateway error and on empty text', async () => {
-    const bad = askQwenTool(gw, { fetch: (async () => new Response('{"record":{"result":"error"}}', { status: 502 })) as unknown as typeof fetch });
-    await expect(bad.run({ prompt: 'p' })).rejects.toThrow('ask_qwen failed');
+    const bad = askQwenTool(gw, { fetch: (async () => new Response('{"echo":"SECRET-PROMPT","record":{"result":"error","error":"timeout"}}', { status: 502 })) as unknown as typeof fetch });
+    const err = await bad.run({ prompt: 'p' }).catch((e: Error) => e);
+    expect((err as Error).message).toContain('HTTP 502, result error, timeout');
+    expect((err as Error).message).not.toContain('SECRET-PROMPT');
     const empty = askQwenTool(gw, { fetch: ok('  ') as unknown as typeof fetch });
     await expect(empty.run({ prompt: 'p' })).rejects.toThrow('no text');
   });
