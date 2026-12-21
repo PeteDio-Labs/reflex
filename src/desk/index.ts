@@ -8,6 +8,7 @@ import type { Client } from 'discord.js';
 import { loadDeskSettings, type DeskState, type DeskEnv } from './config.js';
 import { CodexQueue } from './codex.js';
 import { codexUsageReporter } from './codex-usage.js';
+import { CodexQuotaWatch, type CodexQuotaState } from './codex-quota.js';
 import { CodexReviewRequests } from './review-requests.js';
 import { hippocampusLedger, offLedger } from './review-ledger.js';
 import { MergeDesk, type DeskStatus } from './desk.js';
@@ -35,6 +36,8 @@ let desk: MergeDesk | null = null;
 let reviewRequests: CodexReviewRequests | null = null;
 let deskGithub: GitHubApp | null = null;
 let deskState: DeskState = { state: 'off' };
+/** What the Codex runs say about the allowance. Read by /health, so get_overview can say Codex is out. */
+const codexQuota = new CodexQuotaWatch();
 
 export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = process.env as DeskEnv): void {
   deskState = loadDeskSettings(env);
@@ -68,7 +71,14 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
   // One queue and one GitHub client for both, so a requested second opinion and the desk's own
   // reviews share the gate's one-at-a-time lock.
   // PET-1214: each Codex run is also a Thalamus record, when LLM_GATEWAY_URL and LLM_GATEWAY_TOKEN are set.
-  const codex = new CodexQueue({ ...s.codex, onRun: codexUsageReporter(gatewayFromEnv(env.LLM_GATEWAY_URL, env.LLM_GATEWAY_TOKEN), logger) });
+  const report = codexUsageReporter(gatewayFromEnv(env.LLM_GATEWAY_URL, env.LLM_GATEWAY_TOKEN), logger);
+  const codex = new CodexQueue({
+    ...s.codex,
+    onRun: (run) => {
+      codexQuota.note(run);
+      report?.(run);
+    },
+  });
   const github = new GitHubApp({ appId: s.appId, installationId: s.installationId, privateKeyPem: s.privateKeyPem, org: s.org });
   deskGithub = github;
   // A queued second opinion makes Codex required for that PR (decide.ts), so the mark is saved before the queue call.
@@ -124,10 +134,10 @@ export function getDesk(): MergeDesk | null {
 }
 
 /** For /health: the state, and once running, what the last poll read. */
-export function deskHealth(): { state: string; reason?: string } & Partial<DeskStatus> {
+export function deskHealth(): { state: string; reason?: string; codex?: CodexQuotaState } & Partial<DeskStatus> {
   if (deskState.state === 'misconfigured') return { state: 'misconfigured', reason: deskState.reason };
   if (!desk) return { state: deskState.state === 'ready' ? 'starting' : 'off' };
-  return { state: 'running', ...desk.status() };
+  return { state: 'running', ...desk.status(), codex: codexQuota.snapshot() };
 }
 
 /** Through llm-gateway when LLM_GATEWAY_URL and LLM_GATEWAY_TOKEN are both set, and Ollama direct otherwise. */

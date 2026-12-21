@@ -689,6 +689,22 @@ describe('get_overview', () => {
     expect(data(await callTool(tool(never), {})).data.attention).toContain('desk has not polled in the last hour (last poll never)');
   });
 
+  it('says Codex is out of quota, and keeps unknown as unknown', async () => {
+    const blocked = healthy();
+    blocked[2] = stub('check_merge_desk', () => ({
+      source: 's',
+      data: { desk: { mode: 'live', lastPollAt: '2026-11-05T01:00:00Z', lastPollError: null, codex: { state: 'blocked', at: '2026-11-05T00:30:00Z', blockedBy: '5-hour', limits: ['5-hour: 100.0% used, limit 95.0%, resets Nov 5 4:58 PM ET (over)'] } } },
+    }));
+    const out = data(await callTool(tool(blocked), {}));
+    expect(out.data.attention).toContain('Codex is out of quota (blocked by 5-hour) since 2026-11-05T00:30:00Z: 5-hour: 100.0% used, limit 95.0%, resets Nov 5 4:58 PM ET (over)');
+    const sections = out.data.sections as { desk: { codex: { state: string } } };
+    expect(sections.desk.codex.state).toBe('blocked');
+    // A desk that reports nothing about Codex reads as unknown, never as ok, and adds nothing to attention.
+    const plain = data(await callTool(tool(healthy()), {}));
+    expect((plain.data.sections as { desk: { codex: { state: string } } }).desk.codex.state).toBe('unknown');
+    expect(plain.data.attention).toEqual(['monitor qbit is down', 'guest 249 forgejo is stopped']);
+  });
+
   it('flags a desk poll error and an inactive unit', async () => {
     const list = healthy();
     list[2] = stub('check_merge_desk', () => ({ source: 's', data: { desk: { mode: 'live', lastPollAt: null, lastPollError: 'GitHub 502' } } }));
