@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { inputJsonSchema } from '../../mcp-kit/tool.js';
 import { askQwenTool, MAX_PROMPT_CHARS, RATE_MAX } from './askQwen.js';
 
 const gw = { url: 'http://127.0.0.1:3100', token: 'tok' };
@@ -15,6 +16,13 @@ describe('ask_qwen', () => {
     expect(body).toMatchObject({ caller: 'mcp-ask-qwen', provider: 'ollama', prompt: 'p', system: 's', priority: 8 });
     expect((out.data as { text: string }).text).toBe('draft');
     expect(out.source).toContain('1 of 20');
+  });
+
+  it('has an input the MCP kit can turn into a JSON Schema (a refine here crashed lab-agent at startup)', () => {
+    const t = askQwenTool(gw);
+    const schema = inputJsonSchema(t.input) as { required: string[]; properties: Record<string, unknown> };
+    expect(schema.required).toEqual(['prompt']);
+    expect(Object.keys(schema.properties)).toEqual(['prompt', 'system', 'maxTokens']);
   });
 
   it('refuses a prompt over the cap and unknown keys', () => {
