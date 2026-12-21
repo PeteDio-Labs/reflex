@@ -18,6 +18,7 @@
  */
 import { codexReviews, type CodexQueue, type CodexReview, type Effort } from './codex.js';
 import type { GitHubApp } from './github.js';
+import type { ReviewLedger, ReviewState } from './review-ledger.js';
 
 export type RequestState = 'queued' | 'done' | 'failed' | 'rate_limited';
 
@@ -61,6 +62,8 @@ export interface RequestDeps {
   /** Called once a request will queue, before the queue call, so the desk knows Codex is required for the PR. */
   onQueued?: (repo: string, pr: number, sha: string) => void;
   now?: () => Date;
+  /** CHG-0024: every request and result is also a journal record. A failed write never changes the request. */
+  ledger?: ReviewLedger;
 }
 
 const QUOTA = /rate_limit_reached|codex-quota/;
@@ -109,6 +112,7 @@ export class CodexReviewRequests {
     this.requests.set(this.key(repo, pr), request);
     this.prune();
     this.deps.onQueued?.(repo, pr, sha);
+    void this.deps.ledger?.record({ repo, pr, sha, by: 'codex', type: 'R3', state: 'queued', effort, requestedBy: 'thread' });
     this.deps.log.info(`codex second opinion: queueing (${effort}) for ${repo}#${pr} at ${sha.slice(0, 7)}`);
     void this.run(request);
     return { kind: 'queued', request };
@@ -120,17 +124,21 @@ export class CodexReviewRequests {
       request.state = state;
       request.detail = detail;
       request.finishedAt = (this.deps.now?.() ?? new Date()).toISOString();
+      void this.deps.ledger?.record({
+        repo, pr, sha, by: 'codex', type: 'R3', state: state as ReviewState, effort: request.effort,
+        verdict: state === 'done' ? detail : undefined,
+        blockedBy: request.blockedBy?.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^_+|_+$/g, ''), requestedBy: 'thread',
+      });
     };
     try {
       const r = await this.deps.queue.enqueue(repo, pr, request.effort);
       if (!r.ok) {
         const quota = QUOTA.test(r.tail);
         const q = quota ? parseQuota(r.tail) : undefined;
+        // Set before finish(), because finish() writes the ledger record that carries the window.
+        if (q?.blockedBy) request.blockedBy = q.blockedBy;
+        if (q && q.limits.length > 0) request.limits = q.limits;
         finish(quota ? 'rate_limited' : 'failed', quota ? `Codex refused the run${q?.blockedBy ? `: blocked by ${q.blockedBy}` : ' (the gate output names no window)'}. ${r.tail}` : `codex-review exited ${r.exitCode ?? 'killed'}. ${r.tail}`);
-        if (q) {
-          if (q.blockedBy) request.blockedBy = q.blockedBy;
-          if (q.limits.length > 0) request.limits = q.limits;
-        }
         this.deps.log.warn(`codex second opinion: ${repo}#${pr} at ${sha.slice(0, 7)} ${request.state}`);
         return;
       }
