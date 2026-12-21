@@ -30,6 +30,7 @@ import { bazarrFindTool, bazarrStatusTool, searchMissing } from './tools/bazarr.
 import { countLogsTool, queryLogsTool, traceRequestTool } from './tools/loki.js';
 import { whatChangedTool } from './tools/changes.js';
 import { alertTool, listPostsTool } from './tools/alerts.js';
+import { notifyPedroTool } from './tools/notifyPedro.js';
 import { runHippocampusTidy } from './hippocampusTidy.js';
 import { runLogDigest } from './logDigest.js';
 import { askQwenTool } from './tools/askQwen.js';
@@ -369,6 +370,8 @@ if (cfg.mcp) {
     mcpTools.set('get_alert', alertTool(cfg.alertLogPath, cfg.loki ?? undefined));
     mcpTools.set('list_posts', listPostsTool(cfg.alertLogPath));
   }
+  // Pedro 2026-12-21: a session can ping him through the hub. Same bearer the drift check holds; it opens /v1/notify and /v1/post only.
+  mcpTools.set('notify_pedro', notifyPedroTool(cfg.drift.notifyUrl, cfg.drift.notifyToken));
   const mcpHandler = createMcpHandler({ tools: mcpTools, allowedPeer: mcpCfg.peer, verify: (jwt) => access.verify(jwt), log });
   const mcpServer = Bun.serve({
     hostname: mcpCfg.host,
