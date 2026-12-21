@@ -258,6 +258,15 @@ jobs:
           secrets: |
             kv/data/services/synapse-bot bot_token | PB_SYNAPSE_BOT_TOKEN
 
+      # A step that fails soft says nothing, so say what arrived: present or absent, and how long, never the value.
+      - name: Say whether the Synapse bot token arrived
+        run: |
+          if [ -n "${PB_SYNAPSE_BOT_TOKEN:-}" ]; then
+            echo "synapse token: present (${#PB_SYNAPSE_BOT_TOKEN} characters)" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "synapse token: absent, so the hub sends every page through Reflex's own bot" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
       # The scheduled reports' read-only Plane token (PET-701), optional in the same way and
       # placed after the strict step for the same reason. ⚠ IT MUST ARRIVE HERE TOO. The play
       # rewrites /etc/pete-bot.env from its extra vars on every deploy, so a push to main

@@ -53,4 +53,18 @@ describe('the Synapse poster', () => {
     await expect(p.post('x')).rejects.toThrow(/open DM answered HTTP 401/);
     expect(await p.post('y')).toEqual({ messageId: 'ok1' });
   });
+
+  test('a refused send forgets the channel, so the next post opens the DM again', async () => {
+    const calls: string[] = [];
+    let sends = 0;
+    const f = (async (url: string) => {
+      calls.push(url);
+      if (url.endsWith('/users/@me/channels')) return new Response(JSON.stringify({ id: `chan${calls.length}` }), { status: 200 });
+      return sends++ === 0 ? new Response(JSON.stringify({ code: 10003 }), { status: 404 }) : new Response(JSON.stringify({ id: 'm9' }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const p = synapsePoster(TOKEN, OWNER, f);
+    await expect(p.post('x')).rejects.toThrow(/HTTP 404, Discord code 10003/);
+    expect(await p.post('y')).toEqual({ messageId: 'm9' });
+    expect(calls.filter((u) => u.endsWith('/users/@me/channels')).length).toBe(2);
+  });
 });

@@ -147,7 +147,7 @@ export const config: Config = {
     token: getEnvVar('DISCORD_TOKEN'),
     clientId: getEnvVar('DISCORD_CLIENT_ID'),
     ownerUserId: getEnvVar('OWNER_USER_ID'),
-    synapseBotToken: getEnvVar('SYNAPSE_BOT_TOKEN', ''),
+    synapseBotToken: getEnvVar('SYNAPSE_BOT_TOKEN', '').trim(),
   },
   metrics: {
     enabled: getEnvVar('METRICS_ENABLED', 'true') === 'true',

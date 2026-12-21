@@ -122,6 +122,27 @@ describe('the hub', () => {
       expect(res.body).toMatchObject({ outcome: 'posted', messageId: 'r1', via: 'reflex' });
       expect(events()[0]).toMatchObject({ via: 'reflex' });
     });
+    it('answers 502 and does not hold the repeat window when both bots fail, so a retry still posts', async () => {
+      let reflexUp = false;
+      const reflex: Poster = { post: async () => { if (!reflexUp) throw new Error('discord down'); return { messageId: 'r9' }; } };
+      const synapse: Poster = { post: async () => { throw new Error('Synapse send answered HTTP 500'); } };
+      const a = app(reflex, new RepeatGate(), synapse);
+      await send(a, { ...ask, key: 'k1' }).expect(502);
+      reflexUp = true;
+      const res = await send(a, { ...ask, key: 'k1' }).expect(200);
+      expect(res.body).toMatchObject({ outcome: 'posted', via: 'reflex' });
+    });
+    it('holds a repeat key for a Synapse page too', async () => {
+      const synapse = { post: vi.fn(async () => ({ messageId: 's2' })) };
+      const a = app({ post: vi.fn() }, new RepeatGate(), synapse);
+      await send(a, { ...ask, key: 'same' }).expect(200);
+      const res = await send(a, { ...ask, key: 'same' }).expect(200);
+      expect(res.body.outcome).toBe('repeat');
+      expect(synapse.post).toHaveBeenCalledTimes(1);
+    });
+    it('refuses a bot it does not know', async () => {
+      await send(app({ post: vi.fn() }), { ...ask, bot: 'other' }).expect(400);
+    });
     it('uses Reflex when no Synapse bot is configured', async () => {
       const reflex = { post: vi.fn(async () => ({ messageId: 'r2' })) };
       const res = await send(app(reflex), ask).expect(200);

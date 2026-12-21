@@ -7,6 +7,9 @@
  *
  * ⚠ THE TOKEN NEVER LEAVES THIS FILE. It is not logged, not put in an error and not returned. An
  * error carries Discord's HTTP status and its numeric error code, and nothing from the request.
+ * A timeout after Discord accepted a send reads as a failure, and the hub then falls back, so a rare duplicate
+ * is possible. That costs less than a lost page.
+ *
  * Discord lets a bot DM only a user it shares a server with or who installed the app, so a 403
  * with code 50007 reads "cannot send messages to this user" and means the install is missing.
  */
@@ -27,7 +30,7 @@ export function synapsePoster(token: string, ownerUserId: string, fetchImpl: typ
       method: 'POST',
       headers: { authorization: `Bot ${token}`, 'content-type': 'application/json', 'user-agent': 'DiscordBot (synapse, 1)' },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(8_000),
     });
     if (!res.ok) {
       let code: number | null = null;
@@ -48,8 +51,12 @@ export function synapsePoster(token: string, ownerUserId: string, fetchImpl: typ
         if (!ch.id) throw new Error('Synapse open DM answered with no channel id');
         channelId = ch.id;
       }
-      // A sender can type anything, so no mention in it may ping anyone.
-      const sent = await call('send', `/channels/${channelId}/messages`, { content: text, allowed_mentions: { parse: [] } });
+      // A sender can type anything, so no mention in it may ping anyone. A refused send forgets the channel, so a
+      // stale id (the DM was closed, or the install was removed) cannot pin every later page to the fallback.
+      const sent = await call('send', `/channels/${channelId}/messages`, { content: text, allowed_mentions: { parse: [] } }).catch((err) => {
+        channelId = '';
+        throw err;
+      });
       if (!sent.id) throw new Error('Synapse send answered with no message id');
       return { messageId: sent.id };
     },
