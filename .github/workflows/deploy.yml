@@ -48,7 +48,7 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           repository: PeteDio-Labs/thalamus
-          ref: 3f414e3c34f13a9875c2ff42bb3b6b4db4c5d049
+          ref: 9961257926b16e0f010f9e6138df196cae6b6794
           path: llm
 
       - uses: oven-sh/setup-bun@v2
