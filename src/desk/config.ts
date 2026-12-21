@@ -72,6 +72,8 @@ export interface DeskEnv {
   DESK_NO_CI_REPOS?: string;
   /** Repos a thread may request a Codex second opinion on, with no desk decision or merge there. */
   DESK_REVIEW_ONLY_REPOS?: string;
+  /** `off` stops the desk asking Codex for tier 2 PRs in the review-only repos. Anything else leaves it on. */
+  DESK_AUTO_QUEUE?: string;
   DESK_AUTHORS?: string;
   DESK_CLAUDE_REVIEWERS?: string;
   DESK_APP_ID?: string;

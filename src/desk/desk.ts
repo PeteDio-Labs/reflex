@@ -60,6 +60,11 @@ export interface DeskDeps {
   notifier: Notifier;
   log: DeskLog;
   runPython?: RunPython;
+  /**
+   * CHG-0024: repos the desk never merges (DESK_REVIEW_ONLY_REPOS). Each poll reads their open PRs and, for a tier 2 PR with
+   * no Codex review of its head, calls `request`, which is CodexReviewRequests.request. Absent leaves those repos request-only.
+   */
+  reviewOnly?: { repos: string[]; request: (repo: string, pr: number, effort: 'high') => Promise<{ kind: string }> };
 }
 
 export interface DeskStatus {
@@ -295,6 +300,56 @@ export class MergeDesk {
     }
   }
 
+  /** `repo#n@sha` to when the desk last asked Codex for it, so a Codex that is out is asked once an hour, not every poll. */
+  private readonly autoAsked = new Map<string, number>();
+  /** Set per poll: review-only repos the desk could not read (no App on the repo, say). Never the poll error: those repos are not the merge gate. */
+  reviewOnlyUnread: string[] = [];
+
+  /**
+   * Tier 2 PRs in review-only repos get a Codex review without a thread asking (CHG-0024). It reads each repo with the same
+   * App and the same classifier as the merge gate, and it only asks: the review is the thread's to act on, and nothing merges here.
+   */
+  private async autoQueueReviewOnly(): Promise<void> {
+    const ro = this.deps.reviewOnly;
+    if (!ro) return;
+    const unread: string[] = [];
+    let asked = 0;
+    const now = Date.now();
+    for (const repo of ro.repos) {
+      let pulls;
+      try {
+        pulls = await this.deps.github.listOpenPulls(repo);
+      } catch (err) {
+        unread.push(repo);
+        this.deps.log.warn(`merge desk: cannot read open PRs of review-only repo ${repo}: ${String(err).slice(0, 200)}`);
+        continue;
+      }
+      for (const pull of pulls) {
+        try {
+          const head = (await this.deps.github.getPull(repo, pull.number)).headSha;
+          const key = `${repo}#${pull.number}@${head}`;
+          const last = this.autoAsked.get(key);
+          if (last !== undefined && now - last < 60 * 60 * 1000) continue;
+          if (asked >= 3) continue;
+          const files = await this.deps.github.listFiles(repo, pull.number);
+          let tier = (await classify(repo, files, this.classifierSource(), this.deps.settings.python, this.deps.runPython)).tier;
+          if (tier < 2 && (await this.rulesGap())) tier = 2;
+          if (tier < 2) continue;
+          const out = await ro.request(repo, pull.number, 'high');
+          this.autoAsked.set(key, now);
+          if (out.kind === 'queued') {
+            asked++;
+            this.deps.log.info(`merge desk: queued Codex (high) for tier 2 ${repo}#${pull.number} at ${short(head)}`);
+          }
+        } catch (err) {
+          this.deps.log.warn(`merge desk: auto-queue for ${repo}#${pull.number}: ${String(err).slice(0, 200)}`);
+        }
+      }
+    }
+    this.reviewOnlyUnread = unread;
+    if (this.autoAsked.size > 500) for (const k of [...this.autoAsked.keys()].slice(0, this.autoAsked.size - 500)) this.autoAsked.delete(k);
+  }
+
   async poll(): Promise<void> {
     if (this.polling) return;
     this.polling = true;
@@ -322,6 +377,8 @@ export class MergeDesk {
           }
         }
       }
+      // Not awaited when off: an extra tick here would change when the desk's own queue jobs finish relative to poll().
+      if (this.deps.reviewOnly) await this.autoQueueReviewOnly().catch((err) => this.deps.log.warn(`merge desk: review-only auto-queue failed: ${String(err).slice(0, 200)}`));
       const o = this.deps.store.ledgerOpen().length === 0 ? null : await this.checkLedgerOutcomes().catch((err) => {
         errors.push(`ledger outcomes: ${String(err)}`);
         return null;
