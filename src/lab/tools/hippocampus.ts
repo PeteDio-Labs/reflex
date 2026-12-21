@@ -143,19 +143,21 @@ export function journalAppendTool(cfg: HippocampusConfig): LabTool {
   };
 }
 
-// ---- Notes (PET-1165). Areas lab, claude and pedro hold notes Claude writes; proposals belongs to the tidy.
+// ---- Notes (PET-1165). Areas lab, claude and pedro hold notes Claude writes; proposals belongs to the tidy (its log digest is `proposals/log-digest`, read only).
 // The `pedro` area is private: the service lets only the claude token read or write it, and this MCP is behind Access.
 // A note's text is returned to the caller and never logged or put in an error message.
 export const NOTE_AREAS = ['lab', 'claude', 'pedro'] as const;
+/** The read tools also open `proposals`, where the nightly jobs put their output for Claude to review. Writes stay out of it. */
+export const NOTE_READ_AREAS = [...NOTE_AREAS, 'proposals'] as const;
 export const MAX_NOTE_CHARS = 20_000;
 const noteName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,60}$/);
 
 export function notesListTool(cfg: HippocampusConfig): LabTool {
-  const input = z.object({ area: z.enum(NOTE_AREAS) });
+  const input = z.object({ area: z.enum(NOTE_READ_AREAS) });
   return {
     name: 'notes_list',
     description:
-      "List the note names in one area of Claude's notes on the Hippocampus box. Areas: lab (how the lab works), claude (how Claude works), pedro (private notes on Pedro, Claude sessions only).",
+      "List the note names in one area of Claude's notes on the Hippocampus box. Areas: lab (how the lab works), claude (how Claude works), pedro (private notes on Pedro, Claude sessions only), proposals (nightly job output, such as `log-digest`; unreviewed).",
     input,
     async run({ area }: z.infer<typeof input>) {
       const res = await call(cfg, 'GET', `/v1/notes/${area}`);
@@ -173,7 +175,7 @@ export function notesListTool(cfg: HippocampusConfig): LabTool {
 }
 
 export function noteReadTool(cfg: HippocampusConfig): LabTool {
-  const input = z.object({ area: z.enum(NOTE_AREAS), name: noteName });
+  const input = z.object({ area: z.enum(NOTE_READ_AREAS), name: noteName });
   return {
     name: 'note_read',
     description: 'Read one note from the Hippocampus box by area and name. An absent note is an error that says so.',
