@@ -91,7 +91,7 @@ describe('get_glance', () => {
     const entries = [
       { id: '1', at: '2026-12-16T03:00:00Z', who: 'codex', text: rec({}), tags: ['review'] },
       { id: '2', at: '2026-12-16T03:30:00Z', who: 'codex', text: rec({ pr: 8, state: 'rate_limited', verdict: undefined }), tags: ['review'] },
-      { id: '2b', at: '2026-12-16T03:10:00Z', who: 'codex', text: rec({ state: 'queued' }), tags: ['review'] },
+      { id: '2b', at: '2026-12-16T02:50:00Z', who: 'codex', text: rec({ state: 'queued' }), tags: ['review'] },
       { id: '3', at: '2026-12-10T03:00:00Z', who: 'codex', text: rec({ pr: 9 }), tags: ['review'] },
     ];
     const hip = { baseUrl: 'http://h:8530', token: 't', fetch: fetchOf({ entries, examined: 3 }) };
