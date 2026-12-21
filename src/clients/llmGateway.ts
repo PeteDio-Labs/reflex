@@ -112,6 +112,10 @@ export interface AskCall {
   maxTokens?: number;
   priority?: number;
   requestId?: string;
+  /** Ollama only: run on this lane and no other (benchmarks). */
+  lane?: string;
+  /** Ollama only: the context window, 2048-32768. */
+  numCtx?: number;
 }
 
 /**

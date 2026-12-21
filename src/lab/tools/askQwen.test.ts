@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { inputJsonSchema } from '../../mcp-kit/tool.js';
-import { askQwenTool, MAX_IN_FLIGHT, MAX_PROMPT_CHARS, RATE_MAX } from './askQwen.js';
+import { askQwenTool, MAX_BENCH_PROMPT_CHARS, MAX_IN_FLIGHT, MAX_PROMPT_CHARS, RATE_MAX } from './askQwen.js';
 
 const gw = { url: 'http://127.0.0.1:3100', token: 'tok' };
 const ok = (text = 'hi') => async () => new Response(JSON.stringify({ text }), { status: 200 });
@@ -18,16 +18,26 @@ describe('ask_qwen', () => {
     expect(out.source).toContain('1 of 60');
   });
 
+  it('refuses a prompt over the normal cap unless a lane is pinned, and passes lane and numCtx through', async () => {
+    let body: Record<string, unknown> = {};
+    const t = askQwenTool(gw, { fetch: (async (_u: string, init?: RequestInit) => ((body = JSON.parse(String(init!.body))), new Response(JSON.stringify({ text: 'ok' })))) as unknown as typeof fetch });
+    const long = 'x'.repeat(MAX_PROMPT_CHARS + 1);
+    await expect(t.run({ prompt: long })).rejects.toThrow('pin a lane');
+    await t.run({ prompt: long, lane: '3060ti', numCtx: 8192 });
+    expect(body).toMatchObject({ lane: '3060ti', numCtx: 8192 });
+  });
+
   it('has an input the MCP kit can turn into a JSON Schema (a refine here crashed lab-agent at startup)', () => {
     const t = askQwenTool(gw);
     const schema = inputJsonSchema(t.input) as { required: string[]; properties: Record<string, unknown> };
     expect(schema.required).toEqual(['prompt']);
-    expect(Object.keys(schema.properties)).toEqual(['prompt', 'system', 'maxTokens']);
+    expect(Object.keys(schema.properties)).toEqual(['prompt', 'system', 'maxTokens', 'lane', 'numCtx']);
   });
 
   it('refuses a prompt over the cap and unknown keys', () => {
     const t = askQwenTool(gw, { fetch: ok() as unknown as typeof fetch });
-    expect(t.input.safeParse({ prompt: 'x'.repeat(MAX_PROMPT_CHARS + 1) }).success).toBe(false);
+    expect(t.input.safeParse({ prompt: 'x'.repeat(MAX_BENCH_PROMPT_CHARS + 1) }).success).toBe(false);
+    expect(t.input.safeParse({ prompt: 'x', numCtx: 100 }).success).toBe(false);
     expect(t.input.safeParse({ prompt: 'x', provider: 'opus' }).success).toBe(false);
     expect(t.input.safeParse({ prompt: 'x', maxTokens: 5000 }).success).toBe(false);
     expect(t.input.safeParse({ prompt: '   \n' }).success).toBe(false);

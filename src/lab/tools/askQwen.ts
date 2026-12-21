@@ -14,6 +14,8 @@ import { GatewayAnswered, gatewayAsk, type GatewaySettings } from '../../clients
 import { LabToolError, type LabTool } from './types.js';
 
 export const MAX_PROMPT_CHARS = 12_000;
+// A call that pins a lane is a benchmark, and it may send a longer prompt to fill a context window. The gateway's own cap is 20,000.
+export const MAX_BENCH_PROMPT_CHARS = 20_000;
 export const MAX_SYSTEM_CHARS = 2_000;
 export const MAX_REPLY_TOKENS = 1_024;
 export const RATE_MAX = 60;
@@ -39,9 +41,12 @@ export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {})
   const input = z
     .object({
       // A regex, not a refine: the MCP kit builds a JSON Schema from the zod type and refuses a refine (ZodEffects) at startup.
-      prompt: z.string().min(1).max(MAX_PROMPT_CHARS).regex(/\S/, 'the prompt is empty'),
+      prompt: z.string().min(1).max(MAX_BENCH_PROMPT_CHARS).regex(/\S/, 'the prompt is empty'),
       system: z.string().max(MAX_SYSTEM_CHARS).optional(),
       maxTokens: z.number().int().min(1).max(MAX_REPLY_TOKENS).optional(),
+      // Benchmarks: run on one named lane (3060ti, laptop) with no failover, and set the context window.
+      lane: z.string().regex(/^[\w.-]{1,40}$/).optional(),
+      numCtx: z.number().int().min(2048).max(32768).optional(),
     })
     .strict();
   return {
@@ -54,7 +59,8 @@ export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {})
       `At most ${RATE_MAX} calls an hour and ${MAX_IN_FLIGHT} at a time; send them together to use every GPU. Qwen has no tools and no memory here, so put everything it needs in the prompt. ` +
       'Failed and timed-out calls count toward the limit. Review its answer before you act on it. Never send a secret.',
     input,
-    async run({ prompt, system, maxTokens }: z.infer<typeof input>) {
+    async run({ prompt, system, maxTokens, lane, numCtx }: z.infer<typeof input>) {
+      if (prompt.length > MAX_PROMPT_CHARS && !lane) throw new LabToolError(`the prompt is over ${MAX_PROMPT_CHARS} characters; pin a lane to send up to ${MAX_BENCH_PROMPT_CHARS}`);
       const t = now();
       while (calls.length && calls[0]! <= t - RATE_WINDOW_MS) calls.shift();
       if (inFlight >= MAX_IN_FLIGHT) throw new LabToolError(`ask_qwen already has ${MAX_IN_FLIGHT} calls in flight; wait for one and ask again`);
@@ -66,7 +72,7 @@ export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {})
       calls.push(t);
       try {
         const text = (
-          await gatewayAsk(gateway, { caller: CALLER, provider: 'ollama', ...(system ? { system } : {}), prompt, priority: PRIORITY, maxTokens: maxTokens ?? 512 }, opts.timeoutMs ?? TIMEOUT_MS, opts.fetch ?? fetch)
+          await gatewayAsk(gateway, { caller: CALLER, provider: 'ollama', ...(system ? { system } : {}), prompt, priority: PRIORITY, maxTokens: maxTokens ?? 512, ...(lane ? { lane } : {}), ...(numCtx ? { numCtx } : {}) }, opts.timeoutMs ?? TIMEOUT_MS, opts.fetch ?? fetch)
         ).trim();
         if (!text) throw new LabToolError('the gateway answered with no text');
         return { source: `llm gateway /v1/ask, provider ollama, caller ${CALLER} (${calls.length} of ${RATE_MAX} calls this hour)`, data: { text } };
