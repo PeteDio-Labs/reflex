@@ -238,3 +238,90 @@ export function pveGuestTool(client: ProxmoxClient): LabTool {
     },
   };
 }
+
+/** One scheduled vzdump job and what its newest run did. */
+export interface BackupJob {
+  id: string;
+  enabled: boolean;
+  schedule: string;
+  storage: string;
+  /** What the job covers: `all`, a pool, or the listed VMIDs. */
+  scope: string;
+  mode: string;
+  lastRun: { node: string; status: string; startedAt: string } | null;
+}
+
+/**
+ * Every scheduled backup job (`/cluster/backup`) with the newest vzdump task seen on the nodes.
+ *
+ * ⚠ THE LAST RUN IS NOT TIED TO ONE JOB. Proxmox records a vzdump task without the job id that
+ * started it, so `lastRun` is the newest vzdump task on the job's node set, and a lab with two
+ * jobs reads the same value on both. The tool says so in `source`. A task list that cannot be
+ * read is named in `unread`, never skipped, and every node failing is an error.
+ */
+export async function readBackupJobs(client: Pick<ProxmoxClient, 'get'>): Promise<{ jobs: BackupJob[]; unread: string[]; nodesRead: number }> {
+  const raw = await client.get<Array<Record<string, unknown>>>('/cluster/backup');
+  if (!Array.isArray(raw)) throw new LabToolError('Proxmox cluster/backup did not answer with a list');
+  if (raw.length === 0) throw new LabToolError('Proxmox cluster/backup lists 0 jobs; the lab schedules backups, so the token likely cannot read them');
+  const nodes = await client.get<Array<Record<string, unknown>>>('/nodes');
+  const names = (Array.isArray(nodes) ? nodes : []).map((n) => String(n.node ?? '')).filter(Boolean);
+  if (names.length === 0) throw new LabToolError('Proxmox lists no nodes, so no backup run was read');
+  const newest = new Map<string, { node: string; status: string; at: number }>();
+  const unread: string[] = [];
+  let seen = 0;
+  for (const node of names) {
+    try {
+      const tasks = await client.get<Array<Record<string, unknown>>>(`/nodes/${encodeURIComponent(node)}/tasks?typefilter=vzdump&limit=20`);
+      if (!Array.isArray(tasks)) throw new Error('not a list');
+      for (const t of tasks) {
+        seen++;
+        const start = Number(t.starttime);
+        // A task that has not ended has no exitstatus yet.
+        if (!Number.isFinite(start)) continue;
+        const status = t.endtime === undefined ? 'running' : String(t.status ?? 'unknown');
+        const prev = newest.get(node);
+        if (!prev || start * 1000 > prev.at) newest.set(node, { node, status, at: start * 1000 });
+      }
+    } catch (err) {
+      unread.push(`${node} (${(err as Error).message.slice(0, 60)})`);
+    }
+  }
+  if (unread.length === names.length) throw new LabToolError(`every node's backup tasks failed to read: ${unread.join('; ').slice(0, 200)}`);
+  // An empty list is a 200 for a token without Sys.Audit, which sees only its own tasks, so it never reads as "no backups ran".
+  if (seen === 0) throw new LabToolError(`Proxmox returned 0 vzdump tasks on ${names.length - unread.length} node(s); the token likely cannot see node tasks`);
+  const latest = [...newest.values()].sort((a, b) => b.at - a.at)[0];
+  const jobs = raw.map((j): BackupJob => {
+    const scope = j.all ? `all guests${j.exclude ? ` except ${String(j.exclude)}` : ''}` : j.pool ? `pool ${String(j.pool)}` : j.vmid ? `VMIDs ${String(j.vmid)}` : 'nothing selected';
+    return {
+      id: String(j.id ?? ''),
+      enabled: j.enabled === undefined ? true : Number(j.enabled) !== 0 && j.enabled !== false,
+      schedule: String(j.schedule ?? ''),
+      storage: String(j.storage ?? ''),
+      scope,
+      mode: String(j.mode ?? ''),
+      lastRun: latest ? { node: latest.node, status: latest.status, startedAt: new Date(latest.at).toISOString() } : null,
+    };
+  });
+  return { jobs, unread, nodesRead: names.length - unread.length };
+}
+
+export function pveBackupJobsTool(client: ProxmoxClient): LabTool {
+  const input = z.object({});
+  return {
+    name: 'list_backup_jobs',
+    description:
+      'The scheduled Proxmox backup jobs (schedule, storage, what each covers, enabled) and the newest vzdump run ' +
+      'seen on any node, with its result. Proxmox does not record which job a run belongs to, so the last run is shared by every job. ' +
+      'Use it to check a backup claim without a host step; for each guest\'s newest backup copy, read the dashboard Backups row.',
+    input,
+    ignoredKeys: ['title'],
+    async run() {
+      const { jobs, unread, nodesRead } = await readBackupJobs(client);
+      const enabled = jobs.filter((j) => j.enabled).length;
+      return {
+        source: `${jobs.length} jobs (${enabled} enabled) from Proxmox cluster/backup; vzdump tasks read on ${nodesRead} node(s)${unread.length ? `, not read: ${unread.join(', ')}` : ''}; the last run is the newest on any node, not per job`,
+        data: { jobs, nodesNotRead: unread },
+      };
+    },
+  };
+}

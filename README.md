@@ -16,6 +16,10 @@ six hours is recorded and not posted again. A missing severity is record only. T
 `get_alert` reads one event by ID and `list_posts` lists recent ones, posted or not. Which bot
 posts is the `Poster` in `src/hub/hub.ts`; the default is this process's own bot.
 
+The lab MCP's `notify_pedro` (a write-tier tool) posts one `page` through this door and returns the
+`AL-` ID, so a session can reach Pedro when something needs him. It sends with the bearer that the
+drift check already holds, and it logs neither the bearer nor the message.
+
 **`/update`** starts petedio-media-iac's update workflow and reports what the run did.
 
 **The merge desk** merges low-risk PRs after a clean Codex review, and DMs a Merge button
@@ -158,7 +162,7 @@ imports it: it runs in its own `lab-agent` process, never beside the desk key.
 | Tool | Reads |
 |---|---|
 | `find_host`, `get_host_note` | host notes and the live inventory table from a read-only `petedio-vault` clone |
-| `list_guests`, `get_guest` | the Proxmox API, GET only, with a `PVEAuditor` token and the cluster CA |
+| `list_guests`, `get_guest`, `list_backup_jobs` | the Proxmox API, GET only, with a `PVEAuditor` token and the cluster CA. `list_backup_jobs` reads `cluster/backup` and the newest vzdump task per node (PET-1142) |
 | `check_monitors` | Uptime Kuma's status-page JSON on Pete-Pi |
 | `get_git_history` | commits in the iac repos by path or message text, with their PET keys |
 
@@ -198,8 +202,12 @@ answers 404, and `lab-agent` starts without the route.
 
 | Tool | Reads |
 |---|---|
+| `what_changed` | The lab's change feed in Loki (petedio-pm `scripts/change_feed.py`): change opened and closed events and merged PRs, newest first by event time, each with its CHG ID or `solo`. Each change shows whose idea it was (`ideaBy`: pedro or claude). Filters: `change_id`, `repo`, `pet`, `idea_by`. Offered when `LAB_LOKI_URL` is set (PET-1099) |
 | `find_in_library`, `trace_request`, `list_queue`, `list_queue_errors`, `diagnose_dead_download`, `check_vpn`, `check_seerr_drift`, `get_now_playing`, `check_storage_pools`, `check_disk_space`, `check_indexers`, `check_app_versions`, `list_partial_files` | tracerr on 237, `POST /api/tool/<name>`, read-only. An `ok:false` answer reaches the model as a finding |
 | `search_knowledge` | petedio-search, when `LAB_SEARCH_TOKEN` is set |
+| `ask_qwen` | One prompt to Qwen through the llm gateway as caller `mcp-ask-qwen`, provider `ollama` only (no hosted lane). MCP only, and only when the gateway is configured. At most 60 calls an hour and 2 at a time (one per Ollama lane), counted in the process; a prompt over 12,000 characters is refused. Qwen gets no tools, so a session puts everything in the prompt and reviews the answer. |
+| `catch_up`, `journal_read`, `journal_append`, `notes_list`, `note_read`, `note_write` | Hippocampus on LXC 253 (CHG-0005), MCP only, when `LAB_HIPPOCAMPUS_TOKEN` is set. Holds the `claude` token only. `catch_up` is the first call of a session; `journal_append` is the one write and the service refuses text that looks like a secret. The nightly tidy (`src/lab/hippocampusTidy.ts`) runs in lab-agent when `LAB_HIPPOCAMPUS_TIDY_TOKEN` and the llm gateway are set: it reads the journal since the last digest over HTTP, asks the gateway as caller `hippocampus-tidy`, and PUTs the digest at `LAB_HIPPOCAMPUS_TIDY_AT` (UTC, default 08:15). Notes live in areas lab, claude and pedro; `pedro` is private to Claude sessions (the service refuses the tidy token). Set `LAB_HIPPOCAMPUS_URL` to change the default `http://192.168.50.253:8530` |
+| _overnight log digest_ | `src/lab/logDigest.ts` (PET-1151, CHG-0004). Off unless `LAB_LOG_DIGEST=on`; runs in lab-agent at `LAB_LOG_DIGEST_AT` (UTC, default 08:30) and needs `LAB_LOKI_URL`, the tidy token and the llm gateway. It reads the last 24 hours of error-level lines from Loki, folds repeats into counted kinds in code, asks the gateway as caller `log-digest` for a reading of at most 90 words, and PUTs the note `proposals/log-digest` on Hippocampus (read it with `note_read area=proposals`). Counts and the failed-service list come from code, never from the model. A reasoning-text or cut-off answer is retried once, then replaced by a line saying there is no reading. It posts nothing to Discord. |
 
 ### Claude review as the desk's required review
 

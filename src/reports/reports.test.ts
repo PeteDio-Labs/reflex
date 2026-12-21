@@ -461,6 +461,21 @@ describe('ReportRunner', () => {
     expect(r.status().last.sweep?.incomplete).toBe(true);
     expect(r.status().last.sweep?.detail).toContain('no DM');
   });
+  it('keeps an INCOMPLETE hanging audit on the dashboard and sends no DM', async () => {
+    const sent: string[] = [];
+    const kept: string[] = [];
+    const gh = fakeGh();
+    gh.get = async () => { throw new Error('HTTP 404'); };
+    // Plane reads fine, so the only gap is the repository GitHub could not list.
+    const plane = { read: async () => planeOk([]), cycles: async () => undefined, lastComment: async () => '' } as unknown as ConstructorParameters<typeof ReportRunner>[0]['plane'];
+    const r = new ReportRunner({ settings: settings(dir()), github: gh, plane, sender: { send: async (t) => void sent.push(t) }, log, now: () => AT, dm: false, keep: (rec) => (kept.push(rec.name), true) });
+    await r.run('audit', { markRun: false });
+    expect(kept).toEqual(['audit']);
+    expect(sent).toEqual([]);
+    expect(r.status().last.audit?.incomplete).toBe(true);
+    expect(r.status().last.audit?.detail).toContain('no DM');
+    expect(r.status().last.audit?.detail).not.toContain('Plane');
+  });
   it('still sends a failed report as a DM when the DMs are off', async () => {
     const sent: string[] = [];
     const gh = fakeGh();

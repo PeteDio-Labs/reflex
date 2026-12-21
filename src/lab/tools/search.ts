@@ -37,14 +37,14 @@ interface Hit {
 export function searchLabTool(cfg: SearchConfig): LabTool {
   const input = z.object({
     query: z.string().min(3).max(300),
-    source: z.enum(['vault', 'plane', 'digest', 'repo']).optional(),
+    source: z.enum(['vault', 'plane', 'digest', 'repo', 'journal']).optional(),
     k: z.number().int().min(1).max(MAX_HITS).optional(),
   });
   return {
     name: 'search_knowledge',
     aliases: ['search_lab'],
     description:
-      'Search the knowledge vault, Plane items, lab digests and repo docs (runbooks, gotchas, host settings) by meaning. ' +
+      'Search the knowledge vault, Plane items, lab digests, the Claude journal and repo docs (runbooks, gotchas, host settings) by meaning. ' +
       'Use it to find where something is explained. For live state use the pve and kuma tools. Cite the ref of each hit.',
     input,
     async run({ query, source, k }: z.infer<typeof input>) {

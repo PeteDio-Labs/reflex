@@ -24,7 +24,7 @@ export { normalizePeer };
 export const MCP_PATH = '/mcp/lab';
 const SERVER_INFO = { name: 'petedio-lab', version: '1.0.0' };
 const INSTRUCTIONS =
-  "Tools for Pedro's homelab. All are reads except request_codex_review, which starts a second-opinion Codex review. For \"what is wrong right now\", call get_overview first. Live state (list_guests, get_guest, check_monitors, check_services, check_merge_desk) " +
+  "Tools for Pedro's homelab. All are reads except request_codex_review, which starts a second-opinion Codex review, journal_append, which writes one entry to Claude's journal, and notify_pedro, which DMs Pedro through the hub and is only for something that needs him. When catch_up is listed, call it first in a session. For \"what is wrong right now\", call get_overview first. Live state (list_guests, get_guest, list_backup_jobs, check_monitors, check_services, check_merge_desk) " +
   'outranks the knowledge vault (find_host, get_host_note). Every result names what it read in `source`; a failed read is an error, never an empty result.';
 
 export interface McpDeps {

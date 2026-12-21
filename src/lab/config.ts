@@ -66,6 +66,13 @@ const EnvSchema = z.object({
   // search_knowledge (PET-745). The tool is offered only when the token is set.
   LAB_SEARCH_URL: z.string().url().default('http://192.168.50.12:8526'),
   LAB_SEARCH_TOKEN: TOKEN.optional(),
+  // journal_append, journal_read and catch_up (PET-1158, PET-1162). Offered only when the token is set; it is the
+  // `claude` bearer of the Hippocampus service on LXC 253.
+  LAB_HIPPOCAMPUS_URL: z.string().url().default('http://192.168.50.253:8530'),
+  LAB_HIPPOCAMPUS_TOKEN: TOKEN.optional(),
+  // The nightly Hippocampus tidy (CHG-0005). It runs here so its model calls go through the gateway and show in its audit log.
+  LAB_HIPPOCAMPUS_TIDY_TOKEN: TOKEN.optional(),
+  LAB_HIPPOCAMPUS_TIDY_AT: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be HH:MM in UTC').default('08:15'),
   // ask_doctor: the read-only media-doctor process on 127.0.0.1. Offered only when the token is set.
   LAB_DOCTOR_URL: z.string().url().default('http://127.0.0.1:8241'),
   LAB_DOCTOR_TOKEN: TOKEN.optional(),
@@ -79,6 +86,9 @@ const EnvSchema = z.object({
   LAB_ALERT_LOG_PATH: z.string().min(1).optional(),
   // query_logs and trace_request (the lab MCP only): Loki on metrics-240, read-only. Offered when set.
   LAB_LOKI_URL: z.string().url().optional(),
+  // The overnight log digest (PET-1151). Off until Claude has reviewed Qwen's reading of real samples.
+  LAB_LOG_DIGEST: z.enum(['off', 'on']).default('off'),
+  LAB_LOG_DIGEST_AT: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be HH:MM in UTC').default('08:30'),
   // tracerr, for the media assistant (PET-869). 237 reaches its own LAN address through the
   // `lo` allowlist rule. The tools are offered only when the token is set, and the token is
   // lab-agent's own caller (`token_lab-agent`), never pete-bot's.
@@ -116,6 +126,9 @@ export interface LabConfig {
   ollama: { url: string; numCtx: number };
   /** petedio-llm, when both its URL and token are set. Null keeps Ollama direct. */
   llmGateway: { url: string; token: string } | null;
+  /** The nightly Hippocampus tidy; null leaves it off. */
+  hippocampusTidy: { baseUrl: string; tidyToken: string; at: string } | null;
+  logDigest: { mode: 'off' | 'on'; at: string };
   proxmox: { baseUrl: string; tokenId: string; tokenSecret: string; caPem: string };
   kuma: { baseUrl: string; slug: string };
   clones: { vault: string; iac: string; mediaIac: string };
@@ -126,6 +139,8 @@ export interface LabConfig {
   plane: { baseUrl: string; workspace: string; identifiers: string[]; token: string } | null;
   /** null while no search token is set. */
   search: { baseUrl: string; token: string } | null;
+  /** null while no Hippocampus token is set. */
+  hippocampus: { baseUrl: string; token: string } | null;
   /** null while no doctor token is set. */
   doctor: { baseUrl: string; token: string } | null;
   /** null while no token is set: the MCP then offers no Codex review tools. */
@@ -235,12 +250,15 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
     plane: e.LAB_PLANE_TOKEN
       ? { baseUrl: e.LAB_PLANE_URL, workspace: e.LAB_PLANE_WORKSPACE, identifiers: e.LAB_PLANE_PROJECTS.split(','), token: e.LAB_PLANE_TOKEN }
       : null,
+    hippocampusTidy: e.LAB_HIPPOCAMPUS_TIDY_TOKEN ? { baseUrl: e.LAB_HIPPOCAMPUS_URL.replace(/\/$/, ''), tidyToken: e.LAB_HIPPOCAMPUS_TIDY_TOKEN, at: e.LAB_HIPPOCAMPUS_TIDY_AT } : null,
+    hippocampus: e.LAB_HIPPOCAMPUS_TOKEN ? { baseUrl: e.LAB_HIPPOCAMPUS_URL.replace(/\/$/, ''), token: e.LAB_HIPPOCAMPUS_TOKEN } : null,
     doctor: e.LAB_DOCTOR_TOKEN ? { baseUrl: e.LAB_DOCTOR_URL.replace(/\/$/, ''), token: e.LAB_DOCTOR_TOKEN } : null,
     search: e.LAB_SEARCH_TOKEN ? { baseUrl: e.LAB_SEARCH_URL.replace(/\/$/, ''), token: e.LAB_SEARCH_TOKEN } : null,
     trackerUrl: e.LAB_TRACKER_URL,
     glanceJobsProject: e.LAB_GLANCE_JOBS_PROJECT,
     codexReview: e.LAB_CODEX_REVIEW_TOKEN ? { url: e.LAB_CODEX_REVIEW_URL, token: e.LAB_CODEX_REVIEW_TOKEN } : null,
     alertLogPath: e.LAB_ALERT_LOG_PATH ?? null,
+    logDigest: { mode: e.LAB_LOG_DIGEST, at: e.LAB_LOG_DIGEST_AT },
     loki: e.LAB_LOKI_URL ? { baseUrl: e.LAB_LOKI_URL.replace(/\/$/, '') } : null,
     mediaToolkits: parseToolkits(e.LAB_MEDIA_TOOLKITS),
     machine: e.LAB_MACHINE,

@@ -28,7 +28,13 @@ import { previewChangeTool } from './tools/preview.js';
 import { blocklistViaTracerr, grabReleaseViaTracerr, refreshPlexViaTracerr, replaceMovieViaTracerr, searchMissingViaTracerr, seerrSyncViaTracerr, tracerrTools } from './tools/tracerr.js';
 import { bazarrFindTool, bazarrStatusTool, searchMissing } from './tools/bazarr.js';
 import { countLogsTool, queryLogsTool, traceRequestTool } from './tools/loki.js';
+import { whatChangedTool } from './tools/changes.js';
 import { alertTool, listPostsTool } from './tools/alerts.js';
+import { notifyPedroTool } from './tools/notifyPedro.js';
+import { runHippocampusTidy } from './hippocampusTidy.js';
+import { runLogDigest } from './logDigest.js';
+import { askQwenTool } from './tools/askQwen.js';
+import { catchUpTool, journalAppendTool, journalReadTool, noteReadTool, noteWriteTool, notesListTool } from './tools/hippocampus.js';
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
 import { glanceTool } from './tools/glance.js';
 import { PlaneClient } from './tools/plane.js';
@@ -193,6 +199,50 @@ function scheduleDrift(): void {
 }
 scheduleDrift();
 
+// The nightly Hippocampus tidy (CHG-0005). Needs the gateway: with no gateway there is no audited path, so it stays off and says so.
+if (cfg.hippocampusTidy && cfg.llmGateway) {
+  const tidyCfg = cfg.hippocampusTidy;
+  const gateway = cfg.llmGateway;
+  const runTidy = singleFlight(() => runHippocampusTidy({ baseUrl: tidyCfg.baseUrl, tidyToken: tidyCfg.tidyToken }, gateway));
+  const scheduleTidy = (): void => {
+    const wait = msUntil(tidyCfg.at, new Date());
+    log('hippocampus tidy scheduled', { at: `${tidyCfg.at}Z`, inMinutes: Math.round(wait / 60_000) });
+    setTimeout(() => {
+      runTidy()
+        .then((o) => log('hippocampus tidy', { ...o }))
+        .catch((err) => log('hippocampus tidy failed', { level: 'error', error: (err as Error).message }))
+        .finally(scheduleTidy);
+    }, wait);
+  };
+  scheduleTidy();
+} else if (cfg.hippocampusTidy) {
+  log('hippocampus tidy off: no llm gateway is configured, and the tidy only runs where every call is audited');
+}
+
+// The overnight log digest (PET-1151). Needs Loki, the tidy token (it writes the proposals note) and the gateway.
+if (cfg.logDigest.mode === 'on') {
+  if (cfg.hippocampusTidy && cfg.llmGateway && cfg.loki) {
+    const dCfg = { baseUrl: cfg.hippocampusTidy.baseUrl, tidyToken: cfg.hippocampusTidy.tidyToken };
+    const loki = cfg.loki;
+    const gw = cfg.llmGateway;
+    const at = cfg.logDigest.at;
+    const runDigest = singleFlight(() => runLogDigest(dCfg, loki, gw));
+    const scheduleDigest = (): void => {
+      const wait = msUntil(at, new Date());
+      log('log digest scheduled', { at: `${at}Z`, inMinutes: Math.round(wait / 60_000) });
+      setTimeout(() => {
+        runDigest()
+          .then((o) => log('log digest', { ...o, ...(o.wrote ? {} : { level: 'error' }) }))
+          .catch((err) => log('log digest failed', { level: 'error', error: (err as Error).message }))
+          .finally(scheduleDigest);
+      }, wait);
+    };
+    scheduleDigest();
+  } else {
+    log('log digest off: it needs LAB_LOKI_URL, the tidy token and the llm gateway', { level: 'error' });
+  }
+}
+
 // The morning brief (PET-995). Checked each minute against the Eastern clock, so a clock change needs no
 // re-arm. `briefDate` is set before the run, so two runs never overlap and a sent brief is never sent twice.
 if (cfg.skillBrief.mode === 'on') {
@@ -291,6 +341,9 @@ if (cfg.mcp) {
   const access = new AccessVerifier({ teamDomain: mcpCfg.teamDomain, aud: mcpCfg.aud, emails: mcpCfg.emails, agents: mcpCfg.agents });
   // The Codex review tools join the MCP only. `tools` also feeds the /lab model loop, which must not be able to start a review.
   const mcpTools = new Map(tools);
+  if (cfg.hippocampus) for (const t of [catchUpTool(cfg.hippocampus), journalReadTool(cfg.hippocampus), journalAppendTool(cfg.hippocampus), notesListTool(cfg.hippocampus), noteReadTool(cfg.hippocampus), noteWriteTool(cfg.hippocampus)]) mcpTools.set(t.name, t);
+  // Qwen for a session with no LAN. Only with the gateway: with none there is no audited path, so the tool is absent.
+  if (cfg.llmGateway) mcpTools.set('ask_qwen', askQwenTool(cfg.llmGateway));
   if (cfg.codexReview) for (const t of [queueCodexReviewTool(cfg.codexReview), codexReviewStatusTool(cfg.codexReview)]) mcpTools.set(t.name, t);
   // PET-815: threads and the Mac gate Plex patching on who is watching. This is the one tracerr read the MCP serves; the lab loop keeps its own media tools.
   if (cfg.tracerr) {
@@ -312,11 +365,13 @@ if (cfg.mcp) {
   mcpTools.set(probe.name, probe);
   const preview = previewChangeTool();
   mcpTools.set(preview.name, preview);
-  if (cfg.loki) for (const t of [queryLogsTool(cfg.loki), traceRequestTool(cfg.loki), countLogsTool(cfg.loki)]) mcpTools.set(t.name, t);
+  if (cfg.loki) for (const t of [queryLogsTool(cfg.loki), traceRequestTool(cfg.loki), countLogsTool(cfg.loki), whatChangedTool(cfg.loki)]) mcpTools.set(t.name, t);
   if (cfg.alertLogPath) {
     mcpTools.set('get_alert', alertTool(cfg.alertLogPath, cfg.loki ?? undefined));
     mcpTools.set('list_posts', listPostsTool(cfg.alertLogPath));
   }
+  // Pedro 2026-12-21: a session can ping him through the hub. Same bearer the drift check holds; it opens /v1/notify and /v1/post only.
+  mcpTools.set('notify_pedro', notifyPedroTool(cfg.drift.notifyUrl, cfg.drift.notifyToken));
   const mcpHandler = createMcpHandler({ tools: mcpTools, allowedPeer: mcpCfg.peer, verify: (jwt) => access.verify(jwt), log });
   const mcpServer = Bun.serve({
     hostname: mcpCfg.host,
