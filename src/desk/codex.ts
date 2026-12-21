@@ -70,6 +70,8 @@ export interface CodexQueueOptions {
   timeoutMs: number;
   /** Tests replace the process spawn. */
   spawn?: (argv: string[], timeoutMs: number) => Promise<{ exitCode: number | null; output: string }>;
+  /** Called once per finished run, success or not (PET-1214). It must not throw, and a throw is ignored. */
+  onRun?: (run: import('./codex-usage.js').CodexRun) => void;
 }
 
 export function sshArgv(opts: CodexQueueOptions, repo: string, n: number, effort: Effort): string[] {
@@ -126,12 +128,23 @@ export class CodexQueue {
   enqueue(repo: string, n: number, effort: Effort): Promise<QueueResult> {
     const argv = sshArgv(this.opts, repo, n, effort);
     const run = this.chain.then(async (): Promise<QueueResult> => {
+      const startedAt = Date.now();
+      const report = (exitCode: number | null, tail: string) => {
+        try {
+          this.opts.onRun?.({ repo, pr: n, effort, startedAt, seconds: (Date.now() - startedAt) / 1000, exitCode, tail });
+        } catch {
+          // A usage report never changes a review.
+        }
+      };
       try {
         const { exitCode, output } = await this.spawn(argv, this.opts.timeoutMs);
         const tail = output.trim().split('\n').slice(-12).join('\n').slice(-1200);
+        report(exitCode, tail);
         return { ok: exitCode === 0, exitCode, tail };
       } catch (err) {
-        return { ok: false, exitCode: null, tail: err instanceof Error ? err.message : String(err) };
+        const tail = err instanceof Error ? err.message : String(err);
+        report(null, tail);
+        return { ok: false, exitCode: null, tail };
       }
     });
     this.chain = run.catch(() => undefined);

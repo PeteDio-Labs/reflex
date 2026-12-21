@@ -7,6 +7,7 @@ import { gatewayReviewer, ollamaReviewer, type QwenReviewer, type QwenSettings }
 import type { Client } from 'discord.js';
 import { loadDeskSettings, type DeskState, type DeskEnv } from './config.js';
 import { CodexQueue } from './codex.js';
+import { codexUsageReporter } from './codex-usage.js';
 import { CodexReviewRequests } from './review-requests.js';
 import { hippocampusLedger, offLedger } from './review-ledger.js';
 import { MergeDesk, type DeskStatus } from './desk.js';
@@ -66,7 +67,8 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
   }
   // One queue and one GitHub client for both, so a requested second opinion and the desk's own
   // reviews share the gate's one-at-a-time lock.
-  const codex = new CodexQueue(s.codex);
+  // PET-1214: each Codex run is also a Thalamus record, when LLM_GATEWAY_URL and LLM_GATEWAY_TOKEN are set.
+  const codex = new CodexQueue({ ...s.codex, onRun: codexUsageReporter(gatewayFromEnv(env.LLM_GATEWAY_URL, env.LLM_GATEWAY_TOKEN), logger) });
   const github = new GitHubApp({ appId: s.appId, installationId: s.installationId, privateKeyPem: s.privateKeyPem, org: s.org });
   deskGithub = github;
   // A queued second opinion makes Codex required for that PR (decide.ts), so the mark is saved before the queue call.
