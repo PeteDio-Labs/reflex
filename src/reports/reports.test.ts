@@ -461,6 +461,19 @@ describe('ReportRunner', () => {
     expect(r.status().last.sweep?.incomplete).toBe(true);
     expect(r.status().last.sweep?.detail).toContain('no DM');
   });
+  it('keeps an INCOMPLETE hanging audit on the dashboard and sends no DM', async () => {
+    const sent: string[] = [];
+    const kept: string[] = [];
+    const gh = fakeGh();
+    const base = gh.get.bind(gh);
+    gh.get = async (...a: Parameters<typeof base>) => { if (String(a[0]).includes('pulls')) throw new Error('HTTP 404'); return base(...a); };
+    const r = new ReportRunner({ settings: settings(dir()), github: gh, plane: null, sender: { send: async (t) => void sent.push(t) }, log, now: () => AT, dm: false, keep: (rec) => (kept.push(rec.name), true) });
+    await r.run('audit', { markRun: false });
+    expect(kept).toEqual(['audit']);
+    expect(sent).toEqual([]);
+    expect(r.status().last.audit?.incomplete).toBe(true);
+    expect(r.status().last.audit?.detail).toContain('no DM');
+  });
   it('still sends a failed report as a DM when the DMs are off', async () => {
     const sent: string[] = [];
     const gh = fakeGh();
