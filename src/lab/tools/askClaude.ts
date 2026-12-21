@@ -20,6 +20,8 @@ export const RATE_MAX = 30;
 export const MAX_IN_FLIGHT = 2;
 export const RATE_WINDOW_MS = 60 * 60 * 1000;
 export const MAX_BATCH = 100;
+// Batches a process may submit in an hour. The gateway's cap bounds the money; this bounds the count.
+export const BATCH_RATE_MAX = 20;
 const CALLER = 'mcp-ask-claude';
 const BATCH_CALLER = 'mcp-claude-batch';
 const TIMEOUT_MS = 120_000;
@@ -84,6 +86,8 @@ export function askClaudeTool(gateway: GatewaySettings, opts: AskClaudeOptions =
 }
 
 export function claudeBatchSubmitTool(gateway: GatewaySettings, opts: AskClaudeOptions = {}): LabTool {
+  const now = opts.now ?? Date.now;
+  const submits: number[] = [];
   const input = z
     .object({
       provider: PROVIDER.default('haiku'),
@@ -111,6 +115,10 @@ export function claudeBatchSubmitTool(gateway: GatewaySettings, opts: AskClaudeO
       'Each request needs its own id, so you can match the answers. Never send a secret.',
     input,
     async run({ provider, requests }: z.infer<typeof input>) {
+      const t = now();
+      while (submits.length && submits[0]! <= t - RATE_WINDOW_MS) submits.shift();
+      if (submits.length >= BATCH_RATE_MAX) throw new LabToolError(`claude_batch_submit is at its limit of ${BATCH_RATE_MAX} batches an hour; try again later`);
+      submits.push(t);
       try {
         const r = (await submitBatch(gateway, BATCH_CALLER, provider, requests, opts.fetch ?? fetch)) as { batchId?: string; processing?: string };
         if (!r.batchId) throw new LabToolError('the gateway returned no batch id');
@@ -123,7 +131,7 @@ export function claudeBatchSubmitTool(gateway: GatewaySettings, opts: AskClaudeO
 }
 
 export function claudeBatchReadTool(gateway: GatewaySettings, opts: AskClaudeOptions = {}): LabTool {
-  const input = z.object({ batchId: z.string().regex(/^[\w.-]{1,100}$/), provider: PROVIDER.default('haiku') }).strict();
+  const input = z.object({ batchId: z.string().regex(/^\w[\w.-]{0,99}$/), provider: PROVIDER.default('haiku') }).strict();
   return {
     name: 'claude_batch_read',
     readOnly: false,

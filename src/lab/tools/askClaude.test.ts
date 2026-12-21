@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { inputJsonSchema } from '../../mcp-kit/tool.js';
-import { askClaudeTool, claudeBatchReadTool, claudeBatchSubmitTool, MAX_IN_FLIGHT, RATE_MAX } from './askClaude.js';
+import { askClaudeTool, BATCH_RATE_MAX, claudeBatchReadTool, claudeBatchSubmitTool, MAX_IN_FLIGHT, RATE_MAX } from './askClaude.js';
 
 const gw = { url: 'http://127.0.0.1:3100', token: 'tok' };
 const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status });
@@ -60,5 +60,20 @@ describe('claude batch tools', () => {
     expect(run2.data).toMatchObject({ status: 'ended', results: [{ id: 'a', ok: true, text: 'yes' }] });
     expect(JSON.stringify(run2.data)).not.toContain('record');
     expect(urls[0]).toContain('caller=mcp-claude-batch&provider=haiku');
+  });
+});
+
+describe('claude batch limits', () => {
+  it('refuses a batch id made of dots, so the read cannot leave /v1/batch/', () => {
+    const t = claudeBatchReadTool(gw);
+    expect(t.input.safeParse({ batchId: '..' }).success).toBe(false);
+    expect(t.input.safeParse({ batchId: '.hidden' }).success).toBe(false);
+    expect(t.input.safeParse({ batchId: 'msgbatch_01AbC' }).success).toBe(true);
+  });
+
+  it('limits batches an hour', async () => {
+    const t = claudeBatchSubmitTool(gw, { fetch: (async () => json({ batchId: 'b', processing: 'in_progress' }, 202)) as unknown as typeof fetch });
+    for (let i = 0; i < BATCH_RATE_MAX; i++) await t.run({ provider: 'haiku', requests: [{ id: 'a', prompt: 'p' }] });
+    await expect(t.run({ provider: 'haiku', requests: [{ id: 'a', prompt: 'p' }] })).rejects.toThrow('batches an hour');
   });
 });

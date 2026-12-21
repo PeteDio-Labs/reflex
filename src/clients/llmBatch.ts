@@ -27,7 +27,7 @@ async function call(s: GatewaySettings, path: string, init: RequestInit, timeout
   } catch {
     // Not JSON: report the status only.
   }
-  // An error body names the gateway's reason, never the prompt.
+  // The gateway's batch errors are its own fixed sentences (cap, validation, Anthropic status) and never carry a prompt or a reply.
   if (!res.ok) throw new Error(`llm gateway answered HTTP ${res.status}${typeof body.error === 'string' ? `: ${body.error.slice(0, 200)}` : ''}`);
   return body;
 }
