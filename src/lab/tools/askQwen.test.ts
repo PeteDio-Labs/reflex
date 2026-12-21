@@ -15,7 +15,7 @@ describe('ask_qwen', () => {
     const body = JSON.parse(String(seen!.init!.body));
     expect(body).toMatchObject({ caller: 'mcp-ask-qwen', provider: 'ollama', prompt: 'p', system: 's', priority: 8 });
     expect((out.data as { text: string }).text).toBe('draft');
-    expect(out.source).toContain('1 of 20');
+    expect(out.source).toContain('1 of 60');
   });
 
   it('has an input the MCP kit can turn into a JSON Schema (a refine here crashed lab-agent at startup)', () => {
