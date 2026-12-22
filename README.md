@@ -122,7 +122,7 @@ markdown and mentions from the reply, and caps each field. The route stays plain
 
 ### What a DOWN alert carries
 
-A DOWN embed can carry two extra parts. Both apply to DOWN alerts only, and neither delays the DM.
+A DOWN embed can carry two extra parts. Both apply to DOWN alerts only. The DM can wait up to 1 second for the change read, and it does not wait for the triage hint.
 
 - **Triage hint.** One suggested step, with a reason, edited in after the DM goes out. The lead line says which source wrote it: the local model, the hosted model or the lab reads.
 - **Last 3 changes.** An embed field that lists the three newest changes from the lab's change feed. The field holds at most 900 characters. Reflex reads the feed from Loki through the `LOKI_URL` setting, over a 14-day window, and caches the read for 60 seconds. With `LOKI_URL` empty, the DM goes out without the field. When Loki does not answer, the DM keeps the older list if the cache holds one, and has no field if it holds none.

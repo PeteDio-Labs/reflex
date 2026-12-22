@@ -934,4 +934,40 @@ describe('hint and change flags in the alert log (PET-1093)', () => {
     expect(lines[0]).toMatchObject({ kind: 'down', hint: false, changes: 0 });
     expect(lines[0]).not.toHaveProperty('hintBy');
   });
+  it('logs the embed that was sent when an UP lands during a slow hint edit', async () => {
+    reset();
+    const express = (await import('express')).default;
+    const { createAlertHandler } = await import('./alert.js');
+    const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { tmpdir } = await import('node:os');
+    const dir = mkdtempSync(join(tmpdir(), 'alertlog-'));
+    const saved = config.alerts.logPath;
+    config.alerts.logPath = join(dir, 'alert-events.jsonl');
+    try {
+      const d = fakeDiscord();
+      let release!: () => void;
+      d.edit.mockImplementationOnce(() => new Promise<void>((r) => { release = r; }));
+      const triager = (async () => ({ act: true, why: 'w', step: 's' })) as never;
+      const app = express();
+      app.use(express.json());
+      app.post('/v1/alert', createAlertHandler(d.client, undefined, 20, triager, null));
+      const send = (body: unknown) => request(app).post('/v1/alert').set('authorization', `Bearer ${TOKEN}`).send(body as object);
+      await send(downPayload('vault')).expect(200);
+      await nap(40);
+      expect(d.edit).toHaveBeenCalledTimes(1);
+      const up = send(upPayload('vault')).then(() => undefined);
+      await nap(20);
+      release();
+      await up;
+      await nap(40);
+      const lines = readFileSync(config.alerts.logPath, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+      // The hint edit showed DOWN with a hint, so its line says so; the recovery follows as its own line.
+      expect(lines.map((l) => l.kind)).toEqual(['down', 'down', 'up']);
+      expect(lines[1]).toMatchObject({ kind: 'down', hint: true, hintBy: 'local' });
+    } finally {
+      config.alerts.logPath = saved;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
