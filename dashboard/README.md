@@ -1,5 +1,7 @@
 # Lab dashboard
 
+> **Frozen** (Pedro, 2026-12-22, `PET-1090`, `CHG-0021`). The dashboard stays as a read-only case study of an answer-first phone screen. It takes fixes for a broken build, a failed accessibility check or a security finding, and no new features. New lab views go to the Shortcut and widget surfaces, to Discord taps, or to the stack view in `CHG-0003`.
+
 A Preact single-page app on toonish-ui v0.7.0. Mobile first, WCAG 2.2 AA.
 
 Each tab answers one question in its first 390 px screen, with a kit `verdict()`. The evidence sits under it in
