@@ -856,7 +856,11 @@ describe('last changes on a DOWN (PET-1093)', () => {
 
 describe('hint and change flags in the alert log (PET-1093)', () => {
   const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  async function run(triager: import('../triage.js').Triager | null, changes: import('../../changes/recent.js').RecentChanges | null) {
+  async function run(
+    triager: import('../triage.js').Triager | null,
+    changes: import('../../changes/recent.js').RecentChanges | null,
+    script?: (post: (body: unknown) => Promise<unknown>) => Promise<void>,
+  ) {
     reset();
     const express = (await import('express')).default;
     const { createAlertHandler } = await import('./alert.js');
@@ -871,7 +875,9 @@ describe('hint and change flags in the alert log (PET-1093)', () => {
       const app = express();
       app.use(express.json());
       app.post('/v1/alert', createAlertHandler(d.client, undefined, 20, triager, changes));
-      await request(app).post('/v1/alert').set('authorization', `Bearer ${TOKEN}`).send(downPayload('vault', 'probe-secret-text')).expect(200);
+      const send = (body: unknown) => request(app).post('/v1/alert').set('authorization', `Bearer ${TOKEN}`).send(body as object).expect(200);
+      if (script) await script(send);
+      else await send(downPayload('vault', 'probe-secret-text'));
       await nap(40);
       const raw = readFileSync(config.alerts.logPath, 'utf8');
       return { raw, lines: raw.trim().split('\n').map((l) => JSON.parse(l)) };
@@ -896,6 +902,31 @@ describe('hint and change flags in the alert log (PET-1093)', () => {
     expect(hosted.lines.at(-1)).toMatchObject({ hint: true, hintBy: 'hosted', changes: 0 });
     const reads = await run(async () => ({ act: true, why: 'w', step: 's', by: 'reads' as const }), null);
     expect(reads.lines.at(-1)).toMatchObject({ hint: true, hintBy: 'reads' });
+  });
+  it('logs hint false when the hinted monitor recovered and another stays down', async () => {
+    const triager = async (i: { monitor?: string; name?: string }) =>
+      JSON.stringify(i).includes('alpha') ? { act: true, why: 'w', step: 's' } : { act: false, why: 'blip', step: '' };
+    const { lines } = await run(triager as never, null, async (send) => {
+      await send(downPayload('alpha'));
+      await send(downPayload('beta'));
+      await nap(40);
+      await send(upPayload('alpha'));
+      await nap(40);
+    });
+    const downs = lines.filter((l) => l.kind === 'down');
+    expect(downs.some((l) => l.hint === true)).toBe(true);
+    expect(downs.at(-1)).toMatchObject({ kind: 'down', hint: false });
+    expect(downs.at(-1)).not.toHaveProperty('hintBy');
+  });
+  it('logs hint false when the embed budget drops the local hints', async () => {
+    const long = async () => ({ act: true, why: 'w'.repeat(190), step: 's'.repeat(190) });
+    const { lines } = await run(long, null, async (send) => {
+      for (let i = 0; i < 25; i++) await send(downPayload(`monitor-number-${i}`));
+      await nap(80);
+    });
+    const last = lines.filter((l) => l.kind === 'down').at(-1);
+    expect(last).toMatchObject({ hint: false });
+    expect(last).not.toHaveProperty('hintBy');
   });
   it('stores false and 0 for a DOWN with neither', async () => {
     const { lines } = await run(null, null);

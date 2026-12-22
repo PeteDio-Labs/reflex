@@ -129,16 +129,20 @@ function renderBatch(batch: AlertBatch, detail: string, now = Date.now(), change
 }
 
 /** Log what a batch's message showed, after Discord took it. The probe detail is kept only for one monitor, as the embed does. */
-function recordBatch(batch: AlertBatch, detail: string, changes = ''): void {
+function recordBatch(batch: AlertBatch, detail: string, embed: Embed): void {
   const names = Object.keys(batch.monitors);
   const recovered = Object.values(batch.monitors).every((m) => m.recoveredAt !== undefined);
   if (recovered) {
     recordAlert('up', alertShortId(batch.id), names, names.length === 1 ? detail : '');
     return;
   }
-  // PET-1093: flags and counts only, so the log shows that a DOWN carried a hint and change lines without their text.
-  const by = Object.values(batch.monitors).map((m) => hintBy(m.note)).find((b) => b !== undefined);
-  const shown = changes.slice(0, 900);
+  // PET-1093: flags and counts only, read from the embed as rendered, so a hint the budget dropped is not logged as shown.
+  const description = embed.data.description ?? '';
+  const by = Object.values(batch.monitors)
+    .filter((m) => m.recoveredAt === undefined && m.note && description.includes(m.note))
+    .map((m) => hintBy(m.note))
+    .find((b) => b !== undefined);
+  const shown = embed.data.fields?.find((f) => f.name === 'Last 3 changes')?.value ?? '';
   recordAlert('down', alertShortId(batch.id), names, names.length === 1 ? detail : '', {
     hint: by !== undefined,
     ...(by ? { hintBy: by } : {}),
@@ -208,8 +212,9 @@ export function createAlertHandler(
   const editBatch = (dm: DMChannel, batch: AlertBatch, detail: string): Promise<boolean> =>
     serial(batch.id, async () => {
       const text = changes?.get() ?? '';
-      const ok = await editInPlace(dm, batch.messageId!, renderBatch(batch, detail, Date.now(), text));
-      if (ok) recordBatch(batch, detail, text);
+      const embed = renderBatch(batch, detail, Date.now(), text);
+      const ok = await editInPlace(dm, batch.messageId!, embed);
+      if (ok) recordBatch(batch, detail, embed);
       return ok;
     });
 
@@ -245,9 +250,10 @@ export function createAlertHandler(
           if (!batch?.messageId || !state || state.recoveredAt !== undefined || state.note) return;
           setNote(batchId, monitor, hint);
           const text = changes?.get() ?? '';
-          if (await editInPlace(dm, batch.messageId, renderBatch(batch, detail, Date.now(), text))) {
+          const embed = renderBatch(batch, detail, Date.now(), text);
+          if (await editInPlace(dm, batch.messageId, embed)) {
             // The hint arrives after the DM, so the log line that says it was shown is written here.
-            recordBatch(batch, detail, text);
+            recordBatch(batch, detail, embed);
           } else {
             setNote(batchId, monitor, '');
             hinting.delete(key);
@@ -276,8 +282,9 @@ export function createAlertHandler(
       return { action: 'edited' as const, messageId: batch.messageId };
     }
     const text = changes?.get() ?? '';
-    const sent = await dm.send({ embeds: [renderBatch(batch, detail, Date.now(), text)] });
-    recordBatch(batch, detail, text);
+    const embed = renderBatch(batch, detail, Date.now(), text);
+    const sent = await dm.send({ embeds: [embed] });
+    recordBatch(batch, detail, embed);
     attachMessage(batch.id, dm.id, sent.id);
     alertDms.inc({ action: 'sent', status: 'success' });
     alertBatchesOpen.set(size());
@@ -508,7 +515,7 @@ export function createAlertHandler(
           ? renderBatch(orphan.batch, detail)
           : new EmbedBuilder().setColor(COLOR_UP).setTitle(`🟢 UP — ${monitor}`).setTimestamp(new Date());
         if (!orphan && detail) embed.setDescription(`\`\`\`${detail.slice(0, 900)}\`\`\``);
-        const after = orphan ? () => recordBatch(orphan.batch, detail) : stampStandalone(embed, 'up', monitor, detail);
+        const after = orphan ? () => recordBatch(orphan.batch, detail, embed) : stampStandalone(embed, 'up', monitor, detail);
         await deliver(embed, orphan?.batch.id, after);
         return;
       }

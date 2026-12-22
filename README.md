@@ -125,9 +125,9 @@ markdown and mentions from the reply, and caps each field. The route stays plain
 A DOWN embed can carry two extra parts. Both apply to DOWN alerts only, and neither delays the DM.
 
 - **Triage hint.** One suggested step, with a reason, edited in after the DM goes out. The lead line says which source wrote it: the local model, the hosted model or the lab reads.
-- **Last 3 changes.** An embed field that lists the three newest changes from the lab's change feed. The field holds at most 900 characters. Reflex reads the feed from Loki through the `LOKI_URL` setting, over a 14-day window, and caches the read for 60 seconds. With `LOKI_URL` empty, or when Loki does not answer, the DM goes out without the field.
+- **Last 3 changes.** An embed field that lists the three newest changes from the lab's change feed. The field holds at most 900 characters. Reflex reads the feed from Loki through the `LOKI_URL` setting, over a 14-day window, and caches the read for 60 seconds. With `LOKI_URL` empty, the DM goes out without the field. When Loki does not answer, the DM keeps the older list if the cache holds one, and has no field if it holds none.
 
-To check that an alert carried them, read its record with the `get_alert` tool. A `down` record stores `hint` (true or false), `hintBy` (`local`, `hosted` or `reads`) and `changes` (the number of change lines shown). The record holds counts and flags, never the hint text or the change titles. The record is written again when the hint is applied, so the last line for an ID shows the final state.
+To check that an alert carried them, read its record with the `get_alert` tool. A `down` record stores `hint` (true or false), `hintBy` (`local`, `hosted` or `reads`) and `changes` (the number of change lines shown). The record holds counts and flags, never the hint text or the change titles. The record is written again when the hint is applied, so the last `down` line for an ID shows the final state. The flags describe the embed as rendered: a hint that a recovery or the embed's size budget dropped is not counted.
 
 ## The scheduled reports (PET-701)
 
