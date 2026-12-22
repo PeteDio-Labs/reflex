@@ -462,7 +462,8 @@ jobs:
 
       # The Qwen Code CLI's bearer for the gateway's coder route (thalamus#14, PET-1082). Its own step, for the same
       # reason as the login above: a refused read of a field that does not exist yet must not fail the deploy.
-      # scripts/seed-llm-gateway-coder.sh in petedio-iac writes the field. Empty leaves the coder route closed.
+      # scripts/seed-llm-gateway-coder.sh in petedio-iac writes the field, on a path of its own so a laptop-side token reads it without
+      # reaching the gateway's ask token. Empty leaves the coder route closed.
       - name: Vault — the llm-gateway coder bearer, absent is allowed
         continue-on-error: true
         uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
@@ -476,11 +477,11 @@ jobs:
           exportToken: false
           ignoreNotFound: true
           secrets: |
-            kv/data/services/llm-gateway coder_token_qwen_code | LLM_GATEWAY_CODER_TOKEN
+            kv/data/services/llm-gateway-coder token | LLM_GATEWAY_CODER_TOKEN
 
       - name: Say whether the llm-gateway coder bearer arrived
         run: |
-          if [ -n "${LLM_GATEWAY_CODER_TOKEN:-}" ]; then echo "llm-gateway coder bearer: read from kv/services/llm-gateway coder_token_qwen_code (${#LLM_GATEWAY_CODER_TOKEN} characters), so the play renders LLM_CODER_TOKENS"
+          if [ -n "${LLM_GATEWAY_CODER_TOKEN:-}" ]; then echo "llm-gateway coder bearer: read from kv/services/llm-gateway-coder token (${#LLM_GATEWAY_CODER_TOKEN} characters), so the play renders LLM_CODER_TOKENS"
           else echo "llm-gateway coder bearer: none read (the field is absent or the read was refused), so the coder route stays closed"; fi
 
       # No long-lived key. The job signs a fresh ed25519 key as the Vault SSH role `deploy-pete-bot`:
