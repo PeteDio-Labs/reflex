@@ -24,7 +24,7 @@ export type ReviewState = 'requested' | 'queued' | 'done' | 'failed' | 'rate_lim
 export interface ReviewRecord {
   repo: string;
   pr: number;
-  /** The head the review read, 7 to 40 hex characters. */
+  /** The head the review read, 7 to 40 hex characters. A record keeps its first 12. */
   sha: string;
   /** Who reviewed: `codex`, `claude`, `claude-standin`, `qwen`, `qwen-code`, `ci`. */
   by: string;
@@ -62,7 +62,8 @@ export function encodeRecord(r: ReviewRecord): string {
     'REVIEW v=1',
     `repo=${val(r.repo)}`,
     `pr=${val(r.pr)}`,
-    `sha=${val(r.sha.toLowerCase())}`,
+    // 12 characters, never the full 40: Hippocampus refuses any run of 40 hex characters as a credential (422).
+    `sha=${val(r.sha.toLowerCase().slice(0, 12))}`,
     `by=${val(r.by)}`,
     `type=${val(r.type)}`,
     `state=${val(r.state)}`,
