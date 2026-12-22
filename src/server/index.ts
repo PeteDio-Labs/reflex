@@ -136,6 +136,7 @@ export async function startHttpServer(client: Client): Promise<Server> {
                 method: 'POST',
                 headers: { 'content-type': 'application/json', authorization: `Bearer ${config.httpServer.alertToken}` },
                 body: JSON.stringify(body),
+                signal: AbortSignal.timeout(15_000),
               });
               if (!res.ok) throw new Error(`/v1/alert answered HTTP ${res.status}`);
             },

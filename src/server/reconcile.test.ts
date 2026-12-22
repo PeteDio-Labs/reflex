@@ -35,3 +35,19 @@ describe('reconcileOnce (PET-1068)', () => {
     await expect(reconcileOnce(cfg, { read: async () => { throw new Error('no kuma'); }, post: async () => {} })).rejects.toThrow('no kuma');
   });
 });
+
+describe('reconcileOnce races (PET-1068)', () => {
+  it('skips a DOWN whose incident opened during the sweep', async () => {
+    const posts: unknown[] = [];
+    const s = await reconcileOnce(cfg, {
+      read: async () => {
+        const m = [mon('vault', 'down')];
+        recordDown('vault'); // a real webhook lands after the read
+        return m;
+      },
+      post: async (b) => void posts.push(b),
+    });
+    expect(posts).toHaveLength(0);
+    expect(s.replayedDown).toEqual([]);
+  });
+});

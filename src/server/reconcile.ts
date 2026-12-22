@@ -33,6 +33,10 @@ export interface ReconcileDeps {
   post: (body: unknown) => Promise<void>;
 }
 
+function stillOpen(name: string): boolean {
+  return activeBatches().some((b) => b.monitors[name] && b.monitors[name]!.recoveredAt === undefined);
+}
+
 export async function reconcileOnce(cfg: KumaConfig, deps: ReconcileDeps): Promise<ReconcileSummary> {
   const monitors = await (deps.read ?? readKuma)(cfg);
   const summary: ReconcileSummary = { read: monitors.length, down: 0, replayedDown: [], replayedUp: [], failed: 0 };
@@ -42,15 +46,21 @@ export async function reconcileOnce(cfg: KumaConfig, deps: ReconcileDeps): Promi
   for (const m of monitors) {
     const isDown = m.status === 'down';
     if (isDown) summary.down++;
+    // The read is a snapshot and each post takes time, so the store is read again right before a post.
     let body: unknown = null;
     if (isDown && !isInBatch(m.name) && !getHold(m.name)) {
       body = { heartbeat: { status: 0, msg: `${m.message || 'down'} (replayed: Kuma shows it down since ${m.since ?? 'unknown'})` }, monitor: { name: m.name } };
       summary.replayedDown.push(m.name);
-    } else if (m.status === 'up' && stillDown.has(m.name)) {
+    } else if (m.status === 'up' && stillDown.has(m.name) && stillOpen(m.name)) {
       body = { heartbeat: { status: 1, msg: 'up (replayed)' }, monitor: { name: m.name } };
       summary.replayedUp.push(m.name);
     }
     if (!body) continue;
+    // A real webhook may have landed during the sweep: skip a replay it already made unnecessary.
+    if (isDown && (isInBatch(m.name) || getHold(m.name))) {
+      summary.replayedDown.pop();
+      continue;
+    }
     try {
       await deps.post(body);
     } catch (err) {
@@ -69,20 +79,30 @@ export function startReconcile(
   cfg: KumaConfig,
   opts: { intervalMs: number; ready: () => boolean; post: ReconcileDeps['post'] },
 ): () => void {
+  let inFlight = false;
+  let firstDone = false;
   const tick = async () => {
-    if (!opts.ready()) return;
+    if (inFlight || !opts.ready()) return;
+    inFlight = true;
     try {
       await reconcileOnce(cfg, { post: opts.post });
+      firstDone = true;
     } catch (err) {
       logger.error(`[reconcile] cannot read Kuma, nothing was compared: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      inFlight = false;
     }
   };
-  const first = setTimeout(() => void tick(), 15_000);
+  // The first sweep is the startup case, so it retries every 15 s until Discord is ready and one sweep has run.
+  const first = setInterval(() => {
+    if (firstDone) clearInterval(first);
+    else void tick();
+  }, 15_000);
   const timer = setInterval(() => void tick(), opts.intervalMs);
   first.unref?.();
   timer.unref?.();
   return () => {
-    clearTimeout(first);
+    clearInterval(first);
     clearInterval(timer);
   };
 }
