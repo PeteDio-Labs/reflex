@@ -1,6 +1,6 @@
 {
   "name": "pete-bot",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "description": "Pete Bot - conversational AI agent with Ollama and Mission Control tools",
   "type": "module",
   "main": "dist/index.js",

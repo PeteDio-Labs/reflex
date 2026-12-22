@@ -52,6 +52,32 @@ export function normalizePeer(address: string | undefined): string {
   return (address ?? '').replace(/^::ffff:/, '');
 }
 
+/**
+ * Every tool answers the same envelope (PET-1089), so one output schema covers all of them and a Code Mode script can read
+ * `result.data` without guessing. `data` stays untyped on purpose: each tool shapes its own, and a cut answer turns it into a string.
+ */
+export const OUTPUT_SCHEMA = {
+  type: 'object',
+  properties: {
+    source: { type: 'string', description: 'What the tool read and how much.' },
+    data: { description: "The tool's answer. A string when the answer was cut to fit the size cap." },
+    truncated: { type: 'boolean', description: 'True when data was cut; note says by how much.' },
+    note: { type: 'string' },
+  },
+  required: ['source', 'data'],
+  additionalProperties: false,
+} as const;
+
+/** The envelope as an object, or undefined when the text is not one (a hard cut or a redaction left it unparsable). */
+export function structuredFrom(text: string): Record<string, unknown> | undefined {
+  try {
+    const v = JSON.parse(text) as unknown;
+    return v && typeof v === 'object' && !Array.isArray(v) && typeof (v as { source?: unknown }).source === 'string' && 'data' in v ? (v as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function createMcpHandler(deps: McpDeps): (req: Request, peer: string | undefined) => Promise<Response> {
   const log = deps.log ?? (() => {});
   const tiers = deps.exposeTiers ?? ['read'];
@@ -63,6 +89,7 @@ export function createMcpHandler(deps: McpDeps): (req: Request, peer: string | u
     name: t.name,
     description: t.description,
     inputSchema: inputJsonSchema(t.input),
+    outputSchema: OUTPUT_SCHEMA,
     annotations: { readOnlyHint: t.tier === 'read', destructiveHint: false, openWorldHint: false },
   }));
 
@@ -138,7 +165,8 @@ export function createMcpHandler(deps: McpDeps): (req: Request, peer: string | u
           ms: Date.now() - started,
           ...(result.ok ? {} : { error: body.text }),
         });
-        return rpc(id, { content: [{ type: 'text', text: body.text }], isError: !result.ok });
+        const structured = result.ok ? structuredFrom(body.text) : undefined;
+        return rpc(id, { content: [{ type: 'text', text: body.text }], ...(structured ? { structuredContent: structured } : {}), isError: !result.ok });
       }
       default:
         return rpcError(id, -32601, `method not found: ${msg.method}`);

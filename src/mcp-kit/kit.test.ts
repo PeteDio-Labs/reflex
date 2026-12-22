@@ -183,3 +183,21 @@ describe('errors and the write tier', () => {
     }
   });
 });
+
+describe('output schema and structuredContent (PET-1089)', () => {
+  const make = () =>
+    createMcpHandler({ serverInfo: { name: 'x', version: '0' }, instructions: 'x', path: '/mcp/x', tools, allowedPeer: '1.2.3.4', verify: async () => ({ ok: true, email: 'a@b.c' }) });
+  const call = (h: ReturnType<typeof make>, method: string, params: unknown) => h(new Request('http://x/mcp/x', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }), '1.2.3.4');
+
+  test('every listed tool carries the envelope schema', async () => {
+    const list = (await (await call(make(), 'tools/list', {})).json()) as { result: { tools: Array<{ outputSchema?: { required: string[] } }> } };
+    expect(list.result.tools.length).toBeGreaterThan(0);
+    for (const t of list.result.tools) expect(t.outputSchema?.required).toEqual(['source', 'data']);
+  });
+  test('a result carries the envelope as structuredContent, redacted like the text', async () => {
+    const res = (await (await call(make(), 'tools/call', { name: 'echo', arguments: { label: 'a' } })).json()) as { result: { structuredContent?: { source: string }; content: Array<{ text: string }> } };
+    expect(typeof res.result.structuredContent?.source).toBe('string');
+    expect(JSON.stringify(res.result.structuredContent)).not.toContain('abcdef0123456789abcdef');
+    expect(JSON.parse(res.result.content[0]!.text)).toEqual(res.result.structuredContent);
+  });
+});
