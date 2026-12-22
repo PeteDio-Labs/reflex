@@ -460,6 +460,29 @@ jobs:
             kv/data/services/llm-gateway door_tokens | LLM_GATEWAY_DOOR_TOKENS ;
             kv/data/services/llm-gateway vault_secret_id | LLM_GATEWAY_VAULT_SECRET_ID
 
+      # The Qwen Code CLI's bearer for the gateway's coder route (thalamus#14, PET-1082). Its own step, for the same
+      # reason as the login above: a refused read of a field that does not exist yet must not fail the deploy.
+      # scripts/seed-llm-gateway-coder.sh in petedio-iac writes the field. Empty leaves the coder route closed.
+      - name: Vault — the llm-gateway coder bearer, absent is allowed
+        continue-on-error: true
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github # non-default mount — must be explicit or Vault 403s
+          role: pete-bot-cd
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: false
+          ignoreNotFound: true
+          secrets: |
+            kv/data/services/llm-gateway coder_token_qwen_code | LLM_GATEWAY_CODER_TOKEN
+
+      - name: Say whether the llm-gateway coder bearer arrived
+        run: |
+          if [ -n "${LLM_GATEWAY_CODER_TOKEN:-}" ]; then echo "llm-gateway coder bearer: read from kv/services/llm-gateway coder_token_qwen_code (${#LLM_GATEWAY_CODER_TOKEN} characters), so the play renders LLM_CODER_TOKENS"
+          else echo "llm-gateway coder bearer: none read (the field is absent or the read was refused), so the coder route stays closed"; fi
+
       # No long-lived key. The job signs a fresh ed25519 key as the Vault SSH role `deploy-pete-bot`:
       # a 30-minute certificate that opens root on 237 only, and only from the runners
       # (petedio-iac vault-config/ssh.tf, docs/runbooks/host-deploys.md). Vault revokes the token as
@@ -566,6 +589,8 @@ jobs:
               # Per-caller bearers for the model doors (thalamus#16), `name=token,...`. Empty leaves the doors off. The play
               # refuses tokens without the gateway, and renders the embedding lane only with them.
               "llm_gateway_door_tokens":     os.environ.get("LLM_GATEWAY_DOOR_TOKENS", "") if (os.environ.get("LLM_GATEWAY_SHARED_TOKEN") or os.environ.get("LLM_GATEWAY_TOKEN")) else "",
+              # The coder route's per-caller bearer, `name=token`. The play refuses it without Cortex lanes.
+              "llm_gateway_coder_tokens":    ("qwen-code=" + os.environ.get("LLM_GATEWAY_CODER_TOKEN", "")) if os.environ.get("LLM_GATEWAY_CODER_TOKEN") and (os.environ.get("LLM_GATEWAY_SHARED_TOKEN") or os.environ.get("LLM_GATEWAY_TOKEN")) else "",
               "llm_gateway_vault_role_id":   os.environ.get("LLM_GATEWAY_VAULT_ROLE_ID", ""),
               "llm_gateway_vault_secret_id": os.environ.get("LLM_GATEWAY_VAULT_SECRET_ID", ""),
               "ansible_ssh_private_key_file": "/key",
