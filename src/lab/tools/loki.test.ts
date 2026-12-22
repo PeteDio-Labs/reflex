@@ -1,6 +1,6 @@
 import { describe, expect, it, mock } from 'bun:test';
 import { countLogsTool, LOKI_LINE_CHARS, LOKI_MAX_LINES, LOKI_RESULT_BYTES, queryLogsTool, traceRequestTool } from './loki.js';
-import { inputJsonSchema } from '../../mcp-kit/tool.js';
+import { inputJsonSchema } from 'petedio-mcp-kit';
 
 const NOW = 1_800_000_000_000;
 const ns = (ms: number) => `${ms}000000`;

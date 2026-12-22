@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { inputJsonSchema } from '../../mcp-kit/tool.js';
+import { inputJsonSchema } from 'petedio-mcp-kit';
 import { askQwenTool, MAX_BENCH_PROMPT_CHARS, MAX_IN_FLIGHT, MAX_PROMPT_CHARS, RATE_MAX } from './askQwen.js';
 
 const gw = { url: 'http://127.0.0.1:3100', token: 'tok' };

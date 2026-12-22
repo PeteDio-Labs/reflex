@@ -6,7 +6,7 @@
  * The dashboard needs the Access settings: with no AUD tag it does not start, so the page
  * is never served unauthenticated.
  */
-import { parseAgents } from '../mcp-kit/access.js';
+import { parseAgents } from 'petedio-mcp-kit';
 
 export interface WeeklyEnv {
   WEEKLY_REPORT_DIR?: string;

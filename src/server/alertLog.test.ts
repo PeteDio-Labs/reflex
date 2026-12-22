@@ -6,7 +6,7 @@ import { config } from '../config.js';
 import { withRequestId } from '../utils/requestId.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { ALERT_LOG_MAX_BYTES, alertShortId, recordAlert, redact, standaloneAlertId, stampPost } from './alertLog.js';
-import { inputJsonSchema } from '../mcp-kit/tool.js';
+import { inputJsonSchema } from 'petedio-mcp-kit';
 import { alertTool } from '../lab/tools/alerts.js';
 
 const dirs: string[] = [];

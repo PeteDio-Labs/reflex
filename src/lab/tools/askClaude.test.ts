@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { inputJsonSchema } from '../../mcp-kit/tool.js';
+import { inputJsonSchema } from 'petedio-mcp-kit';
 import { askClaudeTool, BATCH_RATE_MAX, claudeBatchReadTool, claudeBatchSubmitTool, MAX_IN_FLIGHT, RATE_MAX } from './askClaude.js';
 
 const gw = { url: 'http://127.0.0.1:3100', token: 'tok' };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { inputJsonSchema } from '../../mcp-kit/tool.js';
+import { inputJsonSchema } from 'petedio-mcp-kit';
 import { cortexStatusTool, doorFromEnv, embedTool, MAX_AUDIO_B64_CHARS, RATE_MAX, transcribeTool } from './labModels.js';
 
 const gw = { url: 'http://gw', token: 'tok' };

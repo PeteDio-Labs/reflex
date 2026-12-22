@@ -11,7 +11,7 @@
  * never returned, logged or put in an error. The message text is never logged.
  */
 import { z } from 'zod';
-import { redact } from '../../mcp-kit/index.js';
+import { redact } from 'petedio-mcp-kit';
 import { LabToolError, type LabTool } from './types.js';
 
 const SENDER = 'Claude via lab MCP';
