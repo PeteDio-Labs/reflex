@@ -1,6 +1,6 @@
 /**
  * The lab tool contract (PET-668). The mechanics (callTool, capText, inputJsonSchema, the error
- * class) live in src/mcp-kit, shared with the media MCP. This file keeps the lab's `LabTool`
+ * class) live in the petedio-mcp-kit package, shared with the media MCP. This file keeps the lab's `LabTool`
  * shape and adapts it, so no lab tool changes. Every read the lab-map agent and the lab MCP make goes
  * through one of these, so each read is built and tested once.
  *
@@ -28,7 +28,7 @@ import {
   type Tier,
   type ToolOutput,
   type ToolResult,
-} from '../../mcp-kit/index.js';
+} from 'petedio-mcp-kit';
 
 export { capText, fetchWithTimeout, inputJsonSchema, type ToolOutput, type ToolResult };
 /** A read that failed in a way the caller should see. The message must carry no secret. */

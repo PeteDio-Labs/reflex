@@ -23,7 +23,7 @@ pass-through and the `incomplete` mark: they enforce safety, not model weakness.
 
 Every tool result enters the context, and a long list costs tokens on an 8B model. The article's
 largest gain came from filtering results before they entered context. `capText` and
-`capEnvelope` in `src/mcp-kit/tool.ts` already cap each result at a byte limit and say how
+`capEnvelope` in `petedio-mcp-kit` (`src/tool.ts`) already cap each result at a byte limit and say how
 many bytes they dropped, so this step is in place. Remaining idea: a `limit` argument on
 `list_queue`, `list_queue_errors` and `list_partial_files`, only if the eval shows the cap
 drops rows the model needed.

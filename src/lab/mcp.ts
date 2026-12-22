@@ -2,7 +2,7 @@
  * The lab MCP (PET-667): the lab tools served to claude.ai project threads at
  * https://pdlab.dev/mcp/lab, through Cloudflare Access.
  *
- * The handler itself is the shared one in src/mcp-kit; this file supplies the lab's name,
+ * The handler itself is the shared one in the petedio-mcp-kit package; this file supplies the lab's name,
  * instructions, path and tools. Streamable HTTP, stateless: each POST carries one JSON-RPC request and gets one JSON
  * answer. No session id, no server-sent events, no GET stream, because every tool is one
  * read that answers at once. The methods are `initialize`, `ping`, `tools/list` and
@@ -16,7 +16,7 @@
  * call is logged with the caller's email, the tool, its input, its outcome and its size,
  * because the connector acts on Pedro's grant and this log is the only per-call record.
  */
-import { createMcpHandler as createKitHandler, normalizePeer, type McpDeps as KitDeps } from '../mcp-kit/index.js';
+import { createMcpHandler as createKitHandler, normalizePeer, type McpDeps as KitDeps } from 'petedio-mcp-kit';
 import { toMcpTool, type LabTool } from './tools/types.js';
 import type { AccessResult } from './access.js';
 
