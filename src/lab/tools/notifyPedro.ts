@@ -22,8 +22,8 @@ import { LabToolError, type LabTool } from './types.js';
 
 const SENDER = 'Claude via lab MCP';
 
-/** An answer that says nothing needs Pedro. The tool refuses these before the hub sees them. */
-const NOTHING = /^\s*(none|nothing|n\/a|na|no action|no[- ]op|fyi|status|info|just fyi|-+)\b/i;
+/** An answer that says nothing needs Pedro, or names a host or thread as the actor. The whole answer must match, so a real step that starts with "none of the runs passed" still goes through. */
+const NOTHING = /^\W*(none|nothing|nothing needed|n\/a|na|no action|no action needed|no[- ]op|fyi|just fyi|status|status only|info|tbd|ok|okay|done)\W*$|^\W*(otto|bella|a thread|the thread|thread|claude)\b/i;
 
 /** The hub's post URL from the notify URL the lab-agent is configured with. */
 export function postUrlFrom(notifyUrl: string): string {
@@ -64,9 +64,13 @@ export function notifyPedroTool(notifyUrl: string, token: string, fetchImpl: typ
     async run({ message: raw, pedro_does, key }: z.infer<typeof input>) {
       if (NOTHING.test(pedro_does)) throw new LabToolError('notify_pedro is for something Pedro does. Post a status line in the thread, or a host step on the journal bus, instead');
       // Anything that looks like a secret is masked before it reaches Discord and the alert log.
-      const message = `${redact(raw).text}\n-# You: ${redact(pedro_does).text}`;
-      // Same text, same ping: the hub drops a repeated key for six hours.
-      const postKey = key ?? createHash('sha256').update(raw.trim().toLowerCase()).digest('hex').slice(0, 24);
+      const text = redact(raw).text;
+      const action = redact(pedro_does).text;
+      const message = `${text}\n-# You: ${action}`;
+      // Same text and same ask, same ping: the hub drops a repeated key for six hours. The key hashes the
+      // masked text, so a secret in the message never reaches the alert log, even as a fingerprint.
+      const norm = (v: string) => v.replace(/\s+/g, ' ').trim().toLowerCase();
+      const postKey = key ?? createHash('sha256').update(`${norm(text)}\u0000${norm(action)}`).digest('hex').slice(0, 24);
       const t = now();
       while (sent.length && t - sent[0]! > 3_600_000) sent.shift();
       if (sent.length >= MAX_PINGS_PER_HOUR) throw new LabToolError(`notify_pedro allows ${MAX_PINGS_PER_HOUR} pings an hour and that many went out; post the rest in the thread instead`);
@@ -91,6 +95,8 @@ export function notifyPedroTool(notifyUrl: string, token: string, fetchImpl: typ
       }
       if (!res.ok) throw new LabToolError(`the hub answered HTTP ${res.status}${body.id ? ` (${body.id}, ${body.outcome ?? 'no outcome'})` : ''}, so Pedro was not reached`);
       if (!body.id || !body.outcome) throw new LabToolError('the hub answered with no reference ID or outcome, so the post is not confirmed');
+      // A repeat reached no one, so it does not use up one of the hour's pings.
+      if (body.outcome === 'repeat') sent.pop();
       return {
         source: 'Reflex hub POST /v1/post',
         data: {

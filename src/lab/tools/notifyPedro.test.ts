@@ -33,10 +33,39 @@ describe('notify_pedro', () => {
   test('refuses a call that names nothing for Pedro to do, and sends nothing', async () => {
     const { f, calls } = fake(200, { ok: true, id: 'AL-NNNNN', outcome: 'posted' });
     const tool = notifyPedroTool(URL, TOKEN, f);
-    for (const none of ['none', 'Nothing, FYI', 'n/a', 'status only', 'no action needed', 'fyi: done']) {
-      await expect(tool.run({ pedro_does: `${none} yet`, message: 'Otto finished the install' })).rejects.toThrow(/thread|journal bus/);
+    for (const none of ['none', '(none)', '**Nothing**', 'n/a.', 'status only', 'No action needed', 'FYI', 'tbd', 'Otto does it', 'the thread resets it']) {
+      await expect(tool.run({ pedro_does: none, message: 'Otto finished the install' })).rejects.toThrow(/thread|journal bus/);
     }
     expect(calls.length).toBe(0);
+  });
+
+  test('lets a real step through that starts with a word on the refusal list', async () => {
+    const { f, calls } = fake(200, { ok: true, id: 'AL-RRRRR', outcome: 'posted' });
+    const tool = notifyPedroTool(URL, TOKEN, f);
+    for (const ok of ['none of the runs passed, tap re-run', 'status page token: reset it', 'info needed: pick A or B', 'no action from Otto, but tap lab-write']) {
+      await tool.run({ pedro_does: ok, message: `case ${ok}` });
+    }
+    expect(calls.length).toBe(4);
+  });
+
+  test('a call with no pedro_does fails the input check', () => {
+    const t = notifyPedroTool(URL, TOKEN, fake(200, {}).f);
+    expect(t.input.safeParse({ message: 'x' }).success).toBe(false);
+  });
+
+  test('a repeat does not use up one of the hour\'s pings', async () => {
+    const { f } = fake(200, { ok: true, id: 'AL-PPPPP', outcome: 'repeat' });
+    const tool = notifyPedroTool(URL, TOKEN, f);
+    for (let i = 0; i < MAX_PINGS_PER_HOUR + 2; i++) await tool.run({ pedro_does: 'tap the run', message: 'same' });
+  });
+
+  test('the key follows the ask: same message, different action is a different ping', async () => {
+    const { f, calls } = fake(200, { ok: true, id: 'AL-AAAAA', outcome: 'posted' });
+    const tool = notifyPedroTool(URL, TOKEN, f);
+    await tool.run({ pedro_does: 'tap the run', message: 'Run 5 waits' });
+    await tool.run({ pedro_does: 'cancel the run', message: 'Run 5 waits' });
+    const keys = calls.map((c) => (JSON.parse(c.init.body as string) as { key: string }).key);
+    expect(keys[0]).not.toBe(keys[1]);
   });
 
   test('the same text without a key is keyed on the text, so it reaches Pedro once', async () => {
