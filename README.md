@@ -20,7 +20,10 @@ posts is the `Poster` in `src/hub/hub.ts`; the default is this process's own bot
 
 The lab MCP's `notify_pedro` (a write-tier tool) posts one `page` through this door and returns the
 `AL-` ID, so a session can reach Pedro when something needs him. It sends with the bearer that the
-drift check already holds, and it logs neither the bearer nor the message.
+drift check already holds, and it logs neither the bearer nor the message. Each call names the one
+thing Pedro does (`pedro_does`), and the tool refuses a call that names nothing: a status line, or a
+step that belongs to Otto, Bella or a thread, goes in the thread or on the journal bus. The same
+message sent twice inside six hours reaches him once.
 
 **`/update`** starts petedio-media-iac's update workflow and reports what the run did.
 
