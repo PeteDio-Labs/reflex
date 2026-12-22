@@ -50,6 +50,18 @@ export class CodexQuotaWatch {
     }
   }
 
+  /**
+   * How many reviews the desk may ask Codex for on its own in one poll (CHG-0024): 3 normally, 0 while a blocked
+   * Codex was refused too recently, and 1 as a probe once enough time has passed. The wait is a day when the weekly
+   * window blocks it and three hours otherwise, so the block clears itself after the reset with no restart. A refused
+   * run stamps `at`, so probes are spaced from the last refusal.
+   */
+  autoQueueBudget(): number {
+    if (this.s.state !== 'blocked' || !this.s.at) return 3;
+    const waitMs = (this.s.blockedBy === 'weekly' ? 24 : 3) * 60 * 60 * 1000;
+    return this.now().getTime() - Date.parse(this.s.at) >= waitMs ? 1 : 0;
+  }
+
   snapshot(): CodexQuotaState {
     return { ...this.s, limits: [...this.s.limits] };
   }

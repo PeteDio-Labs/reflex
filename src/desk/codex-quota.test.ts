@@ -43,6 +43,32 @@ describe('CodexQuotaWatch', () => {
     w.note({ exitCode: 1, tail: 'codex-quota: ssh failed to reach the host' });
     expect(w.snapshot()).toMatchObject({ state: 'unknown', runsSeen: 1 });
   });
+  it('pauses the desk auto-queue while blocked, and probes once after the wait', () => {
+    let now = Date.parse('2026-12-22T00:00:00Z');
+    const w = new CodexQuotaWatch(() => new Date(now));
+    expect(w.autoQueueBudget()).toBe(3);
+    w.note({ exitCode: 1, tail: 'weekly: 100.0% used, limit 95.0%, resets Dec 26 4:58 PM ET (over)\nBLOCKED BY: weekly\nrate_limit_reached' });
+    expect(w.autoQueueBudget()).toBe(0);
+    now += 23 * 3_600_000;
+    expect(w.autoQueueBudget()).toBe(0);
+    now += 2 * 3_600_000;
+    expect(w.autoQueueBudget()).toBe(1);
+    // A refused probe stamps the time again, so the next probe is a day later.
+    w.note({ exitCode: 1, tail: 'BLOCKED BY: weekly\nrate_limit_reached' });
+    expect(w.autoQueueBudget()).toBe(0);
+    // A finished run, such as a thread's request after the reset, clears it.
+    w.note({ exitCode: 0, tail: 'done' });
+    expect(w.autoQueueBudget()).toBe(3);
+  });
+  it('probes a 5-hour block after three hours', () => {
+    let now = Date.parse('2026-12-22T00:00:00Z');
+    const w = new CodexQuotaWatch(() => new Date(now));
+    w.note({ exitCode: 1, tail: 'BLOCKED BY: 5-hour\nrate_limit_reached' });
+    now += 2 * 3_600_000;
+    expect(w.autoQueueBudget()).toBe(0);
+    now += 2 * 3_600_000;
+    expect(w.autoQueueBudget()).toBe(1);
+  });
   it('a snapshot is a copy', () => {
     const w = new CodexQuotaWatch(at);
     w.note({ exitCode: 1, tail: BLOCKED });
