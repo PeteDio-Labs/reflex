@@ -853,3 +853,121 @@ describe('last changes on a DOWN (PET-1093)', () => {
     expect(fields(b.send)).toEqual([]);
   });
 });
+
+describe('hint and change flags in the alert log (PET-1093)', () => {
+  const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  async function run(
+    triager: import('../triage.js').Triager | null,
+    changes: import('../../changes/recent.js').RecentChanges | null,
+    script?: (post: (body: unknown) => Promise<unknown>) => Promise<void>,
+  ) {
+    reset();
+    const express = (await import('express')).default;
+    const { createAlertHandler } = await import('./alert.js');
+    const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { tmpdir } = await import('node:os');
+    const dir = mkdtempSync(join(tmpdir(), 'alertlog-'));
+    const saved = config.alerts.logPath;
+    config.alerts.logPath = join(dir, 'alert-events.jsonl');
+    try {
+      const d = fakeDiscord();
+      const app = express();
+      app.use(express.json());
+      app.post('/v1/alert', createAlertHandler(d.client, undefined, 20, triager, changes));
+      const send = (body: unknown) => request(app).post('/v1/alert').set('authorization', `Bearer ${TOKEN}`).send(body as object).expect(200);
+      if (script) await script(send);
+      else await send(downPayload('vault', 'probe-secret-text'));
+      await nap(40);
+      const raw = readFileSync(config.alerts.logPath, 'utf8');
+      return { raw, lines: raw.trim().split('\n').map((l) => JSON.parse(l)) };
+    } finally {
+      config.alerts.logPath = saved;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  const three = '2h ago · CHG-0003 reflex#1 · SECRET-TITLE-ONE\n3h ago · CHG-0002 reflex#2 · two\n4h ago · CHG-0001 reflex#3 · three';
+
+  it('stores hint true, hintBy and changes 3 once the hint is applied, and no text', async () => {
+    const { raw, lines } = await run(async () => ({ act: true, why: 'WHY-TEXT', step: 'STEP-TEXT' }), { refresh: async () => {}, get: () => three });
+    const last = lines.at(-1);
+    expect(last).toMatchObject({ kind: 'down', hint: true, hintBy: 'local', changes: 3 });
+    expect(lines[0]).toMatchObject({ kind: 'down', hint: false, changes: 3 });
+    expect(raw).not.toContain('STEP-TEXT');
+    expect(raw).not.toContain('WHY-TEXT');
+    expect(raw).not.toContain('SECRET-TITLE-ONE');
+  });
+  it('stores the hosted and reads kinds', async () => {
+    const hosted = await run(async () => ({ act: true, why: 'w', step: 's', by: 'hosted' as const }), null);
+    expect(hosted.lines.at(-1)).toMatchObject({ hint: true, hintBy: 'hosted', changes: 0 });
+    const reads = await run(async () => ({ act: true, why: 'w', step: 's', by: 'reads' as const }), null);
+    expect(reads.lines.at(-1)).toMatchObject({ hint: true, hintBy: 'reads' });
+  });
+  it('logs hint false when the hinted monitor recovered and another stays down', async () => {
+    const triager = async (i: { monitor?: string; name?: string }) =>
+      JSON.stringify(i).includes('alpha') ? { act: true, why: 'w', step: 's' } : { act: false, why: 'blip', step: '' };
+    const { lines } = await run(triager as never, null, async (send) => {
+      await send(downPayload('alpha'));
+      await send(downPayload('beta'));
+      await nap(40);
+      await send(upPayload('alpha'));
+      await nap(40);
+    });
+    const downs = lines.filter((l) => l.kind === 'down');
+    expect(downs.some((l) => l.hint === true)).toBe(true);
+    expect(downs.at(-1)).toMatchObject({ kind: 'down', hint: false });
+    expect(downs.at(-1)).not.toHaveProperty('hintBy');
+  });
+  it('logs hint false when the embed budget drops the local hints', async () => {
+    const long = async () => ({ act: true, why: 'w'.repeat(190), step: 's'.repeat(190) });
+    const { lines } = await run(long, null, async (send) => {
+      for (let i = 0; i < 25; i++) await send(downPayload(`monitor-number-${i}`));
+      await nap(80);
+    });
+    const last = lines.filter((l) => l.kind === 'down').at(-1);
+    expect(last).toMatchObject({ hint: false });
+    expect(last).not.toHaveProperty('hintBy');
+  });
+  it('stores false and 0 for a DOWN with neither', async () => {
+    const { lines } = await run(null, null);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ kind: 'down', hint: false, changes: 0 });
+    expect(lines[0]).not.toHaveProperty('hintBy');
+  });
+  it('logs the embed that was sent when an UP lands during a slow hint edit', async () => {
+    reset();
+    const express = (await import('express')).default;
+    const { createAlertHandler } = await import('./alert.js');
+    const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { tmpdir } = await import('node:os');
+    const dir = mkdtempSync(join(tmpdir(), 'alertlog-'));
+    const saved = config.alerts.logPath;
+    config.alerts.logPath = join(dir, 'alert-events.jsonl');
+    try {
+      const d = fakeDiscord();
+      let release!: () => void;
+      d.edit.mockImplementationOnce(() => new Promise<void>((r) => { release = r; }));
+      const triager = (async () => ({ act: true, why: 'w', step: 's' })) as never;
+      const app = express();
+      app.use(express.json());
+      app.post('/v1/alert', createAlertHandler(d.client, undefined, 20, triager, null));
+      const send = (body: unknown) => request(app).post('/v1/alert').set('authorization', `Bearer ${TOKEN}`).send(body as object);
+      await send(downPayload('vault')).expect(200);
+      await nap(40);
+      expect(d.edit).toHaveBeenCalledTimes(1);
+      const up = send(upPayload('vault')).then(() => undefined);
+      await nap(20);
+      release();
+      await up;
+      await nap(40);
+      const lines = readFileSync(config.alerts.logPath, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+      // The hint edit showed DOWN with a hint, so its line says so; the recovery follows as its own line.
+      expect(lines.map((l) => l.kind)).toEqual(['down', 'down', 'up']);
+      expect(lines[1]).toMatchObject({ kind: 'down', hint: true, hintBy: 'local' });
+    } finally {
+      config.alerts.logPath = saved;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

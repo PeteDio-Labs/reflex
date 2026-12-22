@@ -45,7 +45,7 @@ import { alertDms, alertBatchesOpen, alertDecisions } from '../../metrics/index.
 import { scheduleDecider, type MaintenanceDecider } from '../decider.js';
 import { addSample, deadlineMs, stats } from '../baseline.js';
 import { alertShortId, recordAlert, standaloneAlertId } from '../alertLog.js';
-import { TRIAGE_BUSY, triageNote, type Triager } from '../triage.js';
+import { TRIAGE_BUSY, hintBy, triageNote, type Triager } from '../triage.js';
 import type { RecentChanges } from '../../changes/recent.js';
 
 /** Discord refuses an embed description over 4096 characters. Leave room for the code block of a single monitor. */
@@ -128,11 +128,29 @@ function renderBatch(batch: AlertBatch, detail: string, now = Date.now(), change
   return embed;
 }
 
-/** Log what a batch's message showed, after Discord took it. The probe detail is kept only for one monitor, as the embed does. */
-function recordBatch(batch: AlertBatch, detail: string): void {
+/**
+ * Read what a batch's message shows, now, and return the function that logs it once Discord has taken the message.
+ * Call it right after rendering and before any await, so a recovery that lands mid-send cannot change the record.
+ * The probe detail is kept only for one monitor, as the embed does.
+ */
+function snapshotBatch(batch: AlertBatch, detail: string, embed: Embed): () => void {
   const names = Object.keys(batch.monitors);
   const recovered = Object.values(batch.monitors).every((m) => m.recoveredAt !== undefined);
-  recordAlert(recovered ? 'up' : 'down', alertShortId(batch.id), names, names.length === 1 ? detail : '');
+  const id = alertShortId(batch.id);
+  if (recovered) return () => recordAlert('up', id, names, names.length === 1 ? detail : '');
+  // PET-1093: flags and counts only, read from the embed as rendered, so a hint the budget dropped is not logged as shown.
+  const description = embed.data.description ?? '';
+  const by = Object.values(batch.monitors)
+    .filter((m) => m.recoveredAt === undefined && m.note && description.includes(m.note))
+    .map((m) => hintBy(m.note))
+    .find((b) => b !== undefined);
+  const shown = embed.data.fields?.find((f) => f.name === 'Last 3 changes')?.value ?? '';
+  const flags = {
+    hint: by !== undefined,
+    ...(by ? { hintBy: by } : {}),
+    changes: shown ? shown.split('\n').filter(Boolean).length : 0,
+  };
+  return () => recordAlert('down', id, names, names.length === 1 ? detail : '', flags);
 }
 
 /** Footer for an embed that belongs to no batch. The returned function logs it once the DM is out. */
@@ -196,8 +214,11 @@ export function createAlertHandler(
   }
   const editBatch = (dm: DMChannel, batch: AlertBatch, detail: string): Promise<boolean> =>
     serial(batch.id, async () => {
-      const ok = await editInPlace(dm, batch.messageId!, renderBatch(batch, detail, Date.now(), changes?.get() ?? ''));
-      if (ok) recordBatch(batch, detail);
+      const text = changes?.get() ?? '';
+      const embed = renderBatch(batch, detail, Date.now(), text);
+      const log = snapshotBatch(batch, detail, embed);
+      const ok = await editInPlace(dm, batch.messageId!, embed);
+      if (ok) log();
       return ok;
     });
 
@@ -232,7 +253,13 @@ export function createAlertHandler(
           const state = batch?.monitors[monitor];
           if (!batch?.messageId || !state || state.recoveredAt !== undefined || state.note) return;
           setNote(batchId, monitor, hint);
-          if (!(await editInPlace(dm, batch.messageId, renderBatch(batch, detail, Date.now(), changes?.get() ?? '')))) {
+          const text = changes?.get() ?? '';
+          const embed = renderBatch(batch, detail, Date.now(), text);
+          const log = snapshotBatch(batch, detail, embed);
+          if (await editInPlace(dm, batch.messageId, embed)) {
+            // The hint arrives after the DM, so the log line that says it was shown is written here.
+            log();
+          } else {
             setNote(batchId, monitor, '');
             hinting.delete(key);
           }
@@ -259,8 +286,11 @@ export function createAlertHandler(
       addHint(dm, batch.id, monitor, detail);
       return { action: 'edited' as const, messageId: batch.messageId };
     }
-    const sent = await dm.send({ embeds: [renderBatch(batch, detail, Date.now(), changes?.get() ?? '')] });
-    recordBatch(batch, detail);
+    const text = changes?.get() ?? '';
+    const embed = renderBatch(batch, detail, Date.now(), text);
+    const log = snapshotBatch(batch, detail, embed);
+    const sent = await dm.send({ embeds: [embed] });
+    log();
     attachMessage(batch.id, dm.id, sent.id);
     alertDms.inc({ action: 'sent', status: 'success' });
     alertBatchesOpen.set(size());
@@ -491,7 +521,7 @@ export function createAlertHandler(
           ? renderBatch(orphan.batch, detail)
           : new EmbedBuilder().setColor(COLOR_UP).setTitle(`🟢 UP — ${monitor}`).setTimestamp(new Date());
         if (!orphan && detail) embed.setDescription(`\`\`\`${detail.slice(0, 900)}\`\`\``);
-        const after = orphan ? () => recordBatch(orphan.batch, detail) : stampStandalone(embed, 'up', monitor, detail);
+        const after = orphan ? snapshotBatch(orphan.batch, detail, embed) : stampStandalone(embed, 'up', monitor, detail);
         await deliver(embed, orphan?.batch.id, after);
         return;
       }

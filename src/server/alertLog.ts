@@ -44,6 +44,10 @@ export interface AlertEvent {
   outcome?: string;
   /** Hub events only: the bot that carried the DM, `synapse` or `reflex`. */
   via?: string;
+  /** Down events only (PET-1093): whether the DM carried a triage hint, which kind, and how many change lines. Never the text. */
+  hint?: boolean;
+  hintBy?: 'local' | 'hosted' | 'reads';
+  changes?: number;
 }
 
 export { redact };
@@ -74,7 +78,7 @@ export function standaloneAlertId(monitor: string): string {
 }
 
 /** Append one event under an ID that alertShortId made. Never throws, and never blocks the alert. */
-export function recordAlert(kind: AlertEvent['kind'], id: string, monitors: string[], detail: string, extra: { severity?: string; outcome?: string; via?: string } = {}): void {
+export function recordAlert(kind: AlertEvent['kind'], id: string, monitors: string[], detail: string, extra: Pick<AlertEvent, 'severity' | 'outcome' | 'via' | 'hint' | 'hintBy' | 'changes'> = {}): void {
   try {
     const names = monitors.slice(0, 40);
     const rid = currentRequestId();

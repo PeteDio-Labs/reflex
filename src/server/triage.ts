@@ -167,6 +167,15 @@ export function triageNote(r: TriageResult | null): string | undefined {
   return `${lead} ${r.step}\nWhy: ${r.why}${read.length ? `\nRead: ${read.join('; ')}` : ''}`;
 }
 
+/** Which kind of hint a stored note is, read from the lead `triageNote` wrote. Undefined for no note or a hold note. */
+export function hintBy(note: string | undefined): 'local' | 'hosted' | 'reads' | undefined {
+  if (!note) return undefined;
+  if (note.startsWith('**From the lab reads')) return 'reads';
+  if (note.startsWith('**Suggested by the hosted model')) return 'hosted';
+  if (note.startsWith('**Suggested by the local model')) return 'local';
+  return undefined;
+}
+
 const MAX_EVIDENCE_LINES = 3;
 
 export interface SkillSettings {
