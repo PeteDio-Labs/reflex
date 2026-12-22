@@ -120,6 +120,15 @@ write, **Checks** and **Commit statuses** read, and **Metadata** read.
 default `qwen3:8b`, `TRIAGE_TIMEOUT_MS` default 4000, clamped to 500 to 15000; with `LLM_GATEWAY_URL` and `LLM_GATEWAY_TOKEN` both set the call goes through llm-gateway as caller `kuma-triage`, and Ollama direct is only the fallback for an unreachable gateway; `TRIAGE_HOSTED_FALLBACK=haiku` asks Haiku through the gateway when the gateway reports that the local model failed, which sends the whole triage prompt (the system text, the monitor name and the probe message) to Anthropic, and the hint then reads "hosted model"; `/v1/alert` sends the DM first, then edits the hint in, serialised per incident message and dropped first when an incident outgrows the embed) whether you must act, strips links,
 markdown and mentions from the reply, and caps each field. The route stays plain when `TRIAGE_OLLAMA_URL` is unset, and the DM never waits for the model.
 
+### What a DOWN alert carries
+
+A DOWN embed can carry two extra parts. Both apply to DOWN alerts only, and neither delays the DM.
+
+- **Triage hint.** One suggested step, with a reason, edited in after the DM goes out. The lead line says which source wrote it: the local model, the hosted model or the lab reads.
+- **Last 3 changes.** An embed field that lists the three newest changes from the lab's change feed. The field holds at most 900 characters. Reflex reads the feed from Loki through the `LOKI_URL` setting, over a 14-day window, and caches the read for 60 seconds. With `LOKI_URL` empty, or when Loki does not answer, the DM goes out without the field.
+
+To check that an alert carried them, read its record with the `get_alert` tool. A `down` record stores `hint` (true or false), `hintBy` (`local`, `hosted` or `reads`) and `changes` (the number of change lines shown). The record holds counts and flags, never the hint text or the change titles. The record is written again when the hint is applied, so the last line for an ID shows the final state.
+
 ## The scheduled reports (PET-701)
 
 Three reports replace the Morning queue, Hanging audit and Stale PR sweep Claude routines.

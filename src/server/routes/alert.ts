@@ -45,7 +45,7 @@ import { alertDms, alertBatchesOpen, alertDecisions } from '../../metrics/index.
 import { scheduleDecider, type MaintenanceDecider } from '../decider.js';
 import { addSample, deadlineMs, stats } from '../baseline.js';
 import { alertShortId, recordAlert, standaloneAlertId } from '../alertLog.js';
-import { TRIAGE_BUSY, triageNote, type Triager } from '../triage.js';
+import { TRIAGE_BUSY, hintBy, triageNote, type Triager } from '../triage.js';
 import type { RecentChanges } from '../../changes/recent.js';
 
 /** Discord refuses an embed description over 4096 characters. Leave room for the code block of a single monitor. */
@@ -129,10 +129,21 @@ function renderBatch(batch: AlertBatch, detail: string, now = Date.now(), change
 }
 
 /** Log what a batch's message showed, after Discord took it. The probe detail is kept only for one monitor, as the embed does. */
-function recordBatch(batch: AlertBatch, detail: string): void {
+function recordBatch(batch: AlertBatch, detail: string, changes = ''): void {
   const names = Object.keys(batch.monitors);
   const recovered = Object.values(batch.monitors).every((m) => m.recoveredAt !== undefined);
-  recordAlert(recovered ? 'up' : 'down', alertShortId(batch.id), names, names.length === 1 ? detail : '');
+  if (recovered) {
+    recordAlert('up', alertShortId(batch.id), names, names.length === 1 ? detail : '');
+    return;
+  }
+  // PET-1093: flags and counts only, so the log shows that a DOWN carried a hint and change lines without their text.
+  const by = Object.values(batch.monitors).map((m) => hintBy(m.note)).find((b) => b !== undefined);
+  const shown = changes.slice(0, 900);
+  recordAlert('down', alertShortId(batch.id), names, names.length === 1 ? detail : '', {
+    hint: by !== undefined,
+    ...(by ? { hintBy: by } : {}),
+    changes: shown ? shown.split('\n').filter(Boolean).length : 0,
+  });
 }
 
 /** Footer for an embed that belongs to no batch. The returned function logs it once the DM is out. */
@@ -196,8 +207,9 @@ export function createAlertHandler(
   }
   const editBatch = (dm: DMChannel, batch: AlertBatch, detail: string): Promise<boolean> =>
     serial(batch.id, async () => {
-      const ok = await editInPlace(dm, batch.messageId!, renderBatch(batch, detail, Date.now(), changes?.get() ?? ''));
-      if (ok) recordBatch(batch, detail);
+      const text = changes?.get() ?? '';
+      const ok = await editInPlace(dm, batch.messageId!, renderBatch(batch, detail, Date.now(), text));
+      if (ok) recordBatch(batch, detail, text);
       return ok;
     });
 
@@ -232,7 +244,11 @@ export function createAlertHandler(
           const state = batch?.monitors[monitor];
           if (!batch?.messageId || !state || state.recoveredAt !== undefined || state.note) return;
           setNote(batchId, monitor, hint);
-          if (!(await editInPlace(dm, batch.messageId, renderBatch(batch, detail, Date.now(), changes?.get() ?? '')))) {
+          const text = changes?.get() ?? '';
+          if (await editInPlace(dm, batch.messageId, renderBatch(batch, detail, Date.now(), text))) {
+            // The hint arrives after the DM, so the log line that says it was shown is written here.
+            recordBatch(batch, detail, text);
+          } else {
             setNote(batchId, monitor, '');
             hinting.delete(key);
           }
@@ -259,8 +275,9 @@ export function createAlertHandler(
       addHint(dm, batch.id, monitor, detail);
       return { action: 'edited' as const, messageId: batch.messageId };
     }
-    const sent = await dm.send({ embeds: [renderBatch(batch, detail, Date.now(), changes?.get() ?? '')] });
-    recordBatch(batch, detail);
+    const text = changes?.get() ?? '';
+    const sent = await dm.send({ embeds: [renderBatch(batch, detail, Date.now(), text)] });
+    recordBatch(batch, detail, text);
     attachMessage(batch.id, dm.id, sent.id);
     alertDms.inc({ action: 'sent', status: 'success' });
     alertBatchesOpen.set(size());

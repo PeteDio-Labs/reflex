@@ -853,3 +853,54 @@ describe('last changes on a DOWN (PET-1093)', () => {
     expect(fields(b.send)).toEqual([]);
   });
 });
+
+describe('hint and change flags in the alert log (PET-1093)', () => {
+  const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  async function run(triager: import('../triage.js').Triager | null, changes: import('../../changes/recent.js').RecentChanges | null) {
+    reset();
+    const express = (await import('express')).default;
+    const { createAlertHandler } = await import('./alert.js');
+    const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { tmpdir } = await import('node:os');
+    const dir = mkdtempSync(join(tmpdir(), 'alertlog-'));
+    const saved = config.alerts.logPath;
+    config.alerts.logPath = join(dir, 'alert-events.jsonl');
+    try {
+      const d = fakeDiscord();
+      const app = express();
+      app.use(express.json());
+      app.post('/v1/alert', createAlertHandler(d.client, undefined, 20, triager, changes));
+      await request(app).post('/v1/alert').set('authorization', `Bearer ${TOKEN}`).send(downPayload('vault', 'probe-secret-text')).expect(200);
+      await nap(40);
+      const raw = readFileSync(config.alerts.logPath, 'utf8');
+      return { raw, lines: raw.trim().split('\n').map((l) => JSON.parse(l)) };
+    } finally {
+      config.alerts.logPath = saved;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  const three = '2h ago · CHG-0003 reflex#1 · SECRET-TITLE-ONE\n3h ago · CHG-0002 reflex#2 · two\n4h ago · CHG-0001 reflex#3 · three';
+
+  it('stores hint true, hintBy and changes 3 once the hint is applied, and no text', async () => {
+    const { raw, lines } = await run(async () => ({ act: true, why: 'WHY-TEXT', step: 'STEP-TEXT' }), { refresh: async () => {}, get: () => three });
+    const last = lines.at(-1);
+    expect(last).toMatchObject({ kind: 'down', hint: true, hintBy: 'local', changes: 3 });
+    expect(lines[0]).toMatchObject({ kind: 'down', hint: false, changes: 3 });
+    expect(raw).not.toContain('STEP-TEXT');
+    expect(raw).not.toContain('WHY-TEXT');
+    expect(raw).not.toContain('SECRET-TITLE-ONE');
+  });
+  it('stores the hosted and reads kinds', async () => {
+    const hosted = await run(async () => ({ act: true, why: 'w', step: 's', by: 'hosted' as const }), null);
+    expect(hosted.lines.at(-1)).toMatchObject({ hint: true, hintBy: 'hosted', changes: 0 });
+    const reads = await run(async () => ({ act: true, why: 'w', step: 's', by: 'reads' as const }), null);
+    expect(reads.lines.at(-1)).toMatchObject({ hint: true, hintBy: 'reads' });
+  });
+  it('stores false and 0 for a DOWN with neither', async () => {
+    const { lines } = await run(null, null);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ kind: 'down', hint: false, changes: 0 });
+    expect(lines[0]).not.toHaveProperty('hintBy');
+  });
+});
