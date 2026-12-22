@@ -372,7 +372,8 @@ jobs:
             kv/data/services/lab-agent-plane token | LAB_PLANE_TOKEN ;
             kv/data/services/lab-agent-search token | LAB_SEARCH_TOKEN ;
             kv/data/services/hippocampus token_claude | LAB_HIPPOCAMPUS_TOKEN ;
-            kv/data/services/hippocampus token_tidy | LAB_HIPPOCAMPUS_TIDY_TOKEN
+            kv/data/services/hippocampus token_tidy | LAB_HIPPOCAMPUS_TIDY_TOKEN ;
+            kv/data/services/hippocampus token_desk | PB_LEDGER_TOKEN
 
       # The media assistant's tracerr token and Bazarr key (PET-869). Absent path allowed,
       # as above. The play refuses a deploy that would drop an installed token, so once
@@ -521,6 +522,8 @@ jobs:
               "pete_bot_desk_app_id":          os.environ.get("PB_DESK_APP_ID", ""),
               "pete_bot_desk_installation_id": os.environ.get("PB_DESK_INSTALLATION_ID", ""),
               "pete_bot_desk_app_pem":         os.environ.get("PB_DESK_APP_PEM", ""),
+              # .get for the same reason. Empty keeps the review ledger off (CHG-0024). The play refuses a deploy that would drop an installed one.
+              "pete_bot_ledger_token":         os.environ.get("PB_LEDGER_TOKEN", ""),
               # .get for the same reason. Empty keeps the scheduled reports off (PET-701).
               "pete_bot_plane_api_key":        os.environ.get("PB_PLANE_API_KEY", ""),
               # .get for the same reason. Both or the play renders no REPORT_BACKUP_* line (PET-868).
