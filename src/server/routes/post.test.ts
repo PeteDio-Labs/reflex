@@ -104,4 +104,27 @@ describe('the hub', () => {
     expect(res.source).toContain('2 lines');
     await expect(listPostsTool(`${log}.missing`).run({})).rejects.toThrow(/cannot be read/);
   });
+  describe('taps on a report (PET-1092)', () => {
+    it('passes up to five https taps to the poster on a page', async () => {
+      const poster = { post: vi.fn(async () => ({ messageId: 'm2' })) };
+      const taps = [{ label: 'Open the PR', url: 'https://github.com/PeteDio-Labs/reflex/pull/1' }];
+      const res = await send(app(poster), { from: 'weekly-report', message: 'Week ready', severity: 'page', taps }).expect(200);
+      expect(poster.post).toHaveBeenCalledWith(`**weekly-report**\nWeek ready\n-# ref ${res.body.id}`, { taps });
+    });
+    it('refuses a non-https tap, more than five taps and an unknown tap field, and posts nothing', async () => {
+      const poster = { post: vi.fn() };
+      const ok = { label: 'a', url: 'https://x.dev/a' };
+      await send(app(poster), { from: 'a', message: 'b', severity: 'page', taps: [{ label: 'a', url: 'http://x.dev/a' }] }).expect(400);
+      await send(app(poster), { from: 'a', message: 'b', severity: 'page', taps: [{ label: 'a', url: 'javascript:alert(1)' }] }).expect(400);
+      await send(app(poster), { from: 'a', message: 'b', severity: 'page', taps: Array(6).fill(ok) }).expect(400);
+      await send(app(poster), { from: 'a', message: 'b', severity: 'page', taps: [{ ...ok, x: 1 }] }).expect(400);
+      expect(poster.post).not.toHaveBeenCalled();
+    });
+    it('records a digest report with taps and posts nothing', async () => {
+      const poster = { post: vi.fn() };
+      const res = await send(app(poster), { from: 'r', message: 'm', severity: 'digest', taps: [{ label: 'a', url: 'https://x.dev/a' }] }).expect(200);
+      expect(res.body.outcome).toBe('recorded');
+      expect(poster.post).not.toHaveBeenCalled();
+    });
+  });
 });

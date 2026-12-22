@@ -9,6 +9,7 @@
  */
 
 import { outboundRequestIdHeaders } from '../utils/requestId.js';
+import { traceHeaders } from '../utils/trace.js';
 export interface GatewaySettings {
   url: string;
   token: string;
@@ -76,7 +77,7 @@ export async function gatewayChat(s: GatewaySettings, call: ChatCall, timeoutMs:
   try {
     res = await fetchImpl(`${s.url}/v1/chat`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${s.token}`, ...outboundRequestIdHeaders() },
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${s.token}`, ...outboundRequestIdHeaders(), ...traceHeaders() },
       body: JSON.stringify({ ...call, requestId: call.requestId ?? crypto.randomUUID() }),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
@@ -127,7 +128,7 @@ export async function gatewayAsk(s: GatewaySettings, call: AskCall, timeoutMs: n
   try {
     res = await fetchImpl(`${s.url}/v1/ask`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${s.token}`, ...outboundRequestIdHeaders() },
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${s.token}`, ...outboundRequestIdHeaders(), ...traceHeaders() },
       body: JSON.stringify({ ...call, requestId: call.requestId ?? crypto.randomUUID() }),
       signal: AbortSignal.timeout(timeoutMs),
     });

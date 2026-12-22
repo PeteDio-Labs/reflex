@@ -32,6 +32,16 @@ describe('gatewayChat', () => {
     // The audit id is a per-call key (the gateway hashes caller + requestId), so it stays unique.
     expect(JSON.parse(String(init.body)).requestId).toMatch(/^[0-9a-f-]{36}$/);
   });
+  it('sends the scoped request id as x-trace-id, so Thalamus records one ID from the voice job to the answer', async () => {
+    const f = mock(async () => reply({ ok: true, text: 'hi', toolCalls: [], doneReason: 'stop', tokensIn: 1, tokensOut: 1 }));
+    await withRequestId('voice-job-9', () => gatewayChat(S, { caller: 'c', messages: [] }, 1000, undefined, f as unknown as typeof fetch));
+    await gatewayChat(S, { caller: 'c', messages: [] }, 1000, undefined, f as unknown as typeof fetch);
+    await withRequestId('-bad-leading-dash', () => gatewayChat(S, { caller: 'c', messages: [] }, 1000, undefined, f as unknown as typeof fetch));
+    const h = (i: number) => ((f.mock.calls[i] as unknown as [string, RequestInit])[1].headers as Record<string, string>)['x-trace-id'];
+    expect(h(0)).toBe('voice-job-9');
+    expect(h(1)).toBeUndefined();
+    expect(h(2)).toBeUndefined();
+  });
   it('makes a header id when no request is in scope', async () => {
     const f = mock(async () => reply({ ok: true, text: 'hi', toolCalls: [], doneReason: 'stop', tokensIn: 1, tokensOut: 1 }));
     await gatewayChat(S, { caller: 'c', messages: [] }, 1000, undefined, f as unknown as typeof fetch);

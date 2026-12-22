@@ -12,7 +12,9 @@ something to tell the owner. It adds no incident state.
 **`POST /v1/post`** is the Discord hub's front door. It takes `from`, `message`, `severity`
 (`page`, `digest`, `info` or `log`) and an optional `key`. It gives every event an `AL-` ID and
 records it in the alert log. Only `page` reaches Discord, and a repeat of the same `key` inside
-six hours is recorded and not posted again. A missing severity is record only. The lab MCP's
+six hours is recorded and not posted again. A missing severity is record only. This door is also the
+reports endpoint (PET-1092): a report may carry up to five `taps`, each `{ "label", "url" }` with an
+`https` URL, which the bot shows as link buttons under the DM. The lab MCP's
 `get_alert` reads one event by ID and `list_posts` lists recent ones, posted or not. Which bot
 posts is the `Poster` in `src/hub/hub.ts`; the default is this process's own bot.
 
@@ -592,3 +594,7 @@ With the token and admin list set, pete-bot also starts `keys.yml` `list` 90 sec
 - **Every write waits on the tap.** A request here only asks. Six writes an hour at most, five seconds apart.
 - **Same origin only.** The CORS rule covers `GET /api/dashboard` alone, a request with another `Origin` is refused, and the body must be `application/json`. A dashboard on staging or on AWS cannot call it.
 - **Off until configured.** Without `GITHUB_KEYS_TOKEN` and `KEYS_ADMIN_EMAILS`, every `/api/keys` route answers 404. A signed-in email outside `KEYS_ADMIN_EMAILS` gets 403.
+
+**Trace ID to Thalamus (PET-1078).** A call to Thalamus sends the request ID in scope as `x-trace-id`,
+so one ID finds the voice job, the Thalamus audit record and the tracerr read in Loki. `src/utils/trace.ts`
+holds the rule: an ID Thalamus would drop is not sent.

@@ -17,7 +17,16 @@ export type Outcome = 'posted' | 'repeat' | 'recorded' | 'failed';
 
 /** Whatever actually puts a message in front of Pedro. */
 export interface Poster {
-  post(text: string): Promise<{ messageId: string }>;
+  post(text: string, opts?: PostOptions): Promise<{ messageId: string }>;
+}
+
+/** A tap is a link button under the message: one https URL Pedro opens from his phone. */
+export interface Tap {
+  label: string;
+  url: string;
+}
+export interface PostOptions {
+  taps?: Tap[];
 }
 
 /** A repeat of the same key inside this window is recorded, not posted again. */
