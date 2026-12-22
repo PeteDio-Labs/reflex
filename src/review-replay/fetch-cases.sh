@@ -10,7 +10,9 @@ for row in $rows; do
   IFS=, read -r id repo pr head <<<"$row"
   base=$(gh api "repos/PeteDio-Labs/$repo/pulls/$pr" --jq .base.sha)
   gh api -H "Accept: application/vnd.github.v3.diff" "repos/PeteDio-Labs/$repo/compare/$base...$head" > "$work/$id.diff"
-  gh api "repos/PeteDio-Labs/$repo/commits/$head/check-runs" --jq '.check_runs[]|select(.conclusion!="skipped")|"\(.name): \(.conclusion // .status)"' > "$work/$id.ci.txt"
+  # Only GitHub Actions check runs, all pages: a Codex or bot check run must never reach a Qwen prompt.
+  gh api --paginate "repos/PeteDio-Labs/$repo/commits/$head/check-runs?per_page=100" --jq '.check_runs[]|select(.app.slug=="github-actions" and .conclusion!="skipped")|"\(.name): \(.conclusion // .status)"' > "$work/$id.ci.txt"
+  [ -s "$work/$id.ci.txt" ] || { echo "no Actions check results for $id" >&2; exit 1; }
   [ -s "$work/$id.diff" ] || { echo "empty diff for $id" >&2; exit 1; }
   n=$((n+1))
 done

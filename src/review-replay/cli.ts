@@ -42,13 +42,17 @@ if (armArg !== 'desk' && armArg !== 'skill' && armArg !== 'ci') {
 }
 const arm: Arm = armArg;
 if (!casesPath || !outDir) {
-  console.error('usage: cli.ts cases.json outdir [maxChars]');
+  console.error('usage: cli.ts cases.json outdir [maxChars] [desk|skill|ci]');
   process.exit(2);
 }
 const cases = JSON.parse(readFileSync(casesPath, 'utf8')) as { id: string; title: string; diff: string; evidence?: string }[];
 mkdirSync(outDir, { recursive: true });
 let calls = 0;
 for (const c of cases) {
+  if (arm === 'ci' && !c.evidence) {
+    console.error(`${c.id}: the ci arm needs check results and this case has none`);
+    process.exit(1);
+  }
   const diff = readFileSync(c.diff, 'utf8');
   const files = parseDiff(diff).map((f) => f.path);
   const chunks = splitDiff(diff, Number(max));
