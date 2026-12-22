@@ -11,6 +11,7 @@ import { codexUsageReporter } from './codex-usage.js';
 import { CodexQuotaWatch, type CodexQuotaState } from './codex-quota.js';
 import { CodexReviewRequests } from './review-requests.js';
 import { hippocampusLedger, offLedger } from './review-ledger.js';
+import { backfillReviews } from './review-backfill.js';
 import { MergeDesk, type DeskStatus } from './desk.js';
 import { discordNotifier } from './discord.js';
 import { GitHubApp } from './github.js';
@@ -118,6 +119,15 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
     log: logger,
   });
   desk.start();
+  // CHG-0024: backfill the ledger from the last 10 days of Codex reviews. Idempotent through the store, so every start is
+  // safe. DESK_LEDGER_BACKFILL_DAYS=0 turns it off, and a larger number (at most 90) reaches further back.
+  const backfillRaw = (env.DESK_LEDGER_BACKFILL_DAYS ?? '').trim();
+  const backfillDays = backfillRaw === '' ? 10 : Number(backfillRaw);
+  if (backfillDays > 0 && ledger !== offLedger) {
+    void backfillReviews({ github, ledger, store, repos: [...s.repos, ...s.reviewOnlyRepos], days: Math.min(backfillDays, 90), log: logger }).catch((err) => {
+      logger.error(`[Desk] Review backfill failed: ${String(err).slice(0, 200)}`);
+    });
+  }
   logger.info(`[Desk] The merge desk is ${s.mode} for ${s.repos.join(', ')}`);
 }
 

@@ -73,6 +73,10 @@ export class DeskStore {
         outcome   TEXT,
         UNIQUE (repo, pr, sha, by)
       );
+      CREATE TABLE IF NOT EXISTS review_backfill (
+        review_key TEXT PRIMARY KEY,
+        written_at TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS desk_prs (
         pr         TEXT PRIMARY KEY,
         memory     TEXT NOT NULL,
@@ -83,6 +87,15 @@ export class DeskStore {
     this.putStmt = this.db.prepare(
       'INSERT INTO desk_prs (pr, memory, updated_at) VALUES (?, ?, ?) ON CONFLICT(pr) DO UPDATE SET memory = excluded.memory, updated_at = excluded.updated_at',
     );
+  }
+
+  /** CHG-0024: the reviews the ledger backfill already wrote, so a second run writes none of them again. */
+  backfilled(key: string): boolean {
+    return this.db.prepare('SELECT 1 FROM review_backfill WHERE review_key = ?').get(key) !== null;
+  }
+
+  markBackfilled(key: string): void {
+    this.db.prepare('INSERT OR IGNORE INTO review_backfill (review_key, written_at) VALUES (?, ?)').run(key, new Date().toISOString());
   }
 
   get(repo: string, n: number): DeskMemory {
