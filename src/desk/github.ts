@@ -177,6 +177,28 @@ export class GitHubApp {
     return raw.map(summary);
   }
 
+  /**
+   * PRs of any state last updated at or after `sinceIso`, newest first. It stops at the first page that
+   * reaches past the cutoff, so a long-lived repo costs a page or two. `complete` is false when it hit
+   * `maxPages` first, so a caller says the list may be partial instead of claiming it read everything.
+   */
+  async listRecentPulls(repo: string, sinceIso: string, maxPages = 10): Promise<{ pulls: Array<{ number: number; updatedAt: string }>; complete: boolean }> {
+    const cutoff = Date.parse(sinceIso);
+    const pulls: Array<{ number: number; updatedAt: string }> = [];
+    for (let page = 1; page <= maxPages; page++) {
+      const batch = await this.json<Array<{ number: number; updated_at: string }>>(
+        `listing ${repo}'s recent PRs`,
+        `${this.repoPath(repo)}/pulls?state=all&sort=updated&direction=desc&per_page=100&page=${page}`,
+      );
+      for (const p of batch) {
+        if (Date.parse(p.updated_at) < cutoff) return { pulls, complete: true };
+        pulls.push({ number: p.number, updatedAt: p.updated_at });
+      }
+      if (batch.length < 100) return { pulls, complete: true };
+    }
+    return { pulls, complete: false };
+  }
+
   async getPull(repo: string, n: number): Promise<PullDetail> {
     const raw = await this.json<RawPull>(`reading ${repo}#${n}`, `${this.repoPath(repo)}/pulls/${n}`);
     return {
