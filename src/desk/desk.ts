@@ -67,7 +67,12 @@ export interface DeskDeps {
    * CHG-0024: repos the desk never merges (DESK_REVIEW_ONLY_REPOS). Each poll reads their open PRs and, for a tier 2 PR with
    * no Codex review of its head, calls `request`, which is CodexReviewRequests.request. Absent leaves those repos request-only.
    */
-  reviewOnly?: { repos: string[]; request: (repo: string, pr: number, effort: 'high') => Promise<{ kind: string }> };
+  reviewOnly?: {
+    repos: string[];
+    request: (repo: string, pr: number, effort: 'high') => Promise<{ kind: string }>;
+    /** Reviews the desk may ask for in one poll: 3 by default, 0 while Codex is out of quota, 1 to probe it. */
+    budget?: () => number;
+  };
 }
 
 export interface DeskStatus {
@@ -315,6 +320,11 @@ export class MergeDesk {
   private async autoQueueReviewOnly(): Promise<void> {
     const ro = this.deps.reviewOnly;
     if (!ro) return;
+    const budget = ro.budget ? ro.budget() : 3;
+    if (budget <= 0) {
+      this.deps.log.info('merge desk: Codex is out of quota, so the review-only auto-queue is paused');
+      return;
+    }
     const unread: string[] = [];
     let asked = 0;
     const now = Date.now();
@@ -337,7 +347,7 @@ export class MergeDesk {
           const key = `${repo}#${pull.number}@${head}`;
           const last = this.autoAsked.get(key);
           if (last !== undefined && now - last < AUTO_ASK_BACKOFF_MS) continue;
-          if (asked >= 3) continue;
+          if (asked >= budget) continue;
           // Marked before the request, so a throw below still backs off instead of retrying every poll.
           this.autoAsked.set(key, now);
           const files = await this.deps.github.listFiles(repo, pull.number);

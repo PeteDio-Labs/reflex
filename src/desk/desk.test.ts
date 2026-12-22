@@ -719,6 +719,21 @@ describe('review-only repos (CHG-0024)', () => {
     expect(warns.some((w) => w.includes('cannot read open PRs of review-only repo reflex'))).toBe(true);
   });
 
+  it('asks nothing while the budget is 0, and one head at a time as a probe', async () => {
+    gh.files = [{ path: 'main.tf' }];
+    gh.pull = { ...gh.pull, headRepo: `PeteDio-Labs/${RO}` };
+    const asked: string[] = [];
+    let budget = 0;
+    const desk = makeDesk({ repos: [], reviewOnlyRepos: [RO] }, new DeskStore(':memory:'), undefined, {
+      reviewOnly: { repos: [RO], request: async (repo, pr) => (asked.push(`${repo}#${pr}`), { kind: 'queued' }), budget: () => budget },
+    });
+    await desk.poll();
+    expect(asked).toEqual([]);
+    budget = 1;
+    await desk.poll();
+    expect(asked).toEqual([`${RO}#5`]);
+  });
+
   it('is off with no reviewOnly dependency', async () => {
     gh.files = [{ path: 'main.tf' }];
     const desk = makeDesk({ repos: [], reviewOnlyRepos: [RO] });
