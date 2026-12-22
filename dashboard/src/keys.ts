@@ -41,7 +41,7 @@ export interface KeysApi {
 
 /** Where a person edits the key list, and where an owner copies a key. The key itself never passes through this page. */
 export const CALLERS_EDIT = 'https://github.com/PeteDio-Labs/petedio-iac/edit/main/secrets/callers.yml';
-export const VAULT_KEYS = 'https://vault.pdlab.dev/ui/vault/secrets/kv/kv/list/callers/edge/';
+export const VAULT_KEYS = 'https://secrets.pdlab.dev/ui/vault/secrets/kv/kv/list/callers/edge/';
 export const KEYS_RUNS = 'https://github.com/PeteDio-Labs/petedio-iac/actions/workflows/keys.yml';
 
 /**
