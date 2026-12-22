@@ -590,7 +590,7 @@ jobs:
               # refuses tokens without the gateway, and renders the embedding lane only with them.
               "llm_gateway_door_tokens":     os.environ.get("LLM_GATEWAY_DOOR_TOKENS", "") if (os.environ.get("LLM_GATEWAY_SHARED_TOKEN") or os.environ.get("LLM_GATEWAY_TOKEN")) else "",
               # The coder route's per-caller bearer, `name=token`. The play refuses it without Cortex lanes.
-              "llm_gateway_coder_tokens":    ("qwen-code=" + os.environ["LLM_GATEWAY_CODER_TOKEN"]) if os.environ.get("LLM_GATEWAY_CODER_TOKEN") and (os.environ.get("LLM_GATEWAY_SHARED_TOKEN") or os.environ.get("LLM_GATEWAY_TOKEN")) else "",
+              "llm_gateway_coder_tokens":    ("qwen-code=" + os.environ.get("LLM_GATEWAY_CODER_TOKEN", "")) if os.environ.get("LLM_GATEWAY_CODER_TOKEN") and (os.environ.get("LLM_GATEWAY_SHARED_TOKEN") or os.environ.get("LLM_GATEWAY_TOKEN")) else "",
               "llm_gateway_vault_role_id":   os.environ.get("LLM_GATEWAY_VAULT_ROLE_ID", ""),
               "llm_gateway_vault_secret_id": os.environ.get("LLM_GATEWAY_VAULT_SECRET_ID", ""),
               "ansible_ssh_private_key_file": "/key",
