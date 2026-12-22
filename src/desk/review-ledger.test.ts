@@ -14,6 +14,14 @@ describe('review ledger record', () => {
     expect(text.includes('\n')).toBe(false);
     expect(parseRecord(text)).toEqual(rec);
   });
+  it('keeps 12 characters of the SHA, so Hippocampus does not refuse the entry as a credential', () => {
+    const text = encodeRecord({ ...rec, sha: 'a1b2c3d4e5f6'.repeat(4).slice(0, 40) });
+    expect(text).toContain('sha=a1b2c3d4e5f6 ');
+    // The scrubber in hippocampus/src/scrub.ts refuses [A-Fa-f0-9]{40,}, and a long base64-like run of 48 or more.
+    expect(/[A-Fa-f0-9]{40,}/.test(text)).toBe(false);
+    expect(/[A-Za-z0-9+/_-]{48,}/.test(text)).toBe(false);
+    expect(parseRecord(text)?.sha).toBe('a1b2c3d4e5f6');
+  });
   it('writes - for a field with no value and reads it back as absent', () => {
     const queued = { repo: 'reflex', pr: 3, sha: 'ABCDEF1', by: 'codex', type: 'R3', state: 'queued' as const };
     const text = encodeRecord(queued);
@@ -99,6 +107,6 @@ describe('a rate-limited request carries its window into the record', () => {
     const last = seen[seen.length - 1]!;
     expect(last.state).toBe('rate_limited');
     expect(last.blockedBy).toBe('5-hour_resets_9pm');
-    expect(parseRecord(encodeRecord(last))).toEqual(last);
+    expect(parseRecord(encodeRecord(last))).toEqual({ ...last, sha: last.sha.slice(0, 12) });
   });
 });
