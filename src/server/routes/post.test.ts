@@ -16,10 +16,10 @@ import { listPostsTool } from '../../lab/tools/alerts.js';
 const TOKEN = config.httpServer.notifyToken || 'test-notify-token';
 let log = '';
 
-function app(poster: Poster, gate?: RepeatGate) {
+function app(poster: Poster, gate?: RepeatGate, synapse: Poster | null = null) {
   const a = express();
   a.use(express.json());
-  a.post('/v1/post', createPostHandler(poster, gate));
+  a.post('/v1/post', createPostHandler(poster, gate, synapse));
   return a;
 }
 const send = (a: express.Express, body: unknown, auth = TOKEN) =>
@@ -104,6 +104,72 @@ describe('the hub', () => {
     expect(res.source).toContain('2 lines');
     await expect(listPostsTool(`${log}.missing`).run({})).rejects.toThrow(/cannot be read/);
   });
+
+  describe('the Synapse bot', () => {
+    const ask = { from: 'Claude via lab MCP', message: 'needs you', severity: 'page', bot: 'synapse' };
+    it('carries a page that asks for it, and the record says so', async () => {
+      const reflex = { post: vi.fn() };
+      const synapse = { post: vi.fn(async () => ({ messageId: 's1' })) };
+      const res = await send(app(reflex, undefined, synapse), ask).expect(200);
+      expect(res.body).toMatchObject({ outcome: 'posted', messageId: 's1', via: 'synapse' });
+      expect(reflex.post).not.toHaveBeenCalled();
+      expect(events()[0]).toMatchObject({ outcome: 'posted', via: 'synapse' });
+    });
+    it('falls back to Reflex when Synapse cannot send, and the page still arrives', async () => {
+      const reflex = { post: vi.fn(async () => ({ messageId: 'r1' })) };
+      const synapse = { post: vi.fn(async () => { throw new Error('Synapse send answered HTTP 403, Discord code 50007'); }) };
+      const res = await send(app(reflex, undefined, synapse), ask).expect(200);
+      expect(res.body).toMatchObject({ outcome: 'posted', messageId: 'r1', via: 'reflex' });
+      expect(events()[0]).toMatchObject({ via: 'reflex' });
+    });
+    it('answers 502 and does not hold the repeat window when both bots fail, so a retry still posts', async () => {
+      let reflexUp = false;
+      const reflex: Poster = { post: async () => { if (!reflexUp) throw new Error('discord down'); return { messageId: 'r9' }; } };
+      const synapse: Poster = { post: async () => { throw new Error('Synapse send answered HTTP 500'); } };
+      const a = app(reflex, new RepeatGate(), synapse);
+      await send(a, { ...ask, key: 'k1' }).expect(502);
+      reflexUp = true;
+      const res = await send(a, { ...ask, key: 'k1' }).expect(200);
+      expect(res.body).toMatchObject({ outcome: 'posted', via: 'reflex' });
+    });
+    it('holds a repeat key for a Synapse page too', async () => {
+      const synapse = { post: vi.fn(async () => ({ messageId: 's2' })) };
+      const a = app({ post: vi.fn() }, new RepeatGate(), synapse);
+      await send(a, { ...ask, key: 'same' }).expect(200);
+      const res = await send(a, { ...ask, key: 'same' }).expect(200);
+      expect(res.body.outcome).toBe('repeat');
+      expect(synapse.post).toHaveBeenCalledTimes(1);
+    });
+    it('refuses a bot it does not know', async () => {
+      await send(app({ post: vi.fn() }), { ...ask, bot: 'other' }).expect(400);
+    });
+    it('uses Reflex when no Synapse bot is configured', async () => {
+      const reflex = { post: vi.fn(async () => ({ messageId: 'r2' })) };
+      const res = await send(app(reflex), ask).expect(200);
+      expect(res.body).toMatchObject({ via: 'reflex' });
+    });
+    it('keeps every other sender on Reflex, even with Synapse configured', async () => {
+      const reflex = { post: vi.fn(async () => ({ messageId: 'r3' })) };
+      const synapse = { post: vi.fn() };
+      await send(app(reflex, undefined, synapse), { from: 'metric-alerts', message: 'disk', severity: 'page' }).expect(200);
+      expect(synapse.post).not.toHaveBeenCalled();
+    });
+    it('a digest that asks for Synapse still posts nothing', async () => {
+      const synapse = { post: vi.fn() };
+      const res = await send(app({ post: vi.fn() }, undefined, synapse), { ...ask, severity: 'digest' }).expect(200);
+      expect(res.body.outcome).toBe('recorded');
+      expect(synapse.post).not.toHaveBeenCalled();
+    });
+    it('keeps a post with link buttons on Reflex, which is the bot that draws them', async () => {
+      const reflex = { post: vi.fn(async () => ({ messageId: 'r4' })) };
+      const synapse = { post: vi.fn() };
+      const taps = [{ label: 'Open', url: 'https://x.dev/a' }];
+      const res = await send(app(reflex, undefined, synapse), { ...ask, taps }).expect(200);
+      expect(res.body).toMatchObject({ via: 'reflex' });
+      expect(synapse.post).not.toHaveBeenCalled();
+    });
+  });
+
   describe('taps on a report (PET-1092)', () => {
     it('passes up to five https taps to the poster on a page', async () => {
       const poster = { post: vi.fn(async () => ({ messageId: 'm2' })) };

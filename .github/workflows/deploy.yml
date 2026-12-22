@@ -238,6 +238,35 @@ jobs:
             kv/data/services/pete-bot lab_restart_installation_id | PB_LAB_RESTART_INSTALLATION_ID ;
             kv/data/services/pete-bot lab_restart_app_pem | PB_LAB_RESTART_APP_PEM
 
+      # The Synapse bot's token (CHG-0014, PET-1004), optional in the same way and placed after the strict
+      # step for the same reason. ⚠ IT MUST ARRIVE HERE TOO. The play rewrites /etc/pete-bot.env from its
+      # extra vars on every deploy, so a push to main that omitted it would blank SYNAPSE_BOT_TOKEN and send
+      # Claude's messages through Reflex's bot without a failed check. kv/services/synapse-bot is its own
+      # path, written by scripts/seed-synapse-bot-token.sh in petedio-iac. An absent path leaves the hub on Reflex.
+      - name: Vault — the optional Synapse bot token, absent is allowed
+        continue-on-error: true
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github # non-default mount — must be explicit or Vault 403s
+          role: pete-bot-cd
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: false
+          ignoreNotFound: true
+          secrets: |
+            kv/data/services/synapse-bot bot_token | PB_SYNAPSE_BOT_TOKEN
+
+      # A step that fails soft says nothing, so say what arrived: present or absent, and how long, never the value.
+      - name: Say whether the Synapse bot token arrived
+        run: |
+          if [ -n "${PB_SYNAPSE_BOT_TOKEN:-}" ]; then
+            echo "synapse token: present (${#PB_SYNAPSE_BOT_TOKEN} characters)" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "synapse token: absent, so the hub sends every page through Reflex's own bot" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
       # The scheduled reports' read-only Plane token (PET-701), optional in the same way and
       # placed after the strict step for the same reason. ⚠ IT MUST ARRIVE HERE TOO. The play
       # rewrites /etc/pete-bot.env from its extra vars on every deploy, so a push to main
@@ -534,6 +563,7 @@ jobs:
               "pete_bot_codex_review_bearer": os.environ.get("PB_CODEX_REVIEW_BEARER", ""),
               # .get for the same reason. Empty leaves the patch window dispatcher off (PET-1032).
               "pete_bot_windows_token": os.environ.get("PB_WINDOWS_TOKEN", ""),
+              "pete_bot_synapse_bot_token": os.environ.get("PB_SYNAPSE_BOT_TOKEN", ""),
               # .get for the same reason. All three or the play keeps the restart card off.
               "pete_bot_lab_restart_app_id":          os.environ.get("PB_LAB_RESTART_APP_ID", ""),
               "pete_bot_lab_restart_installation_id": os.environ.get("PB_LAB_RESTART_INSTALLATION_ID", ""),

@@ -12,6 +12,11 @@ interface Config {
      * against this id — an app installed by anyone else answers nobody.
      */
     ownerUserId: string;
+    /**
+     * The Synapse bot's token (CHG-0014): the Discord app that carries Claude's messages. Empty leaves every
+     * message on this process's own bot. Never logged.
+     */
+    synapseBotToken: string;
   };
   metrics: {
     enabled: boolean;
@@ -146,6 +151,7 @@ export const config: Config = {
     token: getEnvVar('DISCORD_TOKEN'),
     clientId: getEnvVar('DISCORD_CLIENT_ID'),
     ownerUserId: getEnvVar('OWNER_USER_ID'),
+    synapseBotToken: getEnvVar('SYNAPSE_BOT_TOKEN', '').trim(),
   },
   metrics: {
     enabled: getEnvVar('METRICS_ENABLED', 'true') === 'true',
