@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
 import { callTool, createMcpHandler, McpToolError, redact, type McpTool } from './index.js';
+import { structuredFrom } from './handler.js';
 import { runContract } from './contract.js';
 
 // Credential-shaped canaries are joined at run time, so no literal in this file looks like a
@@ -181,5 +182,34 @@ describe('errors and the write tier', () => {
       expect(r.text).not.toContain(numeric);
       expect(r.redacted).toBe(true);
     }
+  });
+});
+
+describe('output schema and structuredContent (PET-1089)', () => {
+  const make = () =>
+    createMcpHandler({ serverInfo: { name: 'x', version: '0' }, instructions: 'x', path: '/mcp/x', tools, allowedPeer: '1.2.3.4', verify: async () => ({ ok: true, email: 'a@b.c' }) });
+  const call = (h: ReturnType<typeof make>, method: string, params: unknown) => h(new Request('http://x/mcp/x', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }), '1.2.3.4');
+
+  test('every listed tool carries the envelope schema', async () => {
+    const list = (await (await call(make(), 'tools/list', {})).json()) as { result: { tools: Array<{ outputSchema?: { required: string[] } }> } };
+    expect(list.result.tools.length).toBeGreaterThan(0);
+    for (const t of list.result.tools) expect(t.outputSchema?.required).toEqual(['source', 'data']);
+  });
+  test('a result carries the envelope as structuredContent, redacted like the text', async () => {
+    const res = (await (await call(make(), 'tools/call', { name: 'echo', arguments: { label: 'a' } })).json()) as { result: { structuredContent?: { source: string }; content: Array<{ text: string }> } };
+    expect(typeof res.result.structuredContent?.source).toBe('string');
+    expect(JSON.stringify(res.result.structuredContent)).not.toContain('abcdef0123456789abcdef');
+    expect(JSON.parse(res.result.content[0]!.text)).toEqual(res.result.structuredContent);
+  });
+});
+
+describe('structuredFrom (PET-1089)', () => {
+  test('keeps a clean envelope, fills a missing data, and wraps anything else', () => {
+    expect(structuredFrom('{"source":"s","data":{"a":1}}', 't', false)).toEqual({ source: 's', data: { a: 1 } });
+    expect(structuredFrom('{"source":"s"}', 't', false)).toEqual({ source: 's', data: null });
+    const cut = structuredFrom('{"source":"s","data":"abc\n… truncated: 5 of 99 bytes dropped', 't', true);
+    expect(cut).toMatchObject({ truncated: true, data: expect.stringContaining('truncated') });
+    expect(typeof cut.source).toBe('string');
+    expect(structuredFrom('[1]', 't', false).data).toBe('[1]');
   });
 });

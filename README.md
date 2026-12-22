@@ -359,6 +359,10 @@ as the nightly run does, and returns the outcome with every finding.
 - **Transport:** Streamable HTTP, stateless. Each POST carries one JSON-RPC request:
   `initialize`, `ping`, `tools/list` or `tools/call`. There is no stream, no session and no
   `ask` tool, because a thread is already a model.
+- **Output envelope (PET-1089):** every tool lists the same `outputSchema`, `{ source, data, truncated?, note? }`, and a
+  successful call returns that envelope as `structuredContent` beside the text. `data` is untyped because each tool shapes
+  its own. Every tool, not only `get_host_note`, is cut to 16 KB: a cut answer keeps a valid envelope, sets `truncated`
+  and turns `data` into a string prefix.
 - **Two checks on every request:** the source address must be the tunnel host, and the
   `Cf-Access-Jwt-Assertion` JWT must verify against the team's keys, the app's AUD tag, the
   issuer, its expiry and the email list. Either failure gets 403 and runs nothing.

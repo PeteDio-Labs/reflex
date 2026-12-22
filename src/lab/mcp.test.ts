@@ -2,6 +2,7 @@
  * The lab MCP (PET-667): the Access JWT check, the MCP door, and the three tools phase 1
  * adds (check_merge_desk, check_services, check_secrets).
  */
+import { OUTPUT_SCHEMA } from '../mcp-kit/handler.js';
 import { beforeAll, describe, expect, it } from 'bun:test';
 import { generateKeyPairSync, createSign, type KeyObject } from 'node:crypto';
 import { z } from 'zod';
@@ -255,6 +256,7 @@ describe('the MCP door', () => {
         name: 'find_host',
         description: 'test tool',
         inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'], additionalProperties: false },
+        outputSchema: OUTPUT_SCHEMA,
         annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       },
     ]);
