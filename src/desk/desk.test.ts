@@ -638,6 +638,7 @@ describe('review-only repos (CHG-0024)', () => {
   /** A PR in the review-only repo whose paths the fixture grades tier 2 (.tf) or tier 0 (anything else). */
   function setupRo(files: { path: string }[]) {
     gh.files = files;
+    gh.pull = { ...gh.pull, headRepo: `PeteDio-Labs/${RO}` };
     const asked: string[] = [];
     const desk = makeDesk({ repos: [], reviewOnlyRepos: [RO] }, new DeskStore(':memory:'), undefined, {
       reviewOnly: { repos: [RO], request: async (repo, pr, effort) => (asked.push(`${repo}#${pr} ${effort}`), { kind: 'queued' }) },
@@ -660,12 +661,38 @@ describe('review-only repos (CHG-0024)', () => {
     expect(asked).toEqual([]);
   });
 
-  it('asks once per head per hour, not every poll', async () => {
+  it('asks once per head per three hours, not every poll', async () => {
     const { desk, asked } = setupRo([{ path: 'main.tf' }]);
     await desk.poll();
     await desk.poll();
     await desk.poll();
     expect(asked).toHaveLength(1);
+  });
+
+  it('never asks for a stranger, a fork or a draft', async () => {
+    const { desk, asked } = setupRo([{ path: 'main.tf' }]);
+    gh.pull = { ...gh.pull, author: 'stranger' };
+    await desk.poll();
+    gh.pull = { ...gh.pull, author: 'petedillo', headRepo: 'stranger/reflex', headSha: NEXT };
+    await desk.poll();
+    gh.pull = { ...gh.pull, headRepo: 'PeteDio-Labs/reflex', draft: true, headSha: MERGED };
+    await desk.poll();
+    expect(asked).toEqual([]);
+    gh.pull = { ...gh.pull, draft: false, headSha: 'd'.repeat(40) };
+    await desk.poll();
+    expect(asked).toEqual([`${RO}#5 high`]);
+  });
+
+  it('backs off a head whose request threw, instead of retrying every poll', async () => {
+    gh.files = [{ path: 'main.tf' }];
+    gh.pull = { ...gh.pull, headRepo: `PeteDio-Labs/${RO}` };
+    let calls = 0;
+    const desk = makeDesk({ repos: [], reviewOnlyRepos: [RO] }, new DeskStore(':memory:'), undefined, {
+      reviewOnly: { repos: [RO], request: async () => { calls++; throw new Error('GitHub 502'); } },
+    });
+    await desk.poll();
+    await desk.poll();
+    expect(calls).toBe(1);
   });
 
   it('asks again for a new head', async () => {

@@ -48,6 +48,9 @@ export interface DeskLog {
   error(msg: string): void;
 }
 
+/** How long the desk waits before it asks Codex again about one head. */
+const AUTO_ASK_BACKOFF_MS = 3 * 60 * 60 * 1000;
+
 export interface DeskDeps {
   settings: DeskSettings;
   github: GitHubApp;
@@ -300,7 +303,7 @@ export class MergeDesk {
     }
   }
 
-  /** `repo#n@sha` to when the desk last asked Codex for it, so a Codex that is out is asked once an hour, not every poll. */
+  /** `repo#n@sha` to when the desk last looked at it for Codex, so a Codex that is out, or a failing read, is retried every few hours, not every poll. */
   private readonly autoAsked = new Map<string, number>();
   /** Set per poll: review-only repos the desk could not read (no App on the repo, say). Never the poll error: those repos are not the merge gate. */
   reviewOnlyUnread: string[] = [];
@@ -326,17 +329,22 @@ export class MergeDesk {
       }
       for (const pull of pulls) {
         try {
-          const head = (await this.deps.github.getPull(repo, pull.number)).headSha;
+          const detail = await this.deps.github.getPull(repo, pull.number);
+          const head = detail.headSha;
+          // Only a PR from an allowed author on the repo's own branch, never a draft or a fork: a stranger's
+          // diff must not spend Codex quota or reach Codex as input (the same authors the merge gate trusts).
+          if (detail.draft || !this.deps.settings.authors.has(detail.author) || detail.headRepo !== `${this.deps.settings.org}/${repo}`) continue;
           const key = `${repo}#${pull.number}@${head}`;
           const last = this.autoAsked.get(key);
-          if (last !== undefined && now - last < 60 * 60 * 1000) continue;
+          if (last !== undefined && now - last < AUTO_ASK_BACKOFF_MS) continue;
           if (asked >= 3) continue;
+          // Marked before the request, so a throw below still backs off instead of retrying every poll.
+          this.autoAsked.set(key, now);
           const files = await this.deps.github.listFiles(repo, pull.number);
           let tier = (await classify(repo, files, this.classifierSource(), this.deps.settings.python, this.deps.runPython)).tier;
           if (tier < 2 && (await this.rulesGap())) tier = 2;
           if (tier < 2) continue;
           const out = await ro.request(repo, pull.number, 'high');
-          this.autoAsked.set(key, now);
           if (out.kind === 'queued') {
             asked++;
             this.deps.log.info(`merge desk: queued Codex (high) for tier 2 ${repo}#${pull.number} at ${short(head)}`);
@@ -377,7 +385,7 @@ export class MergeDesk {
           }
         }
       }
-      // Not awaited when off: an extra tick here would change when the desk's own queue jobs finish relative to poll().
+      // Skipped, not awaited, when off: an extra tick here would change when the desk's own queue jobs finish relative to poll().
       if (this.deps.reviewOnly) await this.autoQueueReviewOnly().catch((err) => this.deps.log.warn(`merge desk: review-only auto-queue failed: ${String(err).slice(0, 200)}`));
       const o = this.deps.store.ledgerOpen().length === 0 ? null : await this.checkLedgerOutcomes().catch((err) => {
         errors.push(`ledger outcomes: ${String(err)}`);
