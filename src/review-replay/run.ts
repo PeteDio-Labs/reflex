@@ -18,17 +18,23 @@ export async function runCase(
 ): Promise<CaseRun> {
   const replies: string[] = new Array(c.prompts.length).fill('');
   let next = 0;
+  let failed = false;
   const lane = async () => {
-    for (let i = next++; i < c.prompts.length; i = next++) {
+    for (let i = next++; i < c.prompts.length && !failed; i = next++) {
       const p = c.prompts[i]!;
-      const r = await gatewayChat(
+      const ask = () => gatewayChat(
         g,
         { caller: 'review-replay', priority: 8, numCtx: opts.numCtx ?? 16384, maxTokens: 512, messages: [{ role: 'system', content: p.system }, { role: 'user', content: p.prompt }] },
         opts.timeoutMs ?? 300_000,
         undefined,
         opts.fetchImpl,
       );
-      replies[i] = r.message.content;
+      try {
+        replies[i] = (await ask().catch(() => ask())).message.content; // one more try, as the desk does
+      } catch (err) {
+        failed = true; // the other lane takes no more prompts
+        throw err;
+      }
     }
   };
   await Promise.all([lane(), lane()]);

@@ -43,6 +43,12 @@ describe('splitDiff', () => {
     expect(c.slice(1).every((k) => k.text.includes('(hunk continues)'))).toBe(true);
   });
 
+  test('a cut hunk with long lines still fits, markers included', () => {
+    const long = `@@ -1,3 +1,3 @@\n${Array.from({ length: 6 }, () => `+${'w'.repeat(700)}`).join('\n')}`;
+    const c = splitDiff(file('d.ts', [long]), 1000);
+    expect(c.every((k) => k.text.length <= 1000)).toBe(true);
+  });
+
   test('the prompt names every file and uses the desk system prompt', () => {
     const d = [file('a.ts', [hunk(1, 'q'.repeat(900))]), file('b.ts', [hunk(1, 'r'.repeat(900))])].join('\n');
     const c = splitDiff(d, 1300);
@@ -63,9 +69,11 @@ describe('combineVerdicts', () => {
 });
 
 describe('Codex never reaches the prompt', () => {
-  test('split.ts does not import the grades store', () => {
-    const src = readFileSync(new URL('./split.ts', import.meta.url), 'utf8');
-    expect(src.split('\n').filter((l) => /^\s*import /.test(l) && /codex/i.test(l))).toEqual([]);
+  test('no replay module imports the grades store', () => {
+    for (const f of ['split.ts', 'run.ts', 'cli.ts']) {
+      const src = readFileSync(new URL(`./${f}`, import.meta.url), 'utf8');
+      expect(src.split('\n').filter((l) => /^\s*import /.test(l) && /codex/i.test(l))).toEqual([]);
+    }
   });
 });
 

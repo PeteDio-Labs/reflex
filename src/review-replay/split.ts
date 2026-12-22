@@ -108,7 +108,8 @@ export function splitDiff(diff: string, maxChars: number): Chunk[] {
     };
     if (f.hunks.length === 0) add('(no text hunks: rename, mode or binary change)');
     for (const h of f.hunks) {
-      const room = Math.max(1000, maxChars - f.head.length - 2);
+      // Leave room for the head and for the two markers a cut piece carries.
+      const room = Math.max(200, maxChars - f.head.length - 2 - 40);
       if (h.text.length <= room) add(h.text);
       else cutLines(h.text, room).forEach((p, i, a) => add(`${i ? '(hunk continues)\n' : ''}${p}${i < a.length - 1 ? '\n(hunk cut here)' : ''}`));
     }

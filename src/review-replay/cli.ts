@@ -18,19 +18,21 @@ if (process.argv[2] === 'run') {
   }
   const names = readdirSync(dir).filter((n) => n.endsWith('.json') && !n.endsWith('.result.json'));
   let failed = 0;
+  const tally: Record<string, number> = {};
   for (const n of names) {
-    const c = JSON.parse(readFileSync(`${dir}/${n}`, 'utf8')) as { id: string; prompts: ReplayPrompt[] };
     try {
+      const c = JSON.parse(readFileSync(`${dir}/${n}`, 'utf8')) as { id: string; prompts: ReplayPrompt[] };
       const r = await runCase(g, c);
       writeFileSync(`${dir}/${c.id}.result.json`, JSON.stringify(r, null, 1));
+      tally[r.verdict] = (tally[r.verdict] ?? 0) + 1;
       console.log(`${c.id}: ${r.verdict} (parts ${r.parts.join(',')})`);
     } catch (err) {
       failed++;
-      console.error(`${c.id}: failed: ${(err as Error).message.slice(0, 200)}`);
+      console.error(`${n}: failed: ${(err as Error).message.slice(0, 200)}`);
     }
   }
-  console.log(`ran ${names.length - failed} of ${names.length} cases`);
-  process.exit(names.length === 0 || failed ? 1 : 0);
+  console.log(`ran ${names.length - failed} of ${names.length} cases; verdicts ${JSON.stringify(tally)}`);
+  process.exit(names.length === 0 || failed || tally.unreadable ? 1 : 0);
 }
 
 const [casesPath, outDir, max = '9000'] = process.argv.slice(2);
