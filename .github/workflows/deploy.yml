@@ -48,7 +48,7 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           repository: PeteDio-Labs/thalamus
-          ref: 9961257926b16e0f010f9e6138df196cae6b6794
+          ref: 901c66d7d87c8119b33603781a902a61d006dbc0
           path: llm
 
       - uses: oven-sh/setup-bun@v2
@@ -487,6 +487,23 @@ jobs:
           secrets: |
             kv/data/services/llm-gateway warehouse_kafka_password | LLM_GATEWAY_KAFKA_PASSWORD
 
+      # n8n's bearer for the gateway's POST /v1/proposals (CHG-0031), in its own step: the field is absent until
+      # Pedro runs seed-llm-proposal-token.sh in petedio-iac, and that must not fail the deploy. Absent leaves the route off.
+      - name: Vault — the llm-gateway proposal token, absent is allowed
+        continue-on-error: true
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github # non-default mount — must be explicit or Vault 403s
+          role: pete-bot-cd
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: false
+          ignoreNotFound: true
+          secrets: |
+            kv/data/services/llm-gateway proposal_tokens | LLM_GATEWAY_PROPOSAL_TOKENS
+
       # The gateway's Vault login (llm-gateway#5), in its own step. ignoreNotFound covers a missing path and not a missing
       # field inside a path that exists, so these two fields, absent until Pedro runs seed-llm-gateway-anthropic.sh, must not
       # share a step with ask_token: a refused read here would otherwise export nothing and fail every deploy.
@@ -665,6 +682,8 @@ jobs:
               "llm_gateway_coder_tokens":    ("qwen-code=" + os.environ.get("LLM_GATEWAY_CODER_TOKEN", "")) if os.environ.get("LLM_GATEWAY_CODER_TOKEN") and (os.environ.get("LLM_GATEWAY_SHARED_TOKEN") or os.environ.get("LLM_GATEWAY_TOKEN")) else "",
               # The lab MCP's own door bearer. It must also be mcp-lab in door_tokens, which the seed script keeps in step.
               "lab_agent_llm_door_token":    os.environ.get("LLM_GATEWAY_MCP_LAB_TOKEN", "") if (os.environ.get("LLM_GATEWAY_SHARED_TOKEN") or os.environ.get("LLM_GATEWAY_TOKEN")) else "",
+              # n8n=<token> for /v1/proposals (CHG-0031). Empty leaves the route off.
+              "llm_gateway_proposal_tokens": os.environ.get("LLM_GATEWAY_PROPOSAL_TOKENS", "") if (os.environ.get("LLM_GATEWAY_SHARED_TOKEN") or os.environ.get("LLM_GATEWAY_TOKEN")) else "",
               "llm_gateway_kafka_password":   os.environ.get("LLM_GATEWAY_KAFKA_PASSWORD", "") if os.environ.get("LLM_GATEWAY_TOKEN") or os.environ.get("LLM_GATEWAY_SHARED_TOKEN") else "",
               "llm_gateway_vault_role_id":   os.environ.get("LLM_GATEWAY_VAULT_ROLE_ID", ""),
               "llm_gateway_vault_secret_id": os.environ.get("LLM_GATEWAY_VAULT_SECRET_ID", ""),
