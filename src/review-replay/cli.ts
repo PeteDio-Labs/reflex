@@ -6,7 +6,23 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { gatewayFromEnv } from '../clients/llmGateway.js';
 import { runCase } from './run.js';
+import { readLedger, summary } from './ledger.js';
 import { buildPrompt, parseDiff, splitDiff, type ReplayPrompt } from './split.js';
+
+if (process.argv[2] === 'ledger') {
+  // bun src/review-replay/cli.ts ledger entries.json cases.json   (entries.json: journal entries, tag review)
+  const [, , , inPath, outPath] = process.argv;
+  if (!inPath || !outPath) {
+    console.error('usage: cli.ts ledger entries.json cases.json');
+    process.exit(2);
+  }
+  const raw = JSON.parse(readFileSync(inPath, 'utf8')) as { entries?: unknown[] } | unknown[];
+  const entries = (Array.isArray(raw) ? raw : raw.entries ?? []) as { text: string }[];
+  const r = readLedger(entries);
+  writeFileSync(outPath, JSON.stringify(r.cases, null, 1));
+  console.log(summary(r));
+  process.exit(r.cases.length === 0 ? 1 : 0); // an empty read is a failure, not a clean result
+}
 
 if (process.argv[2] === 'run') {
   // bun src/review-replay/cli.ts run outdir   (needs LLM_GATEWAY_URL and LLM_GATEWAY_TOKEN)
