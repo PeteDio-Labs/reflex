@@ -73,6 +73,11 @@ export async function backfillReviews(d: BackfillDeps): Promise<BackfillResult> 
         const codex = codexReviews([rev])[0];
         if (!codex || Date.parse(rev.submittedAt) < Date.parse(since)) continue;
         r.reviewsSeen++;
+        // A review with no commit cannot make a record, and retrying it every start would never clear it.
+        if (!codex.commitId) {
+          r.skipped++;
+          continue;
+        }
         const key = `${repo}#${p.number}:${rev.id}`;
         if (d.store.backfilled(key)) {
           r.skipped++;

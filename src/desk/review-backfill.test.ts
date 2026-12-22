@@ -59,3 +59,13 @@ describe('review backfill', () => {
     expect(r.incompleteRepos).toEqual(['reflex']);
   });
 });
+
+describe('review backfill with a review that has no commit', () => {
+  it('skips it instead of failing on every start', async () => {
+    const { deps, written } = setup();
+    deps.github.listReviews = async () => [{ ...codex(9, '## Codex review: No blocking findings\n', '2026-12-21T02:00:00Z'), commitId: '' }];
+    const r = await backfillReviews(deps);
+    expect(r).toMatchObject({ reviewsSeen: 1, written: 0, skipped: 1, failed: 0 });
+    expect(written.length).toBe(0);
+  });
+});
