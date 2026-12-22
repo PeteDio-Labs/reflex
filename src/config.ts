@@ -35,6 +35,10 @@ interface Config {
      * and posts the recovery separately.
      */
     statePath: string;
+    /** PET-1068: Kuma status page to compare against the store. Empty turns the replay off. */
+    reconcileKumaUrl: string;
+    reconcileKumaSlug: string;
+    reconcileMs: number;
     /** Append-only JSONL of every alert posted, keyed by its short ID. Empty means no lookup. */
     logPath: string;
     /**
@@ -155,6 +159,10 @@ export const config: Config = {
     // The longest nightly recovery on record is 100 s, so 5 minutes suppresses every ordinary night.
     maintenanceDeadlineMs: positiveInt('ALERT_MAINTENANCE_DEADLINE_MS', '300000'),
     baselinePath: getEnvVar('ALERT_BASELINE_PATH', ''),
+    // PET-1068: replay a DOWN Kuma sent while this process was down. Empty URL turns it off.
+    reconcileKumaUrl: getEnvVar('ALERT_RECONCILE_KUMA_URL', ''),
+    reconcileKumaSlug: getEnvVar('ALERT_RECONCILE_KUMA_SLUG', 'fault-study'),
+    reconcileMs: positiveInt('ALERT_RECONCILE_MS', '300000'),
   },
   updates: {
     token: getEnvVar('GITHUB_UPDATES_TOKEN', ''),

@@ -29,6 +29,7 @@ import { checkGate, decide, blockingRounds, MAX_ROUNDS, QUEUE_MAX_TRIES, type De
 import type { DeskSettings } from './config.js';
 import type { GitHubApp } from './github.js';
 import type { DeskStore, Outgoing } from './store.js';
+import { reviewTypeLabel } from './review-type.js';
 
 export interface Button {
   customId: string;
@@ -47,6 +48,9 @@ export interface DeskLog {
   error(msg: string): void;
 }
 
+/** How long the desk waits before it asks Codex again about one head. */
+const AUTO_ASK_BACKOFF_MS = 3 * 60 * 60 * 1000;
+
 export interface DeskDeps {
   settings: DeskSettings;
   github: GitHubApp;
@@ -59,6 +63,16 @@ export interface DeskDeps {
   notifier: Notifier;
   log: DeskLog;
   runPython?: RunPython;
+  /**
+   * CHG-0024: repos the desk never merges (DESK_REVIEW_ONLY_REPOS). Each poll reads their open PRs and, for a tier 2 PR with
+   * no Codex review of its head, calls `request`, which is CodexReviewRequests.request. Absent leaves those repos request-only.
+   */
+  reviewOnly?: {
+    repos: string[];
+    request: (repo: string, pr: number, effort: 'high') => Promise<{ kind: string }>;
+    /** Reviews the desk may ask for in one poll: 3 by default, 0 while Codex is out of quota, 1 to probe it. */
+    budget?: () => number;
+  };
 }
 
 export interface DeskStatus {
@@ -294,6 +308,66 @@ export class MergeDesk {
     }
   }
 
+  /** `repo#n@sha` to when the desk last looked at it for Codex, so a Codex that is out, or a failing read, is retried every few hours, not every poll. */
+  private readonly autoAsked = new Map<string, number>();
+  /** Set per poll: review-only repos the desk could not read (no App on the repo, say). Never the poll error: those repos are not the merge gate. */
+  reviewOnlyUnread: string[] = [];
+
+  /**
+   * Tier 2 PRs in review-only repos get a Codex review without a thread asking (CHG-0024). It reads each repo with the same
+   * App and the same classifier as the merge gate, and it only asks: the review is the thread's to act on, and nothing merges here.
+   */
+  private async autoQueueReviewOnly(): Promise<void> {
+    const ro = this.deps.reviewOnly;
+    if (!ro) return;
+    const budget = ro.budget ? ro.budget() : 3;
+    if (budget <= 0) {
+      this.deps.log.info('merge desk: Codex is out of quota, so the review-only auto-queue is paused');
+      return;
+    }
+    const unread: string[] = [];
+    let asked = 0;
+    const now = Date.now();
+    for (const repo of ro.repos) {
+      let pulls;
+      try {
+        pulls = await this.deps.github.listOpenPulls(repo);
+      } catch (err) {
+        unread.push(repo);
+        this.deps.log.warn(`merge desk: cannot read open PRs of review-only repo ${repo}: ${String(err).slice(0, 200)}`);
+        continue;
+      }
+      for (const pull of pulls) {
+        try {
+          const detail = await this.deps.github.getPull(repo, pull.number);
+          const head = detail.headSha;
+          // Only a PR from an allowed author on the repo's own branch, never a draft or a fork: a stranger's
+          // diff must not spend Codex quota or reach Codex as input (the same authors the merge gate trusts).
+          if (detail.draft || !this.deps.settings.authors.has(detail.author) || detail.headRepo !== `${this.deps.settings.org}/${repo}`) continue;
+          const key = `${repo}#${pull.number}@${head}`;
+          const last = this.autoAsked.get(key);
+          if (last !== undefined && now - last < AUTO_ASK_BACKOFF_MS) continue;
+          if (asked >= budget) continue;
+          // Marked before the request, so a throw below still backs off instead of retrying every poll.
+          this.autoAsked.set(key, now);
+          const files = await this.deps.github.listFiles(repo, pull.number);
+          let tier = (await classify(repo, files, this.classifierSource(), this.deps.settings.python, this.deps.runPython)).tier;
+          if (tier < 2 && (await this.rulesGap())) tier = 2;
+          if (tier < 2) continue;
+          const out = await ro.request(repo, pull.number, 'high');
+          if (out.kind === 'queued') {
+            asked++;
+            this.deps.log.info(`merge desk: queued Codex (high) for tier 2 ${repo}#${pull.number} at ${short(head)}`);
+          }
+        } catch (err) {
+          this.deps.log.warn(`merge desk: auto-queue for ${repo}#${pull.number}: ${String(err).slice(0, 200)}`);
+        }
+      }
+    }
+    this.reviewOnlyUnread = unread;
+    if (this.autoAsked.size > 500) for (const k of [...this.autoAsked.keys()].slice(0, this.autoAsked.size - 500)) this.autoAsked.delete(k);
+  }
+
   async poll(): Promise<void> {
     if (this.polling) return;
     this.polling = true;
@@ -321,6 +395,8 @@ export class MergeDesk {
           }
         }
       }
+      // Skipped, not awaited, when off: an extra tick here would change when the desk's own queue jobs finish relative to poll().
+      if (this.deps.reviewOnly) await this.autoQueueReviewOnly().catch((err) => this.deps.log.warn(`merge desk: review-only auto-queue failed: ${String(err).slice(0, 200)}`));
       const o = this.deps.store.ledgerOpen().length === 0 ? null : await this.checkLedgerOutcomes().catch((err) => {
         errors.push(`ledger outcomes: ${String(err)}`);
         return null;
@@ -641,7 +717,7 @@ export class MergeDesk {
   private async merge(repo: string, f: Facts, sha: string, how: string, by: 'codex' | 'qwen' | 'ci' | 'claude' = 'codex'): Promise<{ ok: boolean; message: string }> {
     const { github, store } = this.deps;
     const n = f.pull.number;
-    const evidence = `tier ${f.classification.tier}; ${by === 'codex' ? `Codex ${f.codex.find((r) => r.commitId === sha)?.verdict ?? 'unknown'}` : by === 'claude' ? `Claude review: No blocking findings (${f.claude?.find((r) => sha.toLowerCase().startsWith(r.sha))?.url ?? 'link unknown'})` : by === 'qwen' ? 'Codex out, Qwen VERDICT: CLEAN' : 'Codex out, CI only (tier 0)'} at ${short(sha)}; ${f.checks.passed}/${f.checks.total} checks passed${gateNote(f)}; 0 open threads`;
+    const evidence = `tier ${f.classification.tier}; review type ${reviewTypeLabel(f.classification.tier, by)}; ${by === 'codex' ? `Codex ${f.codex.find((r) => r.commitId === sha)?.verdict ?? 'unknown'}` : by === 'claude' ? `Claude review: No blocking findings (${f.claude?.find((r) => sha.toLowerCase().startsWith(r.sha))?.url ?? 'link unknown'})` : by === 'qwen' ? 'Codex out, Qwen VERDICT: CLEAN' : 'Codex out, CI only (tier 0)'} at ${short(sha)}; ${f.checks.passed}/${f.checks.total} checks passed${gateNote(f)}; 0 open threads`;
     // The approval satisfies a required review where one exists, and records the evidence
     // where none does.
     const fail = async (why: string) => {

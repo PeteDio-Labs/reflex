@@ -10,6 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { gatewayFromEnv } from '../clients/llmGateway.js';
+import { doorFromEnv } from './tools/labModels.js';
 import { parseAgents } from './access.js';
 import { parseToolkits } from './toolkits.js';
 
@@ -27,6 +28,10 @@ const EnvSchema = z.object({
   // The model gateway (PET-964). Both set routes every model call through it; either unset keeps Ollama direct.
   LAB_LLM_GATEWAY_URL: z.string().url().optional(),
   LAB_LLM_GATEWAY_TOKEN: z.string().optional(),
+  // The gateway's embedding and Whisper doors (PET-1077): a per-caller bearer from its LLM_DOOR_TOKENS. Unset leaves embed and transcribe out.
+  LAB_LLM_DOOR_TOKEN: z.string().optional(),
+  // Callers that send a thalamus job class (PET-1074): comma-separated names, or `all`. Unset sends none.
+  LAB_LLM_GATEWAY_JOBS: z.string().optional(),
   LAB_MODEL: z.string().min(1).optional(),
   LAB_PVE_URL: z.string().regex(/^https:\/\//, 'must be https://'),
   LAB_PVE_TOKEN_ID: z.string().regex(/^[^@\s]+@[^!\s]+![^\s=]+$/, 'must look like user@realm!name'),
@@ -86,6 +91,8 @@ const EnvSchema = z.object({
   LAB_ALERT_LOG_PATH: z.string().min(1).optional(),
   // query_logs and trace_request (the lab MCP only): Loki on metrics-240, read-only. Offered when set.
   LAB_LOKI_URL: z.string().url().optional(),
+  // query_metrics (the lab MCP only): Prometheus on metrics-240, read-only, named queries only (PET-991). Offered when set.
+  LAB_PROMETHEUS_URL: z.string().url().optional(),
   // The overnight log digest (PET-1151). Off until Claude has reviewed Qwen's reading of real samples.
   LAB_LOG_DIGEST: z.enum(['off', 'on']).default('off'),
   LAB_LOG_DIGEST_AT: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be HH:MM in UTC').default('08:30'),
@@ -126,6 +133,8 @@ export interface LabConfig {
   ollama: { url: string; numCtx: number };
   /** petedio-llm, when both its URL and token are set. Null keeps Ollama direct. */
   llmGateway: { url: string; token: string } | null;
+  /** null until LAB_LLM_DOOR_TOKEN is set; the URL is the gateway's. */
+  llmDoor: { url: string; token: string } | null;
   /** The nightly Hippocampus tidy; null leaves it off. */
   hippocampusTidy: { baseUrl: string; tidyToken: string; at: string } | null;
   logDigest: { mode: 'off' | 'on'; at: string };
@@ -153,6 +162,8 @@ export interface LabConfig {
   alertLogPath: string | null;
   /** null while no URL is set: the MCP then offers no log tools. */
   loki: { baseUrl: string } | null;
+  /** null while no URL is set: the MCP then offers no query_metrics. */
+  prometheus: { baseUrl: string } | null;
   /** The toolkits the media assistant offers (LAB_MEDIA_TOOLKITS). Every kit when unset. */
   mediaToolkits: string[];
   /** LAB_MACHINE: off, shadow or on. */
@@ -235,7 +246,8 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
     askToken: e.LAB_ASK_TOKEN,
     model: e.LAB_MODEL ?? 'qwen3:8b',
     ollama: { url: e.LAB_OLLAMA_URL.replace(/\/$/, ''), numCtx: e.LAB_OLLAMA_NUM_CTX },
-    llmGateway: gatewayFromEnv(e.LAB_LLM_GATEWAY_URL, e.LAB_LLM_GATEWAY_TOKEN),
+    llmGateway: gatewayFromEnv(e.LAB_LLM_GATEWAY_URL, e.LAB_LLM_GATEWAY_TOKEN, e.LAB_LLM_GATEWAY_JOBS),
+    llmDoor: doorFromEnv(e.LAB_LLM_GATEWAY_URL, e.LAB_LLM_DOOR_TOKEN),
     proxmox: { baseUrl: e.LAB_PVE_URL, tokenId: e.LAB_PVE_TOKEN_ID, tokenSecret: e.LAB_PVE_TOKEN_SECRET, caPem },
     kuma: { baseUrl: e.LAB_KUMA_URL, slug: e.LAB_KUMA_SLUG },
     clones: { vault: e.LAB_VAULT_CLONE, iac: e.LAB_IAC_CLONE, mediaIac: e.LAB_MEDIA_IAC_CLONE },
@@ -260,6 +272,7 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
     alertLogPath: e.LAB_ALERT_LOG_PATH ?? null,
     logDigest: { mode: e.LAB_LOG_DIGEST, at: e.LAB_LOG_DIGEST_AT },
     loki: e.LAB_LOKI_URL ? { baseUrl: e.LAB_LOKI_URL.replace(/\/$/, '') } : null,
+    prometheus: e.LAB_PROMETHEUS_URL ? { baseUrl: e.LAB_PROMETHEUS_URL.replace(/\/$/, '') } : null,
     mediaToolkits: parseToolkits(e.LAB_MEDIA_TOOLKITS),
     machine: e.LAB_MACHINE,
     skillAlert: e.LAB_SKILL_ALERT,

@@ -27,3 +27,4 @@ each subsystem; this file holds only the rules. The repo is `pete-bot`, not `pet
   only. A thread queues a Plane change in `petedio-pm/queue/pending/`.
 - **Merges follow the gate** in the vault's working agreement, section 5. A thread opens a PR
   and follows the workspace `full-send` skill. Write prose in Google developer documentation style.
+- **The dashboard is frozen** (`PET-1090`, Pedro 2026-12-22). Add no feature to `dashboard/`. Fix a broken build, a failed accessibility check or a security finding. Put a lab view you want on a widget (`get_glance`) or a Discord tap instead.

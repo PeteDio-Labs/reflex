@@ -16,7 +16,7 @@ import { buildLabTools, toolDefinitions } from './index.js';
 import { kumaStatusTool } from './kuma.js';
 import { labOverviewTool } from './overview.js';
 import { PlaneClient, planeItemTool, planeProjectsTool } from './plane.js';
-import { ProxmoxClient, pveBackupJobsTool, pveGuestsTool, pveGuestTool } from './proxmox.js';
+import { ProxmoxClient, pveBackupJobsTool, pveNodeNetworkTool, pveGuestsTool, pveGuestTool } from './proxmox.js';
 import { makeTestRepo, type TestRepo } from './testGit.js';
 import { callTool, capText, inputJsonSchema, LabToolError, type LabTool, type ToolResult } from './types.js';
 
@@ -598,7 +598,7 @@ describe('buildLabTools', () => {
     });
     const defs = toolDefinitions(tools);
     expect(defs.map((d) => d.name)).toEqual([
-      'get_overview', 'find_host', 'get_host_note', 'list_guests', 'get_guest', 'list_backup_jobs', 'check_monitors', 'get_git_history', 'check_merge_desk', 'check_services', 'check_secrets',
+      'get_overview', 'find_host', 'get_host_note', 'list_guests', 'get_guest', 'list_backup_jobs', 'get_node_network', 'check_monitors', 'get_git_history', 'check_merge_desk', 'check_services', 'check_secrets',
     ]);
     // get_plane_item and list_plane_projects join only when a Plane token is configured.
     const withPlane = buildLabTools({
@@ -689,6 +689,22 @@ describe('get_overview', () => {
     expect(data(await callTool(tool(never), {})).data.attention).toContain('desk has not polled in the last hour (last poll never)');
   });
 
+  it('says Codex is out of quota, and keeps unknown as unknown', async () => {
+    const blocked = healthy();
+    blocked[2] = stub('check_merge_desk', () => ({
+      source: 's',
+      data: { desk: { mode: 'live', lastPollAt: '2026-11-05T01:00:00Z', lastPollError: null, codex: { state: 'blocked', at: '2026-11-05T00:30:00Z', blockedBy: '5-hour', limits: ['5-hour: 100.0% used, limit 95.0%, resets Nov 5 4:58 PM ET (over)'] } } },
+    }));
+    const out = data(await callTool(tool(blocked), {}));
+    expect(out.data.attention).toContain('Codex is out of quota (blocked by 5-hour) since 2026-11-05T00:30:00Z: 5-hour: 100.0% used, limit 95.0%, resets Nov 5 4:58 PM ET (over)');
+    const sections = out.data.sections as { desk: { codex: { state: string } } };
+    expect(sections.desk.codex.state).toBe('blocked');
+    // A desk that reports nothing about Codex reads as unknown, never as ok, and adds nothing to attention.
+    const plain = data(await callTool(tool(healthy()), {}));
+    expect((plain.data.sections as { desk: { codex: { state: string } } }).desk.codex.state).toBe('unknown');
+    expect(plain.data.attention).toEqual(['monitor qbit is down', 'guest 249 forgejo is stopped']);
+  });
+
   it('flags a desk poll error and an inactive unit', async () => {
     const list = healthy();
     list[2] = stub('check_merge_desk', () => ({ source: 's', data: { desk: { mode: 'live', lastPollAt: null, lastPollError: 'GitHub 502' } } }));
@@ -744,5 +760,24 @@ describe('list_backup_jobs', () => {
     expect(error(await callTool(pveBackupJobsTool(new ProxmoxClient({ ...cfg, fetch: stubFetch(empty) })), {}))).toContain('0 vzdump tasks');
     const none = stubFetch({ '/cluster/backup': json('{"data":[]}') });
     expect(error(await callTool(pveBackupJobsTool(new ProxmoxClient({ ...cfg, fetch: none })), {}))).toContain('lists 0 jobs');
+  });
+});
+
+describe('get_node_network', () => {
+  const cfg = { baseUrl: 'https://192.168.50.10:8006', tokenId: 'lab-agent@pve!audit', tokenSecret: 's3cret', caPem: CA };
+  const rows = '{"data":[{"iface":"vmbr0","type":"bridge","active":1,"autostart":1,"cidr":"192.168.50.10/24","gateway":"192.168.50.1","bridge_ports":"eno1"},{"iface":"vmbr1","type":"bridge","active":0}]}';
+  it('lists interfaces with the bridge ports and counts what it read', async () => {
+    const t = pveNodeNetworkTool(new ProxmoxClient({ ...cfg, fetch: stubFetch({ '/nodes/pve03/network': json(rows) }) }));
+    const out = data(await callTool(t, { node: 'pve03' }));
+    expect(out.source).toContain('2 interfaces (1 active)');
+    expect((out.data.interfaces as Array<{ iface: string; gateway: string; bridgePorts: string }>)[0]).toMatchObject({ iface: 'vmbr0', gateway: '192.168.50.1', bridgePorts: 'eno1' });
+  });
+  it('errors on an empty list and refuses a node name with a path in it', async () => {
+    const empty = pveNodeNetworkTool(new ProxmoxClient({ ...cfg, fetch: stubFetch({ '/nodes/pve03/network': json('{"data":[]}') }) }));
+    expect(error(await callTool(empty, { node: 'pve03' }))).toContain('0 interfaces');
+    const seen: Array<{ url: string }> = [];
+    const guarded = pveNodeNetworkTool(new ProxmoxClient({ ...cfg, fetch: stubFetch({}, seen) }));
+    expect(error(await callTool(guarded, { node: '../cluster' }))).toBeTruthy();
+    expect(seen).toHaveLength(0); // refused before any request left
   });
 });

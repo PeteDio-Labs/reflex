@@ -1,6 +1,6 @@
 import { describe, expect, it, mock } from 'bun:test';
 import { withRequestId } from '../utils/requestId.js';
-import { GatewayUnreachable, gatewayChat, gatewayFromEnv } from './llmGateway.js';
+import { GatewayUnreachable, gatewayAsk, gatewayChat, gatewayFromEnv } from './llmGateway.js';
 
 const S = { url: 'http://127.0.0.1:3100', token: 't'.repeat(40) };
 const reply = (b: unknown, status = 200) => new Response(typeof b === 'string' ? b : JSON.stringify(b), { status });
@@ -11,6 +11,41 @@ describe('gatewayFromEnv', () => {
     expect(gatewayFromEnv('http://x:3100', '')).toBeNull();
     expect(gatewayFromEnv('nope', 'tok')).toBeNull();
     expect(gatewayFromEnv('http://x:3100/', ' tok ')).toEqual({ url: 'http://x:3100', token: 'tok' });
+  });
+});
+
+describe('job classes (PET-1074)', () => {
+  it('reads the switch: names, all, or nothing', () => {
+    expect(gatewayFromEnv('http://x:3100', 't')?.jobs).toBeUndefined();
+    expect(gatewayFromEnv('http://x:3100', 't', ' kuma-triage , lab-agent ')?.jobs).toEqual(new Set(['kuma-triage', 'lab-agent']));
+    expect(gatewayFromEnv('http://x:3100', 't', 'all')?.jobs).toBe('all');
+  });
+  const sent = async (jobs: string | undefined, caller: string) => {
+    const f = mock(async () => reply({ ok: true, text: 'hi', toolCalls: [], tokensIn: 1, tokensOut: 1 }));
+    await gatewayChat(gatewayFromEnv('http://x:3100', 't', jobs)!, { caller, job: 'cortex/fast', idempotent: true, messages: [] }, 1000, undefined, f as unknown as typeof fetch);
+    return JSON.parse(String(((f.mock.calls[0] as unknown as [string, RequestInit])[1]).body)) as Record<string, unknown>;
+  };
+  it('sends the class only for a caller the switch names', async () => {
+    expect(await sent('kuma-triage', 'kuma-triage')).toMatchObject({ job: 'cortex/fast', idempotent: true });
+    const off = await sent('kuma-triage', 'lab-agent');
+    expect(off.job).toBeUndefined();
+    expect(off.idempotent).toBeUndefined();
+    expect((await sent(undefined, 'kuma-triage')).job).toBeUndefined();
+    expect((await sent('all', 'lab-agent')).job).toBe('cortex/fast');
+  });
+  it('retries once without the job fields when an older gateway refuses them', async () => {
+    const f = mock(async (_u: unknown, init: RequestInit) => (JSON.parse(String(init.body)).job ? reply({ error: 'unknown field: job' }, 400) : reply({ ok: true, text: 'hi', toolCalls: [], tokensIn: 1, tokensOut: 1 })));
+    const r = await gatewayChat(gatewayFromEnv('http://x:3100', 't', 'all')!, { caller: 'c', job: 'cortex/fast', idempotent: true, messages: [] }, 1000, undefined, f as unknown as typeof fetch);
+    expect(r.message.content).toBe('hi');
+    expect(f.mock.calls).toHaveLength(2);
+    const g = mock(async () => reply({ error: 'unknown field: lane' }, 400));
+    await expect(gatewayChat(gatewayFromEnv('http://x:3100', 't', 'all')!, { caller: 'c', job: 'cortex/fast', messages: [] }, 1000, undefined, g as unknown as typeof fetch)).rejects.toThrow('HTTP 400');
+    expect(g.mock.calls).toHaveLength(1);
+  });
+  it('applies the same switch to /v1/ask', async () => {
+    const f = mock(async () => reply({ ok: true, text: 'x' }));
+    await gatewayAsk(gatewayFromEnv('http://x:3100', 't', 'log-digest')!, { caller: 'log-digest', provider: 'ollama', prompt: 'p', job: 'cortex/think' }, 1000, f as unknown as typeof fetch);
+    expect(JSON.parse(String(((f.mock.calls[0] as unknown as [string, RequestInit])[1]).body)).job).toBe('cortex/think');
   });
 });
 
@@ -31,16 +66,6 @@ describe('gatewayChat', () => {
     expect((init.headers as Record<string, string>)['X-Request-ID']).toBe('scoped-req-1');
     // The audit id is a per-call key (the gateway hashes caller + requestId), so it stays unique.
     expect(JSON.parse(String(init.body)).requestId).toMatch(/^[0-9a-f-]{36}$/);
-  });
-  it('sends the scoped request id as x-trace-id, so Thalamus records one ID from the voice job to the answer', async () => {
-    const f = mock(async () => reply({ ok: true, text: 'hi', toolCalls: [], doneReason: 'stop', tokensIn: 1, tokensOut: 1 }));
-    await withRequestId('voice-job-9', () => gatewayChat(S, { caller: 'c', messages: [] }, 1000, undefined, f as unknown as typeof fetch));
-    await gatewayChat(S, { caller: 'c', messages: [] }, 1000, undefined, f as unknown as typeof fetch);
-    await withRequestId('-bad-leading-dash', () => gatewayChat(S, { caller: 'c', messages: [] }, 1000, undefined, f as unknown as typeof fetch));
-    const h = (i: number) => ((f.mock.calls[i] as unknown as [string, RequestInit])[1].headers as Record<string, string>)['x-trace-id'];
-    expect(h(0)).toBe('voice-job-9');
-    expect(h(1)).toBeUndefined();
-    expect(h(2)).toBeUndefined();
   });
   it('makes a header id when no request is in scope', async () => {
     const f = mock(async () => reply({ ok: true, text: 'hi', toolCalls: [], doneReason: 'stop', tokensIn: 1, tokensOut: 1 }));

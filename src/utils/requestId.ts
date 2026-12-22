@@ -46,6 +46,15 @@ export function outboundRequestIdHeaders(): Record<string, string> {
   return { 'X-Request-ID': currentRequestId() ?? newRequestId() };
 }
 
+/**
+ * Headers for a call to Thalamus: the request ID goes out as X-Request-ID and as x-trace-id (PET-1081), so the
+ * gateway's audit record carries the same ID that Reflex logged and trace_request finds both in one query.
+ */
+export function gatewayTraceHeaders(): Record<string, string> {
+  const id = currentRequestId() ?? newRequestId();
+  return { 'X-Request-ID': id, 'x-trace-id': id };
+}
+
 /** Express middleware: accept or make an ID, echo it on the response, and scope it. */
 export function requestIdMiddleware(req: Request, res: Response, next: NextFunction): void {
   const id = acceptRequestId(req.header(REQUEST_ID_HEADER));

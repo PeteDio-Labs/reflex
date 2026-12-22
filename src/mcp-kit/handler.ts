@@ -52,6 +52,39 @@ export function normalizePeer(address: string | undefined): string {
   return (address ?? '').replace(/^::ffff:/, '');
 }
 
+/**
+ * Every tool answers the same envelope (PET-1089), so one output schema covers all of them and a Code Mode script can read
+ * `result.data` without guessing. `data` stays untyped on purpose: each tool shapes its own, and a cut answer turns it into a string.
+ */
+export const OUTPUT_SCHEMA = {
+  type: 'object',
+  properties: {
+    source: { type: 'string', description: 'What the tool read and how much.' },
+    data: { description: "The tool's answer. A string when the answer was cut to fit the size cap." },
+    truncated: { type: 'boolean', description: 'True when data was cut; note says by how much.' },
+    note: { type: 'string' },
+  },
+  required: ['source', 'data'],
+  additionalProperties: false,
+} as const;
+
+/**
+ * The envelope as an object. A tool with an outputSchema must return conforming structuredContent on every success, so an
+ * answer that is not a clean envelope (a hard cut, a redaction that broke the JSON, a missing `data`) is wrapped, never dropped.
+ */
+export function structuredFrom(text: string, tool: string, truncated: boolean): Record<string, unknown> {
+  try {
+    const v = JSON.parse(text) as unknown;
+    if (v && typeof v === 'object' && !Array.isArray(v) && typeof (v as { source?: unknown }).source === 'string') {
+      const o = v as Record<string, unknown>;
+      return 'data' in o ? o : { ...o, data: null };
+    }
+  } catch {
+    // Not JSON: wrapped below.
+  }
+  return { source: `${tool}: the answer was cut or changed so it is no longer a JSON envelope`, truncated: true, note: truncated ? 'cut to fit the size cap' : 'redacted', data: text };
+}
+
 export function createMcpHandler(deps: McpDeps): (req: Request, peer: string | undefined) => Promise<Response> {
   const log = deps.log ?? (() => {});
   const tiers = deps.exposeTiers ?? ['read'];
@@ -63,6 +96,7 @@ export function createMcpHandler(deps: McpDeps): (req: Request, peer: string | u
     name: t.name,
     description: t.description,
     inputSchema: inputJsonSchema(t.input),
+    outputSchema: OUTPUT_SCHEMA,
     annotations: { readOnlyHint: t.tier === 'read', destructiveHint: false, openWorldHint: false },
   }));
 
@@ -138,7 +172,8 @@ export function createMcpHandler(deps: McpDeps): (req: Request, peer: string | u
           ms: Date.now() - started,
           ...(result.ok ? {} : { error: body.text }),
         });
-        return rpc(id, { content: [{ type: 'text', text: body.text }], isError: !result.ok });
+        const structured = result.ok ? structuredFrom(body.text, tool.name, result.truncated) : undefined;
+        return rpc(id, { content: [{ type: 'text', text: body.text }], ...(structured ? { structuredContent: structured } : {}), isError: !result.ok });
       }
       default:
         return rpcError(id, -32601, `method not found: ${msg.method}`);

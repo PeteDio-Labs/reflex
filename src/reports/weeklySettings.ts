@@ -21,6 +21,7 @@ export interface WeeklyEnv {
   /** The model gateway (PET-964). Both set sends the weekly summary through it. */
   LLM_GATEWAY_URL?: string;
   LLM_GATEWAY_TOKEN?: string;
+  LLM_GATEWAY_JOBS?: string;
 }
 
 export interface WeeklySettings {
