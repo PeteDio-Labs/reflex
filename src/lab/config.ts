@@ -10,6 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { gatewayFromEnv } from '../clients/llmGateway.js';
+import { doorFromEnv } from './tools/labModels.js';
 import { parseAgents } from './access.js';
 import { parseToolkits } from './toolkits.js';
 
@@ -27,6 +28,8 @@ const EnvSchema = z.object({
   // The model gateway (PET-964). Both set routes every model call through it; either unset keeps Ollama direct.
   LAB_LLM_GATEWAY_URL: z.string().url().optional(),
   LAB_LLM_GATEWAY_TOKEN: z.string().optional(),
+  // The gateway's embedding and Whisper doors (PET-1077): a per-caller bearer from its LLM_DOOR_TOKENS. Unset leaves embed and transcribe out.
+  LAB_LLM_DOOR_TOKEN: z.string().optional(),
   // Callers that send a thalamus job class (PET-1074): comma-separated names, or `all`. Unset sends none.
   LAB_LLM_GATEWAY_JOBS: z.string().optional(),
   LAB_MODEL: z.string().min(1).optional(),
@@ -128,6 +131,8 @@ export interface LabConfig {
   ollama: { url: string; numCtx: number };
   /** petedio-llm, when both its URL and token are set. Null keeps Ollama direct. */
   llmGateway: { url: string; token: string } | null;
+  /** null until LAB_LLM_DOOR_TOKEN is set; the URL is the gateway's. */
+  llmDoor: { url: string; token: string } | null;
   /** The nightly Hippocampus tidy; null leaves it off. */
   hippocampusTidy: { baseUrl: string; tidyToken: string; at: string } | null;
   logDigest: { mode: 'off' | 'on'; at: string };
@@ -238,6 +243,7 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
     model: e.LAB_MODEL ?? 'qwen3:8b',
     ollama: { url: e.LAB_OLLAMA_URL.replace(/\/$/, ''), numCtx: e.LAB_OLLAMA_NUM_CTX },
     llmGateway: gatewayFromEnv(e.LAB_LLM_GATEWAY_URL, e.LAB_LLM_GATEWAY_TOKEN, e.LAB_LLM_GATEWAY_JOBS),
+    llmDoor: doorFromEnv(e.LAB_LLM_GATEWAY_URL, e.LAB_LLM_DOOR_TOKEN),
     proxmox: { baseUrl: e.LAB_PVE_URL, tokenId: e.LAB_PVE_TOKEN_ID, tokenSecret: e.LAB_PVE_TOKEN_SECRET, caPem },
     kuma: { baseUrl: e.LAB_KUMA_URL, slug: e.LAB_KUMA_SLUG },
     clones: { vault: e.LAB_VAULT_CLONE, iac: e.LAB_IAC_CLONE, mediaIac: e.LAB_MEDIA_IAC_CLONE },
