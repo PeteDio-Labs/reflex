@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { buildPrompt, combineVerdicts, parseDiff, splitDiff } from './split.js';
+import { SKILL_SYSTEM, buildPrompt, combineVerdicts, parseDiff, splitDiff } from './split.js';
 import { SYSTEM } from '../desk/qwen.js';
 
 const hunk = (n: number, body = 'x'.repeat(40)) => `@@ -${n},1 +${n},1 @@\n-old${n}\n+${body}`;
@@ -56,6 +56,18 @@ describe('splitDiff', () => {
     expect(p.system).toBe(SYSTEM);
     expect(p.prompt).toContain('part 2 of 2');
     expect(p.prompt).toContain('a.ts, b.ts');
+  });
+});
+
+describe('skill arm', () => {
+  test('swaps only the system prompt and keeps the desk verdict line', () => {
+    const c = splitDiff(file('a.ts', [hunk(1)]), 5000)[0]!;
+    const d = buildPrompt('t', c, ['a.ts']);
+    const k = buildPrompt('t', c, ['a.ts'], 'skill');
+    expect(k.prompt).toBe(d.prompt);
+    expect(k.system).toBe(SKILL_SYSTEM);
+    expect(k.system).toContain('VERDICT: BLOCK');
+    expect(k.system).toContain('VERDICT: CLEAN');
   });
 });
 

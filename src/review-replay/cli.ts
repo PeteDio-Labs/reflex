@@ -1,12 +1,12 @@
 /**
- * Writes the replay prompts for a list of cases, or runs them (`run outdir`). Usage: bun src/review-replay/cli.ts cases.json outdir [maxChars]
+ * Writes the replay prompts for a list of cases, or runs them (`run outdir`). Usage: bun src/review-replay/cli.ts cases.json outdir [maxChars] [desk|skill]
  * cases.json: [{ "id": "iac957-9a8aa4a", "title": "...", "diff": "path/to/file.diff" }]
  * Output: outdir/<id>.json holding { id, title, prompts: [{ system, prompt }] }. Diff and title only.
  */
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { gatewayFromEnv } from '../clients/llmGateway.js';
 import { runCase } from './run.js';
-import { buildPrompt, parseDiff, splitDiff, type ReplayPrompt } from './split.js';
+import { buildPrompt, parseDiff, splitDiff, type Arm, type ReplayPrompt } from './split.js';
 
 if (process.argv[2] === 'run') {
   // bun src/review-replay/cli.ts run outdir   (needs LLM_GATEWAY_URL and LLM_GATEWAY_TOKEN)
@@ -35,7 +35,12 @@ if (process.argv[2] === 'run') {
   process.exit(names.length === 0 || failed || tally.unreadable ? 1 : 0);
 }
 
-const [casesPath, outDir, max = '9000'] = process.argv.slice(2);
+const [casesPath, outDir, max = '9000', armArg = 'desk'] = process.argv.slice(2);
+if (armArg !== 'desk' && armArg !== 'skill') {
+  console.error('arm must be desk or skill');
+  process.exit(2);
+}
+const arm: Arm = armArg;
 if (!casesPath || !outDir) {
   console.error('usage: cli.ts cases.json outdir [maxChars]');
   process.exit(2);
@@ -47,7 +52,7 @@ for (const c of cases) {
   const diff = readFileSync(c.diff, 'utf8');
   const files = parseDiff(diff).map((f) => f.path);
   const chunks = splitDiff(diff, Number(max));
-  const prompts = chunks.map((k) => buildPrompt(c.title, k, files));
+  const prompts = chunks.map((k) => buildPrompt(c.title, k, files, arm));
   writeFileSync(`${outDir}/${c.id}.json`, JSON.stringify({ id: c.id, title: c.title, prompts }));
   calls += prompts.length;
   console.log(`${c.id}: ${files.length} files, ${diff.length} chars, ${prompts.length} prompts, longest ${Math.max(...prompts.map((p) => p.prompt.length))}`);
