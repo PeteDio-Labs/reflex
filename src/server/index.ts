@@ -25,6 +25,7 @@ import type { Client } from 'discord.js';
 import { config } from '../config.js';
 import { logger, requestIdMiddleware } from '../utils/index.js';
 import { createAlertHandler } from './routes/alert.js';
+import { startReconcile } from './reconcile.js';
 import { recentChanges } from '../changes/recent.js';
 import { triagerFromEnv } from './triage.js';
 import { createNotifyHandler } from './routes/notify.js';
@@ -38,6 +39,7 @@ import { reportsHealth, weeklyHealth } from '../reports/index.js';
 import { asyncHandler } from './asyncHandler.js';
 
 let server: Server | null = null;
+let stopReconcile: (() => void) | null = null;
 
 /** REPORTS_DM=on keeps every report in the DMs, drift included. */
 function reportsDmOn(): boolean {
@@ -121,6 +123,26 @@ export async function startHttpServer(client: Client): Promise<Server> {
   return new Promise((resolve, reject) => {
     const httpServer = app.listen(config.httpServer.port, () => {
       server = httpServer;
+      // PET-1068: Kuma never resends a DOWN, so replay the ones that arrived while this process was down.
+      if (config.alerts.reconcileKumaUrl && config.httpServer.alertToken) {
+        const url = `http://127.0.0.1:${config.httpServer.port}/v1/alert`;
+        stopReconcile = startReconcile(
+          { baseUrl: config.alerts.reconcileKumaUrl, slug: config.alerts.reconcileKumaSlug },
+          {
+            intervalMs: config.alerts.reconcileMs,
+            ready: () => client.isReady?.() !== false,
+            post: async (body) => {
+              const res = await fetch(url, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', authorization: `Bearer ${config.httpServer.alertToken}` },
+                body: JSON.stringify(body),
+                signal: AbortSignal.timeout(15_000),
+              });
+              if (!res.ok) throw new Error(`/v1/alert answered HTTP ${res.status}`);
+            },
+          },
+        );
+      }
       resolve(httpServer);
     });
     httpServer.on('error', reject);
@@ -128,6 +150,8 @@ export async function startHttpServer(client: Client): Promise<Server> {
 }
 
 export async function stopHttpServer(): Promise<void> {
+  stopReconcile?.();
+  stopReconcile = null;
   if (!server) return;
   return new Promise((resolve, reject) => {
     server!.close((err) => {

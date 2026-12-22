@@ -489,6 +489,9 @@ holds an Anthropic key. `LAB_PROVIDER=gateway` is refused at Pulse's startup.
 | `ALERT_MAINTENANCE_WINDOWS` | No | — | Comma-separated `<IANA zone> <HH:MM> <minutes>`, for example `America/New_York 02:45 30`. A DOWN inside one is held. Empty turns the hold off. A malformed value stops the process at start |
 | `ALERT_MAINTENANCE_DEADLINE_MS` | No | `300000` | Whole milliseconds, 1 to 24 days; empty uses the default. The deadline for a held DOWN until a monitor has 5 recoveries on record. After that: mean plus one SD, rounded up to a 20 s heartbeat, plus one heartbeat |
 | `ALERT_BASELINE_PATH` | No | — | Where recovery times persist. Empty keeps them in memory |
+| `ALERT_RECONCILE_KUMA_URL` | No | — | Kuma base URL, for example `http://192.168.50.4:3001`. When set, a sweep replays a DOWN that arrived while pete-bot was down (`PET-1068`), because Kuma never resends one. Empty turns it off |
+| `ALERT_RECONCILE_KUMA_SLUG` | No | `fault-study` | The status page the sweep reads. It sees only the monitors on that page |
+| `ALERT_RECONCILE_MS` | No | `300000` | Sweep interval in milliseconds; the first sweep runs 15 s after start |
 | `ALERT_BEARER_TOKEN` | No | — | Bearer token for `/v1/alert`, which Uptime Kuma sends. Empty refuses every alert |
 | `NOTIFY_BEARER_TOKEN` | No | — | Bearer token for `/v1/notify`, which sessions send. Empty refuses every notify |
 | `DESK_CLAUDE_REVIEWERS` | No | — | Comma-separated GitHub logins whose `Claude review:` line is the required review for tier 0 and 1. Empty keeps the Codex-only gate |
