@@ -469,6 +469,24 @@ jobs:
           elif [ -n "${LLM_GATEWAY_TOKEN:-}" ]; then echo "llm-gateway bearer: kv/services/llm-gateway ask_token (fallback; the key manager path was absent or refused)"
           else echo "llm-gateway bearer: none read from either path, so the play leaves llm-gateway as it finds it or fails if it is installed"; fi
 
+      # The warehouse Kafka login for llm-gateway's call feed (CHG-0013), in its own step: the field is absent
+      # until Pedro runs seed-warehouse-kafka.sh in petedio-iac, and that must not fail the deploy. Absent
+      # leaves the feed off.
+      - name: Vault — the llm-gateway warehouse Kafka password, absent is allowed
+        continue-on-error: true
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github # non-default mount — must be explicit or Vault 403s
+          role: pete-bot-cd
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: false
+          ignoreNotFound: true
+          secrets: |
+            kv/data/services/llm-gateway warehouse_kafka_password | LLM_GATEWAY_KAFKA_PASSWORD
+
       # The gateway's Vault login (llm-gateway#5), in its own step. ignoreNotFound covers a missing path and not a missing
       # field inside a path that exists, so these two fields, absent until Pedro runs seed-llm-gateway-anthropic.sh, must not
       # share a step with ask_token: a refused read here would otherwise export nothing and fail every deploy.
@@ -647,6 +665,7 @@ jobs:
               "llm_gateway_coder_tokens":    ("qwen-code=" + os.environ.get("LLM_GATEWAY_CODER_TOKEN", "")) if os.environ.get("LLM_GATEWAY_CODER_TOKEN") and (os.environ.get("LLM_GATEWAY_SHARED_TOKEN") or os.environ.get("LLM_GATEWAY_TOKEN")) else "",
               # The lab MCP's own door bearer. It must also be mcp-lab in door_tokens, which the seed script keeps in step.
               "lab_agent_llm_door_token":    os.environ.get("LLM_GATEWAY_MCP_LAB_TOKEN", "") if (os.environ.get("LLM_GATEWAY_SHARED_TOKEN") or os.environ.get("LLM_GATEWAY_TOKEN")) else "",
+              "llm_gateway_kafka_password":   os.environ.get("LLM_GATEWAY_KAFKA_PASSWORD", "") if os.environ.get("LLM_GATEWAY_TOKEN") or os.environ.get("LLM_GATEWAY_SHARED_TOKEN") else "",
               "llm_gateway_vault_role_id":   os.environ.get("LLM_GATEWAY_VAULT_ROLE_ID", ""),
               "llm_gateway_vault_secret_id": os.environ.get("LLM_GATEWAY_VAULT_SECRET_ID", ""),
               "ansible_ssh_private_key_file": "/key",
