@@ -1,0 +1,72 @@
+[
+ {
+  "id": "ws265-907a97a",
+  "repo": "petedio-workspace",
+  "pr": 265,
+  "head": "907a97aa8484",
+  "title": "Split the automata hunt across GPUs by rule id (PET-1190)"
+ },
+ {
+  "id": "ws265-70d6fb5",
+  "repo": "petedio-workspace",
+  "pr": 265,
+  "head": "70d6fb526736",
+  "title": "Split the automata hunt across GPUs by rule id (PET-1190)"
+ },
+ {
+  "id": "iac955-e04199d",
+  "repo": "petedio-iac",
+  "pr": 955,
+  "head": "e04199d4439e",
+  "title": "PET-1152: Shorten the SSH CA play name under the log masker limit"
+ },
+ {
+  "id": "iac970-c76d2d8",
+  "repo": "petedio-iac",
+  "pr": 970,
+  "head": "c76d2d840bb8",
+  "title": "PET-1027: add a digest tier to the Vault audit watch"
+ },
+ {
+  "id": "iac970-ec1b03d",
+  "repo": "petedio-iac",
+  "pr": 970,
+  "head": "ec1b03d2ed53",
+  "title": "PET-1027: add a digest tier to the Vault audit watch"
+ },
+ {
+  "id": "iac984-7c89af3",
+  "repo": "petedio-iac",
+  "pr": 984,
+  "head": "7c89af32911c",
+  "title": "Add the seed script for the Synapse Discord bot token (PET-1004)"
+ },
+ {
+  "id": "iac984-09c1799",
+  "repo": "petedio-iac",
+  "pr": 984,
+  "head": "09c17991fd92",
+  "title": "Add the seed script for the Synapse Discord bot token (PET-1004)"
+ },
+ {
+  "id": "iac957-0d6a14c",
+  "repo": "petedio-iac",
+  "pr": 957,
+  "head": "0d6a14c",
+  "title": "PET-1168: Scaffold the deploy identity, SSH CA play and allowlist entry with --cd"
+ },
+ {
+  "id": "iac957-9a8aa4a",
+  "repo": "petedio-iac",
+  "pr": 957,
+  "head": "9a8aa4a",
+  "title": "PET-1168: Scaffold the deploy identity, SSH CA play and allowlist entry with --cd"
+ },
+ {
+  "id": "iac957-35755c7",
+  "repo": "petedio-iac",
+  "pr": 957,
+  "head": "35755c7",
+  "title": "PET-1168: Scaffold the deploy identity, SSH CA play and allowlist entry with --cd"
+ }
+]

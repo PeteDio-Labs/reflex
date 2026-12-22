@@ -63,3 +63,14 @@ describe('request id in logs', () => {
     expect(outside).not.toContain('request_id');
   });
 });
+
+describe('gatewayTraceHeaders', () => {
+  test('sends the scoped request ID as both X-Request-ID and x-trace-id', async () => {
+    const { gatewayTraceHeaders, withRequestId } = await import('./requestId.js');
+    const h = withRequestId('abcd1234ef', () => gatewayTraceHeaders());
+    expect(h).toEqual({ 'X-Request-ID': 'abcd1234ef', 'x-trace-id': 'abcd1234ef' });
+    const g = gatewayTraceHeaders();
+    expect(g['x-trace-id']).toBe(g['X-Request-ID']);
+    expect(g['x-trace-id']).toMatch(/^[0-9a-f]{16}$/);
+  });
+});

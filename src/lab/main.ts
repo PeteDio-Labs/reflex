@@ -27,6 +27,7 @@ import { httpProbeTool } from './tools/http.js';
 import { previewChangeTool } from './tools/preview.js';
 import { blocklistViaTracerr, grabReleaseViaTracerr, refreshPlexViaTracerr, replaceMovieViaTracerr, searchMissingViaTracerr, seerrSyncViaTracerr, tracerrTools } from './tools/tracerr.js';
 import { bazarrFindTool, bazarrStatusTool, searchMissing } from './tools/bazarr.js';
+import { queryMetricsTool } from './tools/metrics.js';
 import { countLogsTool, queryLogsTool, traceRequestTool } from './tools/loki.js';
 import { whatChangedTool } from './tools/changes.js';
 import { alertTool, listPostsTool } from './tools/alerts.js';
@@ -34,9 +35,12 @@ import { notifyPedroTool } from './tools/notifyPedro.js';
 import { runHippocampusTidy } from './hippocampusTidy.js';
 import { runLogDigest } from './logDigest.js';
 import { askQwenTool } from './tools/askQwen.js';
+import { cortexStatusTool, embedTool, transcribeTool } from './tools/labModels.js';
+import { askClaudeTool, claudeBatchReadTool, claudeBatchSubmitTool } from './tools/askClaude.js';
 import { catchUpTool, journalAppendTool, journalReadTool, noteReadTool, noteWriteTool, notesListTool } from './tools/hippocampus.js';
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
 import { glanceTool } from './tools/glance.js';
+import { reviewsTool } from './tools/reviews.js';
 import { PlaneClient } from './tools/plane.js';
 import { askDoctorTool } from './tools/doctor.js';
 import { proposeActionTool } from './tools/propose.js';
@@ -341,9 +345,14 @@ if (cfg.mcp) {
   const access = new AccessVerifier({ teamDomain: mcpCfg.teamDomain, aud: mcpCfg.aud, emails: mcpCfg.emails, agents: mcpCfg.agents });
   // The Codex review tools join the MCP only. `tools` also feeds the /lab model loop, which must not be able to start a review.
   const mcpTools = new Map(tools);
-  if (cfg.hippocampus) for (const t of [catchUpTool(cfg.hippocampus), journalReadTool(cfg.hippocampus), journalAppendTool(cfg.hippocampus), notesListTool(cfg.hippocampus), noteReadTool(cfg.hippocampus), noteWriteTool(cfg.hippocampus)]) mcpTools.set(t.name, t);
+  if (cfg.hippocampus) for (const t of [catchUpTool(cfg.hippocampus), journalReadTool(cfg.hippocampus), journalAppendTool(cfg.hippocampus), notesListTool(cfg.hippocampus), noteReadTool(cfg.hippocampus), noteWriteTool(cfg.hippocampus), reviewsTool(cfg.hippocampus)]) mcpTools.set(t.name, t);
   // Qwen for a session with no LAN. Only with the gateway: with none there is no audited path, so the tool is absent.
   if (cfg.llmGateway) mcpTools.set('ask_qwen', askQwenTool(cfg.llmGateway));
+  // PET-1077: the Cortex pool read, and the embedding and Whisper doors. The doors need their own bearer, so they stay out until it is set.
+  if (cfg.llmGateway) mcpTools.set('cortex_status', cortexStatusTool(cfg.llmGateway));
+  if (cfg.llmDoor) for (const t of [embedTool(cfg.llmDoor), transcribeTool(cfg.llmDoor)]) mcpTools.set(t.name, t);
+  // The hosted Claude lanes (CHG-0012), through the same gateway: priced, audited and held to its $50 monthly cap. A gateway with the hosted lanes off answers 4xx and the tool reports it.
+  if (cfg.llmGateway) for (const t of [askClaudeTool(cfg.llmGateway), claudeBatchSubmitTool(cfg.llmGateway), claudeBatchReadTool(cfg.llmGateway)]) mcpTools.set(t.name, t);
   if (cfg.codexReview) for (const t of [queueCodexReviewTool(cfg.codexReview), codexReviewStatusTool(cfg.codexReview)]) mcpTools.set(t.name, t);
   // PET-815: threads and the Mac gate Plex patching on who is watching. This is the one tracerr read the MCP serves; the lab loop keeps its own media tools.
   if (cfg.tracerr) {
@@ -357,6 +366,7 @@ if (cfg.mcp) {
     tracker: { url: cfg.trackerUrl, token: cfg.askToken },
     vault,
     staging: () => stagingState,
+    reviews: cfg.hippocampus ?? null,
     // Its own client, allowed that one project, so the count does not widen what get_plane_item reads.
     jobs: cfg.plane ? { plane: new PlaneClient({ ...cfg.plane, identifiers: [cfg.glanceJobsProject] }), identifier: cfg.glanceJobsProject } : null,
   });
@@ -366,6 +376,7 @@ if (cfg.mcp) {
   const preview = previewChangeTool();
   mcpTools.set(preview.name, preview);
   if (cfg.loki) for (const t of [queryLogsTool(cfg.loki), traceRequestTool(cfg.loki), countLogsTool(cfg.loki), whatChangedTool(cfg.loki)]) mcpTools.set(t.name, t);
+  if (cfg.prometheus) mcpTools.set('query_metrics', queryMetricsTool(cfg.prometheus));
   if (cfg.alertLogPath) {
     mcpTools.set('get_alert', alertTool(cfg.alertLogPath, cfg.loki ?? undefined));
     mcpTools.set('list_posts', listPostsTool(cfg.alertLogPath));

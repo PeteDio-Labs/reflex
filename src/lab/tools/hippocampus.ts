@@ -22,13 +22,14 @@ export interface HippocampusConfig {
   token: string;
   timeoutMs?: number;
   fetch?: typeof fetch;
+  now?: () => number;
 }
 
 export const MAX_ENTRIES = 50;
 export const MAX_ENTRY_CHARS = 1500;
 export const MAX_DIGEST_CHARS = 6000;
 
-interface Entry {
+export interface Entry {
   id: string;
   at: string;
   who: string;
@@ -51,7 +52,7 @@ async function call(cfg: HippocampusConfig, method: 'GET' | 'POST' | 'PUT', path
   return res;
 }
 
-async function readEntries(cfg: HippocampusConfig, limit: number, since?: string): Promise<{ entries: Entry[]; examined: number }> {
+export async function readEntries(cfg: HippocampusConfig, limit: number, since?: string): Promise<{ entries: Entry[]; examined: number }> {
   const q = new URLSearchParams({ limit: String(limit) });
   if (since) q.set('since', since);
   const res = await call(cfg, 'GET', `/v1/journal?${q}`);

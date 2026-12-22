@@ -72,6 +72,8 @@ export interface DeskEnv {
   DESK_NO_CI_REPOS?: string;
   /** Repos a thread may request a Codex second opinion on, with no desk decision or merge there. */
   DESK_REVIEW_ONLY_REPOS?: string;
+  /** `off` stops the desk asking Codex for tier 2 PRs in the review-only repos. Anything else leaves it on. */
+  DESK_AUTO_QUEUE?: string;
   DESK_AUTHORS?: string;
   DESK_CLAUDE_REVIEWERS?: string;
   DESK_APP_ID?: string;
@@ -79,6 +81,11 @@ export interface DeskEnv {
   DESK_APP_KEY_PATH?: string;
   DESK_POLL_MS?: string;
   DESK_STATE_PATH?: string;
+  /** CHG-0024: the Hippocampus URL and token the review ledger writes to. Empty URL turns the ledger off. */
+  DESK_LEDGER_URL?: string;
+  DESK_LEDGER_TOKEN?: string;
+  /** CHG-0024: days of Codex reviews the desk backfills into the ledger at start (default 10, 0 = off, at most 90). A second start writes none of them again. */
+  DESK_LEDGER_BACKFILL_DAYS?: string;
   DESK_CLASSIFIER_REPO?: string;
   DESK_CLASSIFIER_PATH?: string;
   DESK_PYTHON?: string;

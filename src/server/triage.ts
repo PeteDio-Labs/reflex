@@ -127,6 +127,8 @@ export function gatewayTriager(g: GatewaySettings, s: TriageSettings, direct: Tr
         g,
         {
           caller: 'kuma-triage',
+          job: 'cortex/fast',
+          idempotent: true,
           priority: 0,
           format: 'json',
           maxTokens: 300,
@@ -246,7 +248,7 @@ export function triagerFromEnv(env: Record<string, string | undefined> = process
   }
   const settings = { url, model: (env.TRIAGE_MODEL ?? '').trim() || 'qwen3:8b', timeoutMs: clampTimeout(env.TRIAGE_TIMEOUT_MS) };
   const direct = ollamaTriager(settings, fetchImpl);
-  const gateway = gatewayFromEnv(env.LLM_GATEWAY_URL, env.LLM_GATEWAY_TOKEN);
+  const gateway = gatewayFromEnv(env.LLM_GATEWAY_URL, env.LLM_GATEWAY_TOKEN, env.LLM_GATEWAY_JOBS);
   // TRIAGE_HOSTED_FALLBACK=haiku turns the hosted fallback on. Any other value, and a missing gateway, leave it off.
   const hosted: HostedFallback | null = (env.TRIAGE_HOSTED_FALLBACK ?? '').trim().toLowerCase() === 'haiku' ? { provider: 'haiku', timeoutMs: 10_000 } : null;
   const plainTriage = gateway ? gatewayTriager(gateway, settings, direct, fetchImpl, hosted) : direct;

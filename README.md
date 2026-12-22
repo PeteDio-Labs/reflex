@@ -12,7 +12,9 @@ something to tell the owner. It adds no incident state.
 **`POST /v1/post`** is the Discord hub's front door. It takes `from`, `message`, `severity`
 (`page`, `digest`, `info` or `log`) and an optional `key`. It gives every event an `AL-` ID and
 records it in the alert log. Only `page` reaches Discord, and a repeat of the same `key` inside
-six hours is recorded and not posted again. A missing severity is record only. The lab MCP's
+six hours is recorded and not posted again. A missing severity is record only. This door is also the
+reports endpoint (PET-1092): a report may carry up to five `taps`, each `{ "label", "url" }` with an
+`https` URL, which the bot shows as link buttons under the DM. The lab MCP's
 `get_alert` reads one event by ID and `list_posts` lists recent ones, posted or not. Which bot
 posts is the `Poster` in `src/hub/hub.ts`; the default is this process's own bot.
 
@@ -167,7 +169,7 @@ imports it: it runs in its own `lab-agent` process, never beside the desk key.
 | Tool | Reads |
 |---|---|
 | `find_host`, `get_host_note` | host notes and the live inventory table from a read-only `petedio-vault` clone |
-| `list_guests`, `get_guest`, `list_backup_jobs` | the Proxmox API, GET only, with a `PVEAuditor` token and the cluster CA. `list_backup_jobs` reads `cluster/backup` and the newest vzdump task per node (PET-1142) |
+| `list_guests`, `get_guest`, `list_backup_jobs`, `get_node_network` | the Proxmox API, GET only, with a `PVEAuditor` token and the cluster CA. `list_backup_jobs` reads `cluster/backup` and the newest vzdump task per node (PET-1142). `get_node_network` reads one node's `nodes/<node>/network` (PET-931) |
 | `check_monitors` | Uptime Kuma's status-page JSON on Pete-Pi |
 | `get_git_history` | commits in the iac repos by path or message text, with their PET keys |
 
@@ -207,10 +209,14 @@ answers 404, and `lab-agent` starts without the route.
 
 | Tool | Reads |
 |---|---|
+| `query_metrics` | One named, read-only Prometheus query on metrics-240 (`service_probes`, `probes_down`, `targets_up`, `cpu_busy_percent`, `memory_available_percent`, `root_disk_used_percent`), optionally for one `instance`. The caller never writes PromQL, and at most 60 series return. `source` names the query and the series count. Offered when `LAB_PROMETHEUS_URL` is set (PET-991) |
 | `what_changed` | The lab's change feed in Loki (petedio-pm `scripts/change_feed.py`): change opened and closed events and merged PRs, newest first by event time, each with its CHG ID or `solo`. Each change shows whose idea it was (`ideaBy`: pedro or claude). Filters: `change_id`, `repo`, `pet`, `idea_by`. Offered when `LAB_LOKI_URL` is set (PET-1099) |
 | `find_in_library`, `trace_request`, `list_queue`, `list_queue_errors`, `diagnose_dead_download`, `check_vpn`, `check_seerr_drift`, `get_now_playing`, `check_storage_pools`, `check_disk_space`, `check_indexers`, `check_app_versions`, `list_partial_files` | tracerr on 237, `POST /api/tool/<name>`, read-only. An `ok:false` answer reaches the model as a finding |
 | `search_knowledge` | petedio-search, when `LAB_SEARCH_TOKEN` is set |
 | `ask_qwen` | One prompt to Qwen through the llm gateway as caller `mcp-ask-qwen`, provider `ollama` only (no hosted lane). MCP only, and only when the gateway is configured. At most 60 calls an hour and 2 at a time (one per Ollama lane), counted in the process; a prompt over 12,000 characters is refused. Qwen gets no tools, so a session puts everything in the prompt and reviews the answer. |
+| `cortex_status` | The GPU pool behind the llm gateway: mode, coding lease, override and each lane's health, from `GET /v1/cortex` (thalamus 0.1.10). MCP only, with the gateway configured. |
+| `embed` | Up to 16 texts through the gateway's embedding door: vector size, norms, first values and pairwise cosine, not the full vectors. 120 calls an hour. Offered only when `LAB_LLM_DOOR_TOKEN` (a per-caller bearer from the gateway's `LLM_DOOR_TOKENS`) is set. For the lab's knowledge, use `search_knowledge`. |
+| `transcribe` | Speech to text through the gateway's Whisper door. Base64 audio up to 2,000,000 characters (about 1.5 MB). Offered only when `LAB_LLM_DOOR_TOKEN` is set. |
 | `catch_up`, `journal_read`, `journal_append`, `notes_list`, `note_read`, `note_write` | Hippocampus on LXC 253 (CHG-0005), MCP only, when `LAB_HIPPOCAMPUS_TOKEN` is set. Holds the `claude` token only. `catch_up` is the first call of a session; `journal_append` is the one write and the service refuses text that looks like a secret. The nightly tidy (`src/lab/hippocampusTidy.ts`) runs in lab-agent when `LAB_HIPPOCAMPUS_TIDY_TOKEN` and the llm gateway are set: it reads the journal since the last digest over HTTP, asks the gateway as caller `hippocampus-tidy`, and PUTs the digest at `LAB_HIPPOCAMPUS_TIDY_AT` (UTC, default 08:15). Notes live in areas lab, claude and pedro; `pedro` is private to Claude sessions (the service refuses the tidy token). Set `LAB_HIPPOCAMPUS_URL` to change the default `http://192.168.50.253:8530` |
 | _overnight log digest_ | `src/lab/logDigest.ts` (PET-1151, CHG-0004). Off unless `LAB_LOG_DIGEST=on`; runs in lab-agent at `LAB_LOG_DIGEST_AT` (UTC, default 08:30) and needs `LAB_LOKI_URL`, the tidy token and the llm gateway. It reads the last 24 hours of error-level lines from Loki, folds repeats into counted kinds in code, asks the gateway as caller `log-digest` for a reading of at most 90 words, and PUTs the note `proposals/log-digest` on Hippocampus (read it with `note_read area=proposals`). Counts and the failed-service list come from code, never from the model. A reasoning-text or cut-off answer is retried once, then replaced by a line saying there is no reading. It posts nothing to Discord. |
 
@@ -233,7 +239,7 @@ Claude's review is the review of record. A thread that wants Codex as a second o
 `request_codex_review` (repo, PR, optional effort) and then polls `check_codex_review`. Only the lab MCP serves
 these two tools: the `/lab` model loop and the media assistant do not. Pulse holds no key to codex-248. It
 calls `POST|GET /v1/codex-review` on Reflex, which queues through the merge desk's own `CodexQueue`, so the
-gate's one-review-at-a-time lock and repo-name check apply. A request is limited to `DESK_REPOS` plus `DESK_REVIEW_ONLY_REPOS` (repos where a thread may ask for Codex but the desk never decides or merges), to an open PR,
+gate's one-review-at-a-time lock and repo-name check apply. A request is limited to `DESK_REPOS` plus `DESK_REVIEW_ONLY_REPOS` (repos where a thread may ask for Codex but the desk never decides or merges), and each poll the desk also asks Codex on `high` for every tier 2 PR in a `DESK_REVIEW_ONLY_REPOS` repo that has no Codex review of its head (once per head per three hours, at most three per poll, nothing merges; `DESK_AUTO_QUEUE=off` stops it, and a repo the desk's App cannot read is logged and counted in `reviewOnlyUnread`, never as a poll error; `CHG-0024`), to an open PR,
 and to a head with no Codex review yet. A repeat for the same head answers `already-queued`.
 
 The queue call answers at once and the review takes minutes. A quota refusal (`rate_limit_reached` or
@@ -360,6 +366,10 @@ as the nightly run does, and returns the outcome with every finding.
 - **Transport:** Streamable HTTP, stateless. Each POST carries one JSON-RPC request:
   `initialize`, `ping`, `tools/list` or `tools/call`. There is no stream, no session and no
   `ask` tool, because a thread is already a model.
+- **Output envelope (PET-1089):** every tool lists the same `outputSchema`, `{ source, data, truncated?, note? }`, and a
+  successful call returns that envelope as `structuredContent` beside the text. `data` is untyped because each tool shapes
+  its own. Every tool, not only `get_host_note`, is cut to 16 KB: a cut answer keeps a valid envelope, sets `truncated`
+  and turns `data` into a string prefix.
 - **Two checks on every request:** the source address must be the tunnel host, and the
   `Cf-Access-Jwt-Assertion` JWT must verify against the team's keys, the app's AUD tag, the
   issuer, its expiry and the email list. Either failure gets 403 and runs nothing.
@@ -491,6 +501,9 @@ holds an Anthropic key. `LAB_PROVIDER=gateway` is refused at Pulse's startup.
 | `ALERT_MAINTENANCE_WINDOWS` | No | — | Comma-separated `<IANA zone> <HH:MM> <minutes>`, for example `America/New_York 02:45 30`. A DOWN inside one is held. Empty turns the hold off. A malformed value stops the process at start |
 | `ALERT_MAINTENANCE_DEADLINE_MS` | No | `300000` | Whole milliseconds, 1 to 24 days; empty uses the default. The deadline for a held DOWN until a monitor has 5 recoveries on record. After that: mean plus one SD, rounded up to a 20 s heartbeat, plus one heartbeat |
 | `ALERT_BASELINE_PATH` | No | — | Where recovery times persist. Empty keeps them in memory |
+| `ALERT_RECONCILE_KUMA_URL` | No | — | Kuma base URL, for example `http://192.168.50.4:3001`. When set, a sweep replays a DOWN that arrived while pete-bot was down (`PET-1068`), because Kuma never resends one. Empty turns it off |
+| `ALERT_RECONCILE_KUMA_SLUG` | No | `fault-study` | The status page the sweep reads. It sees only the monitors on that page |
+| `ALERT_RECONCILE_MS` | No | `300000` | Sweep interval in milliseconds; the first sweep runs 15 s after start |
 | `ALERT_BEARER_TOKEN` | No | — | Bearer token for `/v1/alert`, which Uptime Kuma sends. Empty refuses every alert |
 | `NOTIFY_BEARER_TOKEN` | No | — | Bearer token for `/v1/notify`, which sessions send. Empty refuses every notify |
 | `DESK_CLAUDE_REVIEWERS` | No | — | Comma-separated GitHub logins whose `Claude review:` line is the required review for tier 0 and 1. Empty keeps the Codex-only gate |
@@ -577,7 +590,8 @@ To turn it on, set `REPORTS_MODE=on` and these variables:
 | `WEEKLY_ACCESS_AGENTS` | Optional. `<32 hex>.access=<name>` pairs for Access service tokens, such as the staging site's proxy. An agent can send GET requests only; the summary route refuses it. |
 | `WEEKLY_DASH_HOST`, `WEEKLY_DASH_PORT` | Listener address. Default `127.0.0.1:3018`. |
 | `WEEKLY_OLLAMA_URL` | Default `http://192.168.50.246:11434`. |
-| `LLM_GATEWAY_URL`, `LLM_GATEWAY_TOKEN` | Both set sends every pete-bot model call through llm-gateway's `POST /v1/chat`: Kuma triage as caller `kuma-triage` (priority 0), the merge desk's Qwen review as `desk-review` (priority 7) and the weekly summary as `weekly-report` (priority 9). Only an unreachable gateway falls back to Ollama direct, and the log says so. The deploy reads the bearer from `kv/callers/internal/llm-gateway-shared` first and from `kv/services/llm-gateway` (`ask_token`) as the fallback (`PET-986`). |
+| `LLM_GATEWAY_URL`, `LLM_GATEWAY_TOKEN` | Both set sends every pete-bot model call through llm-gateway's `POST /v1/chat`: Kuma triage as caller `kuma-triage` (priority 0), the merge desk's Qwen review as `desk-review` (priority 7) and the weekly summary as `weekly-report` (priority 9). Only an unreachable gateway falls back to Ollama direct, and the log says so. The deploy reads the bearer from `kv/callers/internal/llm-gateway-shared` first and from `kv/services/llm-gateway` (`ask_token`) as the fallback (`PET-986`). The merge desk also reports each Codex run to Thalamus as a `POST /v1/record` audit record (model, effort, seconds and result, no text), so monitoring sees runs on 248 (`PET-1214`). A failed report is logged and never changes the review. |
+| `LLM_GATEWAY_JOBS`, `LAB_LLM_GATEWAY_JOBS` | Comma-separated caller names (`kuma-triage`, `desk-review`, `weekly-report`, `lab-agent`), or `all`. A named caller sends its thalamus job class (`cortex/fast`, `cortex/think`, `cortex/tools`) and, for `kuma-triage` and `weekly-report`, `idempotent: true` so a timeout retries once. Unset sends none, so merging changes nothing. An older gateway that answers 400 `unknown field: job` gets the call again without the job fields, but deploy thalamus 0.1.7 first. Move one caller at a time and watch its `job` in the audit records (PET-1074). |
 
 If Qwen cannot answer, the week keeps its count and shows "Summary not generated" with the reason. `/health` on the bot reports `weekly`, and `/health` on port 3018 reports the stored weeks and the last attempt.
 

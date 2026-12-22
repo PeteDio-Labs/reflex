@@ -3,7 +3,7 @@
  * what it says once, and what a tap can and cannot do.
  */
 import { describe, it, expect, beforeEach } from 'bun:test';
-import { MergeDesk, buttonId, parseButtonId, TIER2_CANARIES, type Button } from './desk.js';
+import { MergeDesk, buttonId, parseButtonId, TIER2_CANARIES, type Button, type DeskDeps } from './desk.js';
 import { DeskStore } from './store.js';
 import { CodexGradeStore } from './codex-grades.js';
 import { CodexQueue } from './codex.js';
@@ -156,7 +156,7 @@ let queueOk: boolean;
 let queueOutput: string;
 let dmFailures: number;
 
-function makeDesk(over: Partial<DeskSettings> = {}, store = new DeskStore(':memory:'), grades?: CodexGradeStore) {
+function makeDesk(over: Partial<DeskSettings> = {}, store = new DeskStore(':memory:'), grades?: CodexGradeStore, extra: Partial<DeskDeps> = {}) {
   const codex = new CodexQueue({
     ...settings().codex,
     spawn: async (argv) => {
@@ -181,6 +181,7 @@ function makeDesk(over: Partial<DeskSettings> = {}, store = new DeskStore(':memo
     },
     log: { info: () => {}, warn: () => {}, error: () => {} },
     runPython,
+    ...extra,
   });
 }
 
@@ -629,5 +630,114 @@ describe('review fixes (Codex round 3)', () => {
     expect(gh.comments.filter((c) => c.includes('stopped after 2'))).toHaveLength(1);
     expect(dms).toHaveLength(1);
     expect(parseButtonId(dms[0]!.buttons![0]!.customId)?.action).toBe('again');
+  });
+});
+
+describe('review-only repos (CHG-0024)', () => {
+  const RO = 'reflex';
+  /** A PR in the review-only repo whose paths the fixture grades tier 2 (.tf) or tier 0 (anything else). */
+  function setupRo(files: { path: string }[]) {
+    gh.files = files;
+    gh.pull = { ...gh.pull, headRepo: `PeteDio-Labs/${RO}` };
+    const asked: string[] = [];
+    const desk = makeDesk({ repos: [], reviewOnlyRepos: [RO] }, new DeskStore(':memory:'), undefined, {
+      reviewOnly: { repos: [RO], request: async (repo, pr, effort) => (asked.push(`${repo}#${pr} ${effort}`), { kind: 'queued' }) },
+    });
+    return { desk, asked };
+  }
+
+  it('asks Codex on high for a tier 2 PR with no thread asking', async () => {
+    const { desk, asked } = setupRo([{ path: 'main.tf' }]);
+    await desk.poll();
+    expect(asked).toEqual([`${RO}#5 high`]);
+    // The desk only asks. It approves and merges nothing in a review-only repo.
+    expect(gh.approvals).toEqual([]);
+    expect(gh.merges).toEqual([]);
+  });
+
+  it('leaves a tier 0 PR alone', async () => {
+    const { desk, asked } = setupRo([{ path: 'README.md' }]);
+    await desk.poll();
+    expect(asked).toEqual([]);
+  });
+
+  it('asks once per head per three hours, not every poll', async () => {
+    const { desk, asked } = setupRo([{ path: 'main.tf' }]);
+    await desk.poll();
+    await desk.poll();
+    await desk.poll();
+    expect(asked).toHaveLength(1);
+  });
+
+  it('never asks for a stranger, a fork or a draft', async () => {
+    const { desk, asked } = setupRo([{ path: 'main.tf' }]);
+    gh.pull = { ...gh.pull, author: 'stranger' };
+    await desk.poll();
+    gh.pull = { ...gh.pull, author: 'petedillo', headRepo: 'stranger/reflex', headSha: NEXT };
+    await desk.poll();
+    gh.pull = { ...gh.pull, headRepo: 'PeteDio-Labs/reflex', draft: true, headSha: MERGED };
+    await desk.poll();
+    expect(asked).toEqual([]);
+    gh.pull = { ...gh.pull, draft: false, headSha: 'd'.repeat(40) };
+    await desk.poll();
+    expect(asked).toEqual([`${RO}#5 high`]);
+  });
+
+  it('backs off a head whose request threw, instead of retrying every poll', async () => {
+    gh.files = [{ path: 'main.tf' }];
+    gh.pull = { ...gh.pull, headRepo: `PeteDio-Labs/${RO}` };
+    let calls = 0;
+    const desk = makeDesk({ repos: [], reviewOnlyRepos: [RO] }, new DeskStore(':memory:'), undefined, {
+      reviewOnly: { repos: [RO], request: async () => { calls++; throw new Error('GitHub 502'); } },
+    });
+    await desk.poll();
+    await desk.poll();
+    expect(calls).toBe(1);
+  });
+
+  it('asks again for a new head', async () => {
+    const { desk, asked } = setupRo([{ path: 'main.tf' }]);
+    await desk.poll();
+    gh.pull = { ...gh.pull, headSha: NEXT };
+    await desk.poll();
+    expect(asked).toHaveLength(2);
+  });
+
+  it('a review-only repo the App cannot read is logged, not a desk poll error', async () => {
+    const warns: string[] = [];
+    gh.files = [{ path: 'main.tf' }];
+    const desk = makeDesk({ repos: [], reviewOnlyRepos: [RO] }, new DeskStore(':memory:'), undefined, {
+      reviewOnly: { repos: [RO], request: async () => ({ kind: 'queued' }) },
+      log: { info: () => {}, warn: (m: string) => warns.push(m), error: () => {} },
+    });
+    gh.listOpenPulls = (async () => {
+      throw new Error('HTTP 404');
+    }) as never;
+    await desk.poll();
+    expect(desk.status().lastPollError).toBeNull();
+    expect(desk.reviewOnlyUnread).toEqual([RO]);
+    expect(warns.some((w) => w.includes('cannot read open PRs of review-only repo reflex'))).toBe(true);
+  });
+
+  it('asks nothing while the budget is 0, and one head at a time as a probe', async () => {
+    gh.files = [{ path: 'main.tf' }];
+    gh.pull = { ...gh.pull, headRepo: `PeteDio-Labs/${RO}` };
+    const asked: string[] = [];
+    let budget = 0;
+    const desk = makeDesk({ repos: [], reviewOnlyRepos: [RO] }, new DeskStore(':memory:'), undefined, {
+      reviewOnly: { repos: [RO], request: async (repo, pr) => (asked.push(`${repo}#${pr}`), { kind: 'queued' }), budget: () => budget },
+    });
+    await desk.poll();
+    expect(asked).toEqual([]);
+    budget = 1;
+    await desk.poll();
+    expect(asked).toEqual([`${RO}#5`]);
+  });
+
+  it('is off with no reviewOnly dependency', async () => {
+    gh.files = [{ path: 'main.tf' }];
+    const desk = makeDesk({ repos: [], reviewOnlyRepos: [RO] });
+    await desk.poll();
+    expect(desk.reviewOnlyUnread).toEqual([]);
   });
 });

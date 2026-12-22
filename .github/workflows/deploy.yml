@@ -48,7 +48,7 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           repository: PeteDio-Labs/thalamus
-          ref: 21bac1f92bf2576fc78b85e5e519624f11a9d15b
+          ref: 9961257926b16e0f010f9e6138df196cae6b6794
           path: llm
 
       - uses: oven-sh/setup-bun@v2
@@ -401,7 +401,8 @@ jobs:
             kv/data/services/lab-agent-plane token | LAB_PLANE_TOKEN ;
             kv/data/services/lab-agent-search token | LAB_SEARCH_TOKEN ;
             kv/data/services/hippocampus token_claude | LAB_HIPPOCAMPUS_TOKEN ;
-            kv/data/services/hippocampus token_tidy | LAB_HIPPOCAMPUS_TIDY_TOKEN
+            kv/data/services/hippocampus token_tidy | LAB_HIPPOCAMPUS_TIDY_TOKEN ;
+            kv/data/services/hippocampus token_desk | PB_LEDGER_TOKEN
 
       # The media assistant's tracerr token and Bazarr key (PET-869). Absent path allowed,
       # as above. The play refuses a deploy that would drop an installed token, so once
@@ -485,7 +486,31 @@ jobs:
           ignoreNotFound: true
           secrets: |
             kv/data/services/llm-gateway vault_role_id | LLM_GATEWAY_VAULT_ROLE_ID ;
+            kv/data/services/llm-gateway door_tokens | LLM_GATEWAY_DOOR_TOKENS ;
             kv/data/services/llm-gateway vault_secret_id | LLM_GATEWAY_VAULT_SECRET_ID
+
+      # The Qwen Code CLI's bearer for the gateway's coder route (thalamus#14, PET-1082). Its own step, for the same
+      # reason as the login above: a refused read of a field that does not exist yet must not fail the deploy.
+      # scripts/seed-llm-gateway-coder.sh in petedio-iac writes the field. Empty leaves the coder route closed.
+      - name: Vault — the llm-gateway coder bearer, absent is allowed
+        continue-on-error: true
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github # non-default mount — must be explicit or Vault 403s
+          role: pete-bot-cd
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: false
+          ignoreNotFound: true
+          secrets: |
+            kv/data/services/llm-gateway coder_token_qwen_code | LLM_GATEWAY_CODER_TOKEN
+
+      - name: Say whether the llm-gateway coder bearer arrived
+        run: |
+          if [ -n "${LLM_GATEWAY_CODER_TOKEN:-}" ]; then echo "llm-gateway coder bearer: read from kv/services/llm-gateway coder_token_qwen_code (${#LLM_GATEWAY_CODER_TOKEN} characters), so the play renders LLM_CODER_TOKENS"
+          else echo "llm-gateway coder bearer: none read (the field is absent or the read was refused), so the coder route stays closed"; fi
 
       # No long-lived key. The job signs a fresh ed25519 key as the Vault SSH role `deploy-pete-bot`:
       # a 30-minute certificate that opens root on 237 only, and only from the runners
@@ -550,6 +575,8 @@ jobs:
               "pete_bot_desk_app_id":          os.environ.get("PB_DESK_APP_ID", ""),
               "pete_bot_desk_installation_id": os.environ.get("PB_DESK_INSTALLATION_ID", ""),
               "pete_bot_desk_app_pem":         os.environ.get("PB_DESK_APP_PEM", ""),
+              # .get for the same reason. Empty keeps the review ledger off (CHG-0024). The play refuses a deploy that would drop an installed one.
+              "pete_bot_ledger_token":         os.environ.get("PB_LEDGER_TOKEN", ""),
               # .get for the same reason. Empty keeps the scheduled reports off (PET-701).
               "pete_bot_plane_api_key":        os.environ.get("PB_PLANE_API_KEY", ""),
               # .get for the same reason. Both or the play renders no REPORT_BACKUP_* line (PET-868).
@@ -589,6 +616,11 @@ jobs:
               "llm_gateway_binary_src":     "/llm/dist/petedio-llm" if (os.environ.get("LLM_GATEWAY_SHARED_TOKEN") or os.environ.get("LLM_GATEWAY_TOKEN")) else "",
               # Both empty keeps the hosted Anthropic lanes off. With both set, the play turns the flag on and the
               # gateway reads the Anthropic key from Vault itself (llm-gateway#5). The play refuses one without the other.
+              # Per-caller bearers for the model doors (thalamus#16), `name=token,...`. Empty leaves the doors off. The play
+              # refuses tokens without the gateway, and renders the embedding lane only with them.
+              "llm_gateway_door_tokens":     os.environ.get("LLM_GATEWAY_DOOR_TOKENS", "") if (os.environ.get("LLM_GATEWAY_SHARED_TOKEN") or os.environ.get("LLM_GATEWAY_TOKEN")) else "",
+              # The coder route's per-caller bearer, `name=token`. The play refuses it without Cortex lanes.
+              "llm_gateway_coder_tokens":    ("qwen-code=" + os.environ.get("LLM_GATEWAY_CODER_TOKEN", "")) if os.environ.get("LLM_GATEWAY_CODER_TOKEN") and (os.environ.get("LLM_GATEWAY_SHARED_TOKEN") or os.environ.get("LLM_GATEWAY_TOKEN")) else "",
               "llm_gateway_vault_role_id":   os.environ.get("LLM_GATEWAY_VAULT_ROLE_ID", ""),
               "llm_gateway_vault_secret_id": os.environ.get("LLM_GATEWAY_VAULT_SECRET_ID", ""),
               "ansible_ssh_private_key_file": "/key",

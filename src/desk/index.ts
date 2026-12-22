@@ -7,7 +7,11 @@ import { gatewayReviewer, ollamaReviewer, type QwenReviewer, type QwenSettings }
 import type { Client } from 'discord.js';
 import { loadDeskSettings, type DeskState, type DeskEnv } from './config.js';
 import { CodexQueue } from './codex.js';
+import { codexUsageReporter } from './codex-usage.js';
+import { CodexQuotaWatch, type CodexQuotaState } from './codex-quota.js';
 import { CodexReviewRequests } from './review-requests.js';
+import { hippocampusLedger, offLedger } from './review-ledger.js';
+import { backfillReviews } from './review-backfill.js';
 import { MergeDesk, type DeskStatus } from './desk.js';
 import { discordNotifier } from './discord.js';
 import { GitHubApp } from './github.js';
@@ -33,6 +37,8 @@ let desk: MergeDesk | null = null;
 let reviewRequests: CodexReviewRequests | null = null;
 let deskGithub: GitHubApp | null = null;
 let deskState: DeskState = { state: 'off' };
+/** What the Codex runs say about the allowance. Read by /health, so get_overview can say Codex is out. */
+const codexQuota = new CodexQuotaWatch();
 
 export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = process.env as DeskEnv): void {
   deskState = loadDeskSettings(env);
@@ -65,11 +71,32 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
   }
   // One queue and one GitHub client for both, so a requested second opinion and the desk's own
   // reviews share the gate's one-at-a-time lock.
-  const codex = new CodexQueue(s.codex);
+  // PET-1214: each Codex run is also a Thalamus record, when LLM_GATEWAY_URL and LLM_GATEWAY_TOKEN are set.
+  const report = codexUsageReporter(gatewayFromEnv(env.LLM_GATEWAY_URL, env.LLM_GATEWAY_TOKEN), logger);
+  const codex = new CodexQueue({
+    ...s.codex,
+    onRun: (run) => {
+      codexQuota.note(run);
+      report?.(run);
+    },
+  });
   const github = new GitHubApp({ appId: s.appId, installationId: s.installationId, privateKeyPem: s.privateKeyPem, org: s.org });
   deskGithub = github;
   // A queued second opinion makes Codex required for that PR (decide.ts), so the mark is saved before the queue call.
+  // CHG-0024: DESK_LEDGER_URL turns the review ledger on. A URL with no token is a start-up error, not a silent skip.
+  const ledgerUrl = (env.DESK_LEDGER_URL ?? '').trim();
+  let ledger = offLedger;
+  if (ledgerUrl) {
+    try {
+      ledger = hippocampusLedger({ baseUrl: ledgerUrl, token: (env.DESK_LEDGER_TOKEN ?? '').trim(), log: logger });
+    } catch (err) {
+      // A bad ledger setting must not stop the merge desk or the reports that start after it. It stays off, and says why.
+      logger.error(`[Desk] Review ledger is OFF: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  logger.info(`[Desk] Review ledger ${ledger === offLedger ? 'off' : `on (${ledgerUrl})`}`);
   reviewRequests = new CodexReviewRequests({
+    ledger,
     queue: codex,
     github,
     // A requested review may name a review-only repo, which the desk never polls, so only a desk repo gets the mark.
@@ -86,10 +113,22 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
     qwen: s.fallback ? qwenReviewer(s.fallback.qwen, env) : undefined,
     store,
     grades,
+    // CHG-0024: tier 2 PRs in review-only repos get Codex without a thread asking. DESK_AUTO_QUEUE=off turns it off.
+    reviewOnly: s.reviewOnlyRepos.length > 0 && (env.DESK_AUTO_QUEUE ?? '').trim() !== 'off' ? { repos: s.reviewOnlyRepos, request: (repo, pr, effort) => reviewRequests!.request(repo, pr, effort), budget: () => codexQuota.autoQueueBudget() } : undefined,
     notifier: (env.DESK_DM ?? '').trim() === 'on' ? discordNotifier(client, ownerUserId) : logNotifier(),
     log: logger,
   });
   desk.start();
+  // CHG-0024: backfill the ledger from the last 10 days of Codex reviews. Idempotent through the store, so every start is
+  // safe. DESK_LEDGER_BACKFILL_DAYS=0 turns it off, and a larger number (at most 90) reaches further back.
+  const backfillRaw = (env.DESK_LEDGER_BACKFILL_DAYS ?? '').trim();
+  const backfillDays = backfillRaw === '' ? 10 : Number(backfillRaw);
+  if (Number.isNaN(backfillDays)) logger.warn(`[Desk] DESK_LEDGER_BACKFILL_DAYS=${backfillRaw.slice(0, 20)} is not a number, so nothing is backfilled`);
+  if (backfillDays > 0 && ledger !== offLedger) {
+    void backfillReviews({ github, ledger, store, repos: [...s.repos, ...s.reviewOnlyRepos], days: Math.min(backfillDays, 90), log: logger }).catch((err) => {
+      logger.error(`[Desk] Review backfill failed: ${String(err).slice(0, 200)}`);
+    });
+  }
   logger.info(`[Desk] The merge desk is ${s.mode} for ${s.repos.join(', ')}`);
 }
 
@@ -108,15 +147,15 @@ export function getDesk(): MergeDesk | null {
 }
 
 /** For /health: the state, and once running, what the last poll read. */
-export function deskHealth(): { state: string; reason?: string } & Partial<DeskStatus> {
+export function deskHealth(): { state: string; reason?: string; codex?: CodexQuotaState } & Partial<DeskStatus> {
   if (deskState.state === 'misconfigured') return { state: 'misconfigured', reason: deskState.reason };
   if (!desk) return { state: deskState.state === 'ready' ? 'starting' : 'off' };
-  return { state: 'running', ...desk.status() };
+  return { state: 'running', ...desk.status(), codex: codexQuota.snapshot() };
 }
 
 /** Through llm-gateway when LLM_GATEWAY_URL and LLM_GATEWAY_TOKEN are both set, and Ollama direct otherwise. */
-export function qwenReviewer(q: QwenSettings, env: { LLM_GATEWAY_URL?: string; LLM_GATEWAY_TOKEN?: string }): QwenReviewer {
+export function qwenReviewer(q: QwenSettings, env: { LLM_GATEWAY_URL?: string; LLM_GATEWAY_TOKEN?: string; LLM_GATEWAY_JOBS?: string }): QwenReviewer {
   const direct = ollamaReviewer(q);
-  const gateway = gatewayFromEnv(env.LLM_GATEWAY_URL, env.LLM_GATEWAY_TOKEN);
+  const gateway = gatewayFromEnv(env.LLM_GATEWAY_URL, env.LLM_GATEWAY_TOKEN, env.LLM_GATEWAY_JOBS);
   return gateway ? gatewayReviewer(gateway, q, direct) : direct;
 }
