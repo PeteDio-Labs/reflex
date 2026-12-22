@@ -57,7 +57,7 @@ describe('callTool', () => {
 
   it('refuses invalid input without running the tool', async () => {
     expect(error(await callTool(echo, { n: 9 }))).toContain('invalid input: n:');
-    expect(error(await callTool(echo, { n: 1, extra: true }))).toBe('echo: invalid input: input: Unrecognized key(s) in object: \'extra\'');
+    expect(error(await callTool(echo, { n: 1, extra: true }))).toBe('echo: invalid input: input: Unrecognized key: "extra"');
   });
 
   it('passes a LabToolError message through and hides any other error', async () => {
@@ -107,7 +107,7 @@ describe('inputJsonSchema', () => {
   });
 
   it('throws on a shape it does not know, so a wrong schema cannot ship', () => {
-    expect(() => inputJsonSchema(z.object({ a: z.record(z.string()) }))).toThrow('unsupported');
+    expect(() => inputJsonSchema(z.object({ a: z.date() }))).toThrow('Date');
   });
 });
 

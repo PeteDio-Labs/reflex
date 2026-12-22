@@ -22,7 +22,7 @@ const EnvSchema = z.object({
   LAB_ASK_TOKEN: TOKEN,
   // The model backend (PET-742): a local Ollama lane. The Anthropic gateway is retired (PET-744),
   // so a stale LAB_PROVIDER=gateway is refused at startup instead of quietly running Ollama.
-  LAB_PROVIDER: z.literal('ollama', { errorMap: () => ({ message: 'must be ollama; the Anthropic gateway was retired (PET-744)' }) }).default('ollama'),
+  LAB_PROVIDER: z.literal('ollama', { error: 'must be ollama; the Anthropic gateway was retired (PET-744)' }).default('ollama'),
   LAB_OLLAMA_URL: z.string().url().default('http://192.168.50.246:11434'),
   LAB_OLLAMA_NUM_CTX: z.coerce.number().int().min(2048).max(32768).default(8192),
   // The model gateway (PET-964). Both set routes every model call through it; either unset keeps Ollama direct.
@@ -51,9 +51,9 @@ const EnvSchema = z.object({
   LAB_DRIFT_AT: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be HH:MM in UTC').default('11:15'),
   // The MCP door (PET-667). Off until the Access app exists: LAB_ACCESS_AUD turns it on, and
   // then every MCP setting must be valid.
-  LAB_MCP_HOST: z.string().ip({ version: 'v4' }).optional(),
+  LAB_MCP_HOST: z.ipv4().optional(),
   LAB_MCP_PORT: z.coerce.number().int().min(1024).max(65535).default(3017),
-  LAB_MCP_PEER: z.string().ip({ version: 'v4' }).default('192.168.50.112'),
+  LAB_MCP_PEER: z.ipv4().default('192.168.50.112'),
   LAB_ACCESS_TEAM_DOMAIN: z.string().regex(/^[a-z0-9-]+\.cloudflareaccess\.com$/, 'must look like <team>.cloudflareaccess.com').optional(),
   LAB_ACCESS_AUD: z.string().regex(/^[0-9a-f]{64}$/, 'must be the 64-hex AUD tag').optional(),
   LAB_ACCESS_EMAILS: z.string().optional(),
@@ -108,9 +108,9 @@ const EnvSchema = z.object({
   LAB_SKILL_BRIEF: z.enum(['off', 'on']).default('off'),
   // Guests whose stop is their normal state, as a comma list of VMIDs, such as the staging box. The brief leaves them out.
   LAB_BRIEF_IGNORE_VMIDS: z.string().regex(/^(\d{3,9}(,\d{3,9})*)?$/, 'must be a comma list of VMIDs').default(''),
-  LAB_METRICS_HOST: z.string().ip({ version: 'v4' }).optional(),
+  LAB_METRICS_HOST: z.ipv4().optional(),
   LAB_METRICS_PORT: z.coerce.number().int().min(1024).max(65535).default(3019),
-  LAB_METRICS_PEER: z.string().ip({ version: 'v4' }).default('192.168.50.240'),
+  LAB_METRICS_PEER: z.ipv4().default('192.168.50.240'),
   LAB_MTRACE_URL: z.string().url().default('http://192.168.50.237:8237'),
   LAB_MTRACE_TOKEN: TOKEN.optional(),
   // Bazarr, for the subtitle search the owner confirms (PET-869). Offered only when the key is set.

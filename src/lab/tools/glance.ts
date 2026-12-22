@@ -125,7 +125,7 @@ const TrackerBody = z.object({
   tapCount: z.number(),
   pedro: z.array(z.object({ repo: z.string(), number: z.number(), title: z.string(), url: z.string(), why: z.string(), updated: z.string() })),
   pedroCount: z.number(),
-  openByOwner: z.record(z.number()),
+  openByOwner: z.record(z.string(), z.number()),
   mergedToday: z.object({ date: z.string(), zone: z.string(), count: z.number(), reposRead: z.number(), reposTotal: z.number(), complete: z.boolean() }).nullable(),
 });
 type TrackerBody = z.infer<typeof TrackerBody>;
