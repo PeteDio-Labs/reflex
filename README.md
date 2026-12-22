@@ -12,7 +12,9 @@ something to tell the owner. It adds no incident state.
 **`POST /v1/post`** is the Discord hub's front door. It takes `from`, `message`, `severity`
 (`page`, `digest`, `info` or `log`) and an optional `key`. It gives every event an `AL-` ID and
 records it in the alert log. Only `page` reaches Discord, and a repeat of the same `key` inside
-six hours is recorded and not posted again. A missing severity is record only. The lab MCP's
+six hours is recorded and not posted again. A missing severity is record only. This door is also the
+reports endpoint (PET-1092): a report may carry up to five `taps`, each `{ "label", "url" }` with an
+`https` URL, which the bot shows as link buttons under the DM. The lab MCP's
 `get_alert` reads one event by ID and `list_posts` lists recent ones, posted or not. Which bot
 posts is the `Poster` in `src/hub/hub.ts`; the default is this process's own bot.
 

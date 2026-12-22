@@ -3,11 +3,13 @@
  *
  * Same bearer as /v1/notify. The sender names a severity; the hub decides whether the message
  * reaches Discord, gives the event an ID, and records it either way. See src/hub/hub.ts.
+ * It is also the reports endpoint (PET-1087, PET-1092): a report names a severity and may carry up to five
+ * `taps`, https link buttons under the DM. Only a page posts; every other report is recorded under its ID.
  * Response: { ok, id, outcome } where outcome is posted, repeat, recorded or failed (502).
  */
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import type { Client, DMChannel } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, type Client, type DMChannel } from 'discord.js';
 import { config } from '../../config.js';
 import { logger } from '../../utils/index.js';
 import { recordAlert, standaloneAlertId } from '../alertLog.js';
@@ -21,16 +23,25 @@ const PostSchema = z.object({
   severity: z.string().trim().min(1).max(20).default('log'),
   /** Same key, same problem: a repeat inside six hours is recorded and not posted again. */
   key: z.string().trim().min(1).max(200).optional(),
+  /** Up to five link buttons under the message (PET-1092): a report's "open the PR" or "open the run" taps. */
+  taps: z
+    .array(z.object({ label: z.string().trim().min(1).max(80), url: z.string().url().max(500).refine((u) => u.startsWith('https://'), 'https only') }).strict())
+    .max(5)
+    .optional(),
 });
 
 /** The bot this process runs, as the DM poster. */
 export function discordPoster(client: Client, ownerUserId: string): Poster {
   return {
-    async post(text) {
+    async post(text, opts) {
       const user = await client.users.fetch(ownerUserId);
       const dm = (await user.createDM()) as DMChannel;
       // A sender can type anything, so no mention in it may ping anyone.
-      const sent = await dm.send({ content: text, allowedMentions: { parse: [] } });
+      const taps = opts?.taps ?? [];
+      const components = taps.length
+        ? [new ActionRowBuilder<ButtonBuilder>().addComponents(taps.map((t) => new ButtonBuilder().setLabel(t.label).setStyle(ButtonStyle.Link).setURL(t.url)))]
+        : [];
+      const sent = await dm.send({ content: text, allowedMentions: { parse: [] }, ...(components.length ? { components } : {}) });
       return { messageId: sent.id };
     },
   };
@@ -49,7 +60,7 @@ export function createPostHandler(poster: Poster, gate: RepeatGate = new RepeatG
       res.status(400).json({ error: 'bad payload', detail: parsed.error.issues.slice(0, 3) });
       return;
     }
-    const { from, message, key } = parsed.data;
+    const { from, message, key, taps } = parsed.data;
     const sent = parsed.data.severity;
     const severity: Severity = (SEVERITIES as readonly string[]).includes(sent) ? (sent as Severity) : 'log';
     const gateKey = key ? JSON.stringify([from, key]) : '';
@@ -67,7 +78,8 @@ export function createPostHandler(poster: Poster, gate: RepeatGate = new RepeatG
       return;
     }
     try {
-      const sent = await poster.post(`**${from}**\n${message}\n-# ref ${id}`);
+      const text = `**${from}**\n${message}\n-# ref ${id}`;
+      const sent = await (taps?.length ? poster.post(text, { taps }) : poster.post(text));
       record('posted');
       logger.info(`/v1/post posted from ${from} as ${sent.messageId} (${id})`);
       res.json({ ok: true, id, outcome: 'posted' satisfies Outcome, messageId: sent.messageId });
