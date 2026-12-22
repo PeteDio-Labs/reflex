@@ -1,6 +1,6 @@
 # Lab dashboard
 
-> **Frozen** (Pedro, 2026-12-22, `PET-1090`, `CHG-0021`). The dashboard stays as a read-only case study of an answer-first phone screen. It takes fixes for a broken build, a failed accessibility check or a security finding, and no new features. New lab views go to the Shortcut and widget surfaces, to Discord taps, or to the stack view in `CHG-0003`.
+> **Frozen** (Pedro, 2026-12-22, `PET-1090`). Add no feature to the dashboard. It stays as a case study of an answer-first phone screen, and keeps its one write path, the failover switch card. Fix a broken build, a failed accessibility check or a security finding. Put a lab view you want on a widget (`get_glance`) or a Discord tap instead.
 
 A Preact single-page app on toonish-ui v0.7.0. Mobile first, WCAG 2.2 AA.
 
