@@ -30,6 +30,9 @@ export interface LedgerRead {
   skipped: Record<string, number>;
 }
 
+const WORD = /^[\w.-]{1,64}$/;
+const VERDICTS = new Set(['clean', 'findings', 'escalate', 'approve', 'flag', 'block', 'changes_requested']);
+
 export function parseLine(text: string): Record<string, string> | null {
   if (!text.startsWith('REVIEW v=1 ')) return null;
   const out: Record<string, string> = {};
@@ -42,18 +45,22 @@ export function readLedger(entries: LedgerEntry[]): LedgerRead {
   const skip = (why: string) => void (skipped[why] = (skipped[why] ?? 0) + 1);
   const byHead = new Map<string, LedgerCase>();
   for (const e of entries) {
-    const f = parseLine(e.text);
+    const f = typeof e.text === 'string' ? parseLine(e.text) : null;
     if (!f) {
       skip('not a REVIEW v=1 line');
       continue;
     }
-    const pr = Number(f.pr);
-    if (!f.repo || !Number.isInteger(pr) || !f.sha || f.sha === '-') {
+    const pr = /^\d+$/.test(f.pr ?? '') ? Number(f.pr) : 0;
+    if (!f.repo || !WORD.test(f.repo) || pr < 1 || !f.sha || !/^[0-9a-f]{6,40}$/.test(f.sha)) {
       skip('missing repo, pr or sha');
       continue;
     }
     if (!f.verdict || f.verdict === '-') {
       skip(`no verdict (state ${f.state ?? '?'})`);
+      continue;
+    }
+    if (!VERDICTS.has(f.verdict) || !WORD.test(f.by ?? '') || !WORD.test(f.effort ?? 'unknown')) {
+      skip('a label is not in the allowed set');
       continue;
     }
     const p = f.p && f.p !== '-' ? Number(f.p) : null;
