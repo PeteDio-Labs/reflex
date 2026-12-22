@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
 import { callTool, createMcpHandler, McpToolError, redact, type McpTool } from './index.js';
+import { structuredFrom } from './handler.js';
 import { runContract } from './contract.js';
 
 // Credential-shaped canaries are joined at run time, so no literal in this file looks like a
@@ -199,5 +200,16 @@ describe('output schema and structuredContent (PET-1089)', () => {
     expect(typeof res.result.structuredContent?.source).toBe('string');
     expect(JSON.stringify(res.result.structuredContent)).not.toContain('abcdef0123456789abcdef');
     expect(JSON.parse(res.result.content[0]!.text)).toEqual(res.result.structuredContent);
+  });
+});
+
+describe('structuredFrom (PET-1089)', () => {
+  test('keeps a clean envelope, fills a missing data, and wraps anything else', () => {
+    expect(structuredFrom('{"source":"s","data":{"a":1}}', 't', false)).toEqual({ source: 's', data: { a: 1 } });
+    expect(structuredFrom('{"source":"s"}', 't', false)).toEqual({ source: 's', data: null });
+    const cut = structuredFrom('{"source":"s","data":"abc\n… truncated: 5 of 99 bytes dropped', 't', true);
+    expect(cut).toMatchObject({ truncated: true, data: expect.stringContaining('truncated') });
+    expect(typeof cut.source).toBe('string');
+    expect(structuredFrom('[1]', 't', false).data).toBe('[1]');
   });
 });

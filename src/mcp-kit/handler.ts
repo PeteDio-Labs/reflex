@@ -68,14 +68,21 @@ export const OUTPUT_SCHEMA = {
   additionalProperties: false,
 } as const;
 
-/** The envelope as an object, or undefined when the text is not one (a hard cut or a redaction left it unparsable). */
-export function structuredFrom(text: string): Record<string, unknown> | undefined {
+/**
+ * The envelope as an object. A tool with an outputSchema must return conforming structuredContent on every success, so an
+ * answer that is not a clean envelope (a hard cut, a redaction that broke the JSON, a missing `data`) is wrapped, never dropped.
+ */
+export function structuredFrom(text: string, tool: string, truncated: boolean): Record<string, unknown> {
   try {
     const v = JSON.parse(text) as unknown;
-    return v && typeof v === 'object' && !Array.isArray(v) && typeof (v as { source?: unknown }).source === 'string' && 'data' in v ? (v as Record<string, unknown>) : undefined;
+    if (v && typeof v === 'object' && !Array.isArray(v) && typeof (v as { source?: unknown }).source === 'string') {
+      const o = v as Record<string, unknown>;
+      return 'data' in o ? o : { ...o, data: null };
+    }
   } catch {
-    return undefined;
+    // Not JSON: wrapped below.
   }
+  return { source: `${tool}: the answer was cut or changed so it is no longer a JSON envelope`, truncated: true, note: truncated ? 'cut to fit the size cap' : 'redacted', data: text };
 }
 
 export function createMcpHandler(deps: McpDeps): (req: Request, peer: string | undefined) => Promise<Response> {
@@ -165,7 +172,7 @@ export function createMcpHandler(deps: McpDeps): (req: Request, peer: string | u
           ms: Date.now() - started,
           ...(result.ok ? {} : { error: body.text }),
         });
-        const structured = result.ok ? structuredFrom(body.text) : undefined;
+        const structured = result.ok ? structuredFrom(body.text, tool.name, result.truncated) : undefined;
         return rpc(id, { content: [{ type: 'text', text: body.text }], ...(structured ? { structuredContent: structured } : {}), isError: !result.ok });
       }
       default:
