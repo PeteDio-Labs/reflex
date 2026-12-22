@@ -118,7 +118,7 @@ export function splitDiff(diff: string, maxChars: number): Chunk[] {
   return bodies.map((b, i) => ({ index: i + 1, total: bodies.length, text: b.text, files: b.files }));
 }
 
-export type Arm = 'desk' | 'skill';
+export type Arm = 'desk' | 'skill' | 'ci';
 
 /**
  * The `skill` arm: the four checks and the sensitive areas of the Codex reviewer's rubric
@@ -141,12 +141,14 @@ export interface ReplayPrompt {
 }
 
 /** The desk's own system prompt, so the replay measures what the desk would run. The prompt holds title and diff text only. */
-export function buildPrompt(title: string, chunk: Chunk, allFiles: string[], arm: Arm = 'desk'): ReplayPrompt {
+export function buildPrompt(title: string, chunk: Chunk, allFiles: string[], arm: Arm = 'desk', evidence = ''): ReplayPrompt {
   const part =
     chunk.total > 1
       ? `This is part ${chunk.index} of ${chunk.total} of one diff, split at hunk boundaries. Judge only the lines shown. Other parts are reviewed separately.\nFiles in the whole diff: ${allFiles.join(', ')}\n\n`
       : '';
-  return { system: arm === 'skill' ? SKILL_SYSTEM : SYSTEM, prompt: `Title: ${title.slice(0, 200)}\n\n${part}Diff:\n${chunk.text}` };
+  // The `ci` arm is the skill arm plus what CI read at this head: check names and results, never a person's or Codex's words.
+  const ci = arm === 'ci' && evidence ? `Results of the repository's own checks at this head (read-only; Qwen runs nothing):\n${evidence.slice(0, 1500)}\n\n` : '';
+  return { system: arm === 'desk' ? SYSTEM : SKILL_SYSTEM, prompt: `Title: ${title.slice(0, 200)}\n\n${part}${ci}Diff:\n${chunk.text}` };
 }
 
 export interface CaseResult {

@@ -71,6 +71,17 @@ describe('skill arm', () => {
   });
 });
 
+describe('ci arm', () => {
+  test('adds the check results before the diff and nothing else', () => {
+    const c = splitDiff(file('a.ts', [hunk(1)]), 5000)[0]!;
+    const k = buildPrompt('t', c, ['a.ts'], 'ci', 'parse: failure\nvalidate: success');
+    expect(k.system).toBe(SKILL_SYSTEM);
+    expect(k.prompt).toContain('parse: failure');
+    expect(k.prompt.indexOf('parse: failure')).toBeLessThan(k.prompt.indexOf('Diff:'));
+    expect(buildPrompt('t', c, ['a.ts'], 'ci', '').prompt).toBe(buildPrompt('t', c, ['a.ts'], 'skill').prompt);
+  });
+});
+
 describe('combineVerdicts', () => {
   test('one BLOCK blocks, all CLEAN is clean, a bad part holds, none is unreadable', () => {
     expect(combineVerdicts(['VERDICT: CLEAN', 'VERDICT: BLOCK\nx']).verdict).toBe('block');
