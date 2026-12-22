@@ -27,6 +27,7 @@ import { httpProbeTool } from './tools/http.js';
 import { previewChangeTool } from './tools/preview.js';
 import { blocklistViaTracerr, grabReleaseViaTracerr, refreshPlexViaTracerr, replaceMovieViaTracerr, searchMissingViaTracerr, seerrSyncViaTracerr, tracerrTools } from './tools/tracerr.js';
 import { bazarrFindTool, bazarrStatusTool, searchMissing } from './tools/bazarr.js';
+import { queryMetricsTool } from './tools/metrics.js';
 import { countLogsTool, queryLogsTool, traceRequestTool } from './tools/loki.js';
 import { whatChangedTool } from './tools/changes.js';
 import { alertTool, listPostsTool } from './tools/alerts.js';
@@ -375,6 +376,7 @@ if (cfg.mcp) {
   const preview = previewChangeTool();
   mcpTools.set(preview.name, preview);
   if (cfg.loki) for (const t of [queryLogsTool(cfg.loki), traceRequestTool(cfg.loki), countLogsTool(cfg.loki), whatChangedTool(cfg.loki)]) mcpTools.set(t.name, t);
+  if (cfg.prometheus) mcpTools.set('query_metrics', queryMetricsTool(cfg.prometheus));
   if (cfg.alertLogPath) {
     mcpTools.set('get_alert', alertTool(cfg.alertLogPath, cfg.loki ?? undefined));
     mcpTools.set('list_posts', listPostsTool(cfg.alertLogPath));

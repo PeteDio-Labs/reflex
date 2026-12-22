@@ -91,6 +91,8 @@ const EnvSchema = z.object({
   LAB_ALERT_LOG_PATH: z.string().min(1).optional(),
   // query_logs and trace_request (the lab MCP only): Loki on metrics-240, read-only. Offered when set.
   LAB_LOKI_URL: z.string().url().optional(),
+  // query_metrics (the lab MCP only): Prometheus on metrics-240, read-only, named queries only (PET-991). Offered when set.
+  LAB_PROMETHEUS_URL: z.string().url().optional(),
   // The overnight log digest (PET-1151). Off until Claude has reviewed Qwen's reading of real samples.
   LAB_LOG_DIGEST: z.enum(['off', 'on']).default('off'),
   LAB_LOG_DIGEST_AT: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be HH:MM in UTC').default('08:30'),
@@ -160,6 +162,8 @@ export interface LabConfig {
   alertLogPath: string | null;
   /** null while no URL is set: the MCP then offers no log tools. */
   loki: { baseUrl: string } | null;
+  /** null while no URL is set: the MCP then offers no query_metrics. */
+  prometheus: { baseUrl: string } | null;
   /** The toolkits the media assistant offers (LAB_MEDIA_TOOLKITS). Every kit when unset. */
   mediaToolkits: string[];
   /** LAB_MACHINE: off, shadow or on. */
@@ -268,6 +272,7 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
     alertLogPath: e.LAB_ALERT_LOG_PATH ?? null,
     logDigest: { mode: e.LAB_LOG_DIGEST, at: e.LAB_LOG_DIGEST_AT },
     loki: e.LAB_LOKI_URL ? { baseUrl: e.LAB_LOKI_URL.replace(/\/$/, '') } : null,
+    prometheus: e.LAB_PROMETHEUS_URL ? { baseUrl: e.LAB_PROMETHEUS_URL.replace(/\/$/, '') } : null,
     mediaToolkits: parseToolkits(e.LAB_MEDIA_TOOLKITS),
     machine: e.LAB_MACHINE,
     skillAlert: e.LAB_SKILL_ALERT,
