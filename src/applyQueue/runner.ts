@@ -3,7 +3,8 @@
  *
  * ⚠ IT STARTS REQUESTS, NOT APPLIES. It dispatches only `playbook_apply` of lab-action.yml. That run's
  * `apply` job waits on the lab-write environment, which only Pedro approves. It sends him one message
- * when a run reaches that wait, never while the run is queued, and one when a queue halts.
+ * when a run reaches that wait, never while the run is queued, and one when the queue has waited 30 minutes
+ * behind another run. A halted or stuck queue is not his to fix, so it goes to the journal and the log.
  *
  * ⚠ ONE STEP, ONE DISPATCH. The record is written to disk before the request leaves, and a step with a
  * record is never dispatched again. A request whose answer was lost is found by its run title, and one
@@ -21,7 +22,7 @@ const TIMEOUT_MS = 15_000;
 /** A dispatched run shows in the list within seconds. Past this, the queue halts rather than guess. */
 const APPEAR_MS = 10 * 60_000;
 const KEEP_QUEUES = 100;
-/** A pass that keeps failing this long is told to him, once until a pass succeeds. */
+/** A pass that keeps failing this long is reported, once until a pass succeeds. */
 const STUCK_MS = 10 * 60_000;
 /** Waiting on someone else's run this long is told to him: it may sit at a tap nobody knows about. */
 const HELD_MS = 30 * 60_000;
@@ -40,7 +41,10 @@ export interface ApplyQueueSettings {
 export interface ApplyQueueDeps {
   settings: ApplyQueueSettings;
   token: () => Promise<string>;
+  /** A message to the owner. Only for something he has to act on. */
   notify: (text: string) => Promise<void>;
+  /** A failure for a thread to read. False means it was not written, so it is tried again. */
+  report: (text: string) => Promise<boolean>;
   log: { info: (m: string) => void; error: (m: string) => void };
   fetchImpl?: typeof fetch;
   now?: () => number;
@@ -53,9 +57,9 @@ interface StepRecord {
   at: number;
   runId?: number;
   url?: string;
-  /** Why it failed, in words Pedro reads. */
+  /** Why it failed, in words for the report. */
   why?: string;
-  /** Set once the message for this state reached him. */
+  /** Set once the tap message or the failure report was delivered. */
   told?: 'tap' | 'failed';
   label: string;
   /** The run's title, so it is found even after its queue left the file. */
@@ -152,12 +156,8 @@ export class ApplyQueueRunner {
   private async tellStuck(why: string): Promise<void> {
     this.stuck ??= { since: this.now(), told: false };
     if (this.stuck.told || this.now() - this.stuck.since < STUCK_MS) return;
-    try {
-      await this.d.notify(`Apply queue is stuck: ${why}`);
-      this.stuck.told = true;
-    } catch {
-      // The pass's own error is what gets logged; the message is tried again next pass.
-    }
+    // The pass's own error is what gets logged; an unwritten report is tried again next pass.
+    this.stuck.told = await this.d.report(`Apply queue is stuck: ${why}`);
   }
 
   /** Settle what is in flight, then start at most one step. The file is read second, so a bad file never loses a run. */
@@ -268,12 +268,12 @@ export class ApplyQueueRunner {
     this.d.log.error(`[ApplyQueue] halted at ${rec.label}: ${why}`);
   }
 
-  /** Kept apart from the step, so a message that did not send is tried again after the queue has halted. */
+  /** Kept apart from the step, so a report that was not written is tried again after the queue has halted. */
   private async tellFailures(): Promise<void> {
     for (const records of Object.values(this.state)) {
       for (const rec of Object.values(records)) {
         if (rec.state !== 'failed' || rec.told === 'failed') continue;
-        await this.d.notify(`Apply queue halted: ${rec.label}\n${rec.why}${rec.url ? `\n${rec.url}` : ''}`);
+        if (!(await this.d.report(`Apply queue halted: ${rec.label}\n${rec.why}${rec.url ? `\n${rec.url}` : ''}`))) continue;
         rec.told = 'failed';
         this.save();
       }

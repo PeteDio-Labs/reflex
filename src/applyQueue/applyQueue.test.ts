@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { applyQueueStatePath } from './index.js';
 import { parseQueues } from './queue.js';
+import { journalReport } from './report.js';
 import { ApplyQueueRunner } from './runner.js';
 
 const step = (target: string, pet = 'PET-1248') => ({ target, pet });
@@ -31,6 +32,8 @@ function world(queues: unknown[] = one) {
     afterList: (_status: string): void => {},
     others: [] as Array<{ id: number; html_url: string; status: string; path: string; display_title: string }>,
     sent: [] as string[],
+    reported: [] as string[],
+    journalDown: false,
     dispatched: [] as Array<Record<string, string>>,
     runs: [] as Run[],
     statePath: join(mkdtempSync(join(tmpdir(), 'aq-')), 'state.json'),
@@ -64,6 +67,11 @@ function world(queues: unknown[] = one) {
       notify: async (t) => {
         if (w.notifyFails) throw new Error('discord down');
         w.sent.push(t);
+      },
+      report: async (t) => {
+        if (w.journalDown) return false;
+        w.reported.push(t);
+        return true;
       },
       log: { info: () => {}, error: () => {} },
       fetchImpl,
@@ -109,22 +117,27 @@ describe('apply queue runner', () => {
     await r.tick();
     end(0, 'cancelled');
     await r.tick();
-    expect(w.sent).toEqual([`Apply queue halted: ${A} for CHG-0028 PET-1248 (queue q1)\nthe run ended cancelled\nu/1`]);
+    expect(w.sent).toEqual([]);
+    expect(w.reported).toEqual([`Apply queue halted: ${A} for CHG-0028 PET-1248 (queue q1)\nthe run ended cancelled\nu/1`]);
     await r.tick();
     await r.tick();
     expect(w.dispatched.map((d) => d.pet)).toEqual(['PET-1248', 'PET-2']);
   });
 
-  test('a message that does not send is tried again', async () => {
-    const { w, make, end } = world();
+  test('a report that is not written is tried again, and does not stop the next queue', async () => {
+    const two = [...one, { id: 'q2', change: 'solo', steps: [step(B, 'PET-2')] }];
+    const { w, make, end } = world(two);
     const r = make();
     await r.tick();
     end(0, 'failure');
-    w.notifyFails = true;
-    await expect(r.tick()).rejects.toThrow('discord down');
-    w.notifyFails = false;
+    w.journalDown = true;
     await r.tick();
-    expect(w.sent.length).toBe(1);
+    expect(w.dispatched.length).toBe(2);
+    w.journalDown = false;
+    await r.tick();
+    await r.tick();
+    expect(w.reported.length).toBe(1);
+    expect(w.sent).toEqual([]);
   });
 
   test('a refused start halts, and a lost one is never sent twice', async () => {
@@ -132,7 +145,7 @@ describe('apply queue runner', () => {
     refused.w.dispatchStatus = 422;
     refused.w.creates = false;
     await refused.make().tick();
-    expect(refused.w.sent[0]).toContain('HTTP 422');
+    expect(refused.w.reported[0]).toContain('HTTP 422');
 
     const lost = world();
     lost.w.dispatchStatus = 502;
@@ -143,7 +156,7 @@ describe('apply queue runner', () => {
     lost.w.now = 11 * 60_000;
     await r.tick();
     expect(lost.w.dispatched.length).toBe(1);
-    expect(lost.w.sent[0]).toContain('never appeared');
+    expect(lost.w.reported[0]).toContain('never appeared');
   });
 
   test('an unreadable or bad queue file starts nothing', async () => {
@@ -188,7 +201,7 @@ describe('apply queue runner', () => {
     await r.tick();
     w.runs.length = 0;
     await r.tick();
-    expect(w.sent[0]).toContain('deleted');
+    expect(w.reported[0]).toContain('deleted');
   });
 
   test('a queue still in the file is never forgotten, whatever state holds', async () => {
@@ -203,16 +216,16 @@ describe('apply queue runner', () => {
     expect(w.dispatched.length).toBe(1);
   });
 
-  test('a pass that keeps failing is told once', async () => {
+  test('a pass that keeps failing is reported once', async () => {
     const { w, make } = world();
     w.queueStatus = 500;
     const r = make();
     await expect(r.tick()).rejects.toThrow();
-    expect(w.sent).toEqual([]);
+    expect(w.reported).toEqual([]);
     w.now = 11 * 60_000;
     await expect(r.tick()).rejects.toThrow();
     await expect(r.tick()).rejects.toThrow();
-    expect(w.sent).toEqual(['Apply queue is stuck: the queue file answered HTTP 500']);
+    expect(w.reported).toEqual(['Apply queue is stuck: the queue file answered HTTP 500']);
   });
 
   test('errors that keep changing still count as stuck', async () => {
@@ -223,7 +236,7 @@ describe('apply queue runner', () => {
     w.now = 11 * 60_000;
     w.queueStatus = 503;
     await expect(r.tick()).rejects.toThrow();
-    expect(w.sent.length).toBe(1);
+    expect(w.reported.length).toBe(1);
   });
 
   const other = (status: string, title = 'lab-action playbook_apply x/y.yml [solo PET-1 ]', path = '.github/workflows/lab-action.yml') => ({ id: 99, html_url: 'u/99', status, path, display_title: title });
@@ -269,6 +282,21 @@ describe('apply queue runner', () => {
     await r.tick();
     await r.tick();
     expect(w.sent).toEqual(['Apply queue is waiting behind another run. Tap or cancel it:\nu/99']);
+  });
+
+  test('the journal report writes under the apply-queue tag, and says when it could not', async () => {
+    const bodies: string[] = [];
+    let status = 200;
+    const f = (async (_u: string, init?: RequestInit) => {
+      bodies.push(String(init!.body));
+      return new Response(null, { status });
+    }) as unknown as typeof fetch;
+    const report = journalReport({ baseUrl: 'http://j', token: 't', fetch: f, log: { error: () => {} } });
+    expect(await report('x')).toBe(true);
+    expect(JSON.parse(bodies[0]!)).toEqual({ text: 'x', tags: ['apply-queue'] });
+    status = 500;
+    expect(await report('x')).toBe(false);
+    expect(await journalReport({ baseUrl: '', token: '', log: { error: () => {} } })('x')).toBe(true);
   });
 
   test('ids start with a letter, and a patch step needs a batch', () => {
