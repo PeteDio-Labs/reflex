@@ -46,7 +46,7 @@ export interface PullComment {
   updatedAt: string;
 }
 
-/** In the body of a line the desk posted for a hosted model (CHG-0027). */
+/** The second line of a comment the desk posted for a hosted model (CHG-0027). Elsewhere in a body it means nothing. */
 export const HOSTED_MARK = '<!-- desk-hosted -->';
 
 // The words are case-sensitive. Only the SHA may be upper case, which GitHub never shows but a person may type.
@@ -57,7 +57,7 @@ export function claudeReviewOf(author: string, body: string, url: string, at: st
   const first = body.split('\n', 1)[0]?.trim() ?? '';
   const m = HEADER.exec(first);
   if (!m) return null;
-  return { verdict: m[1] === 'Changes requested' ? 'changes-requested' : 'no-blocking', sha: m[2]!.toLowerCase(), author, url, at, ...(body.includes(HOSTED_MARK) ? { hosted: true as const } : {}) };
+  return { verdict: m[1] === 'Changes requested' ? 'changes-requested' : 'no-blocking', sha: m[2]!.toLowerCase(), author, url, at, ...(body.split('\n')[1]?.trim() === HOSTED_MARK ? { hosted: true as const } : {}) };
 }
 
 export function claudeReviews(reviews: Review[], comments: PullComment[], allowed: ReadonlySet<string>): ClaudeReview[] {

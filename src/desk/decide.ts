@@ -159,9 +159,13 @@ export function queueBlock(f: Facts): string | null {
   const sha = f.pull.headSha;
   if (f.pull.labels.includes(HOLD_LABEL)) return `labelled ${HOLD_LABEL}`;
   if (f.unresolvedThreads > 0) return 'a review thread is open';
-  if (claudeOnHead(f.claude ?? [], sha, f.pull.author)?.verdict === 'changes-requested') return 'Claude requested changes on the head';
   const codex = f.codex.filter((r) => r.commitId === sha).sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))[0];
   if (codex?.verdict === 'changes-requested') return 'Codex requested changes on the head';
+  // The same rule as `decide`: once Codex is in the picture, Claude's verdict no longer counts. A
+  // block that `decide` would ignore here would take the PR out and add it again on every poll.
+  const secondOpinion = Boolean(f.memory.secondOpinionAt) || f.codex.length > 0;
+  if (!secondOpinion && claudeOnHead(f.claude ?? [], sha, f.pull.author)?.verdict === 'changes-requested') return 'Claude requested changes on the head';
+  if (secondOpinion && !codex && f.memory.mergeQueued?.by === 'claude') return 'a Codex review was asked for and has not arrived';
   return null;
 }
 

@@ -885,6 +885,24 @@ describe('merge queue repos (CHG-0027)', () => {
     expect(gh.merges).toEqual([]);
   });
 
+  it('takes a head out when a Codex second opinion is asked for after it was queued', async () => {
+    gh.reviews = [{ ...codexReview('No blocking findings'), author: 'reviewer', body: `Claude review: No blocking findings at ${HEAD.slice(0, 12)}` }];
+    const store = new DeskStore(':memory:');
+    const desk = makeDesk({ queueRepos: new Set([REPO]), claudeReviewers: new Set(['reviewer']) }, store, undefined, {
+      runPython: async (argv) => {
+        const paths = (await Bun.file(argv[argv.indexOf('--paths-from') + 1]!).text()).split('\n').filter(Boolean);
+        const rows = paths.map((q) => ({ path: q, tier: TIER2_CANARIES.includes(q) ? 2 : 1, reason: 'fixture' }));
+        return { exitCode: 0, stdout: JSON.stringify({ tier: Math.max(...rows.map((r) => r.tier)), floor_note: null, paths: rows }), stderr: '' };
+      },
+    });
+    await desk.poll();
+    expect(gh.queued).toBe(true);
+    store.update(REPO, 5, { secondOpinionAt: new Date().toISOString() });
+    await desk.poll();
+    expect(gh.queued).toBe(false);
+    expect(gh.enqueued).toHaveLength(1);
+  });
+
   it('says once when the queue drops a head, and does not add it again', async () => {
     const desk = makeDesk({ queueRepos: new Set([REPO]) });
     await desk.poll();
@@ -902,4 +920,10 @@ describe('merge queue repos (CHG-0027)', () => {
     expect(gh.merges).toEqual([]);
     expect(gh.comments[0]).toContain('not accessible');
   });
+});
+
+it('reads the hosted mark only on the second line', () => {
+  const allowed = new Set(['a']);
+  const quoted = claudeReviewOf('a', `Claude review: Changes requested at ${HEAD.slice(0, 12)}\nThe desk writes ${HOSTED_MARK} in its comment.`, 'u', '2026-10-16T01:00:00Z', allowed)!;
+  expect(quoted.hosted).toBeUndefined();
 });
