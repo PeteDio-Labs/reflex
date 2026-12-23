@@ -90,7 +90,7 @@ export interface DeskEnv {
   /** CHG-0024: the Hippocampus URL and token the review ledger writes to. Empty URL turns the ledger off. */
   DESK_LEDGER_URL?: string;
   DESK_LEDGER_TOKEN?: string;
-  /** CHG-0024: days of Codex reviews the desk backfills into the ledger at start (default 10, 0 = off, at most 90). A second start writes none of them again. */
+  /** CHG-0024: days of Codex reviews the desk backfills into the ledger at start (default 0 = off, at most 90). A second start writes none of them again. */
   DESK_LEDGER_BACKFILL_DAYS?: string;
   DESK_CLASSIFIER_REPO?: string;
   DESK_CLASSIFIER_PATH?: string;

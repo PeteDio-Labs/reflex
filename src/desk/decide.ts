@@ -60,6 +60,8 @@ export interface PrMemory {
   hosted?: { sha: string; tries: number; done?: boolean };
   /** The Claude line the desk last wrote to the review ledger (PET-1237). `decide` never reads it. */
   claudeSeen?: { sha: string; verdict: string };
+  /** The Codex review the desk last wrote to the ledger, by its link. `decide` never reads it. */
+  codexSeen?: string;
   /** When the desk first saw this head waiting. The hosted review waits its turn from here. */
   hostedSeen?: { sha: string; at: string };
   /** The head the desk put in a merge queue. It does not add it twice. */

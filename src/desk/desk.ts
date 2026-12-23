@@ -522,6 +522,7 @@ export class MergeDesk {
       const f = await this.facts(repo, n);
       this.gradeQwen(repo, n, f);
       this.recordClaude(repo, n, f);
+      this.recordCodex(repo, n, f);
       const d = decide(f);
       await this.act(repo, f, d);
       this.shadowQwen(repo, n, f, d);
@@ -673,6 +674,28 @@ export class MergeDesk {
       .catch((err) => {
         forget();
         log.warn(`merge desk: recording the Claude review of ${repo}#${n} failed: ${String(err).slice(0, 200)}`);
+      })
+      .finally(() => this.inflight.delete(run));
+    this.inflight.add(run);
+  }
+
+  /**
+   * Writes the Codex review of the head to the ledger, once per review. The startup backfill is off by default, so
+   * this is the record of a review the desk queued. Like `recordClaude`, it changes no decision.
+   */
+  private recordCodex(repo: string, n: number, f: Facts): void {
+    const { store, ledger, log } = this.deps;
+    const sha = f.pull.headSha;
+    const review = f.codex.filter((r) => r.commitId === sha).at(-1);
+    if (!ledger || !review || f.memory.codexSeen === review.url) return;
+    store.update(repo, n, { codexSeen: review.url });
+    const forget = () => store.update(repo, n, { codexSeen: undefined });
+    const run = ledger
+      .record({ repo, pr: n, sha, by: 'codex', type: reviewTypeOf(f.classification.tier, 'codex').type, state: 'done', verdict: review.verdict, url: review.url, requestedBy: 'desk-seen' })
+      .then((ok) => void (ok || forget()))
+      .catch((err) => {
+        forget();
+        log.warn(`merge desk: recording the Codex review of ${repo}#${n} failed: ${String(err).slice(0, 200)}`);
       })
       .finally(() => this.inflight.delete(run));
     this.inflight.add(run);
