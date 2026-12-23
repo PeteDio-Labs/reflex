@@ -18,7 +18,7 @@
  */
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import type { Client, DMChannel } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, type Client, type DMChannel } from 'discord.js';
 import { config } from '../../config.js';
 import { logger } from '../../utils/index.js';
 import { stampPost } from '../alertLog.js';
@@ -31,6 +31,23 @@ const NotifySchema = z.object({
   /** `report`: a routine finding list. The dashboard keeps it when it can, and the DM is the fallback. */
   kind: z.enum(['report']).optional(),
 });
+
+/**
+ * The first link in the message that may become a tap (PET-1092): an https URL on GitHub or pdlab.dev.
+ * A sender can type anything, so no other host ever becomes a button.
+ */
+export function tapUrl(message: string): string | null {
+  for (const raw of message.match(/https:\/\/[^\s<>()[\]"'`]+/g) ?? []) {
+    try {
+      const u = new URL(raw.replace(/[.,;:!?*_]+$/, ''));
+      const ours = u.hostname === 'github.com' || u.hostname === 'pdlab.dev' || u.hostname.endsWith('.pdlab.dev');
+      if (ours && !u.username && !u.password && u.href.length <= 500) return u.href;
+    } catch {
+      // Not a URL.
+    }
+  }
+  return null;
+}
 
 /** Where a report goes when the dashboard is listening. Returns false when it cannot keep it, so the DM still goes. */
 export type KeepReport = (from: string, message: string, at: Date) => boolean;
@@ -69,7 +86,16 @@ export function createNotifyHandler(client: Client, keep: KeepReport = () => fal
       const dm = (await user.createDM()) as DMChannel;
       // A sender can type anything, so no mention in it may ping anyone.
       const stamp = stampPost('notify', from, message);
-      const sent = await dm.send({ content: `**${from}**\n${message}\n${stamp.line}`, allowedMentions: { parse: [] } });
+      const url = tapUrl(message);
+      const components = url ? [new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setLabel('Open').setStyle(ButtonStyle.Link).setURL(url))] : [];
+      const body = { content: `**${from}**\n${message}\n${stamp.line}`, allowedMentions: { parse: [] } };
+      // The button is a convenience. A URL Discord refuses must not cost him the message.
+      const sent = await (components.length
+        ? dm.send({ ...body, components }).catch((err: unknown) => {
+            logger.warn(`/v1/notify: Discord refused the button (${err instanceof Error ? err.name : 'unknown'}), sending the text alone`);
+            return dm.send(body);
+          })
+        : dm.send(body));
       stamp.record();
       // Log who and which message, never the body: it is a private note to Pedro.
       logger.info(`/v1/notify delivered a message from ${from} as ${sent.id} (${stamp.id})`);

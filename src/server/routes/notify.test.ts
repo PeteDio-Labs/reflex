@@ -6,6 +6,7 @@
 import { describe, it, expect, beforeEach, vi } from 'bun:test';
 import request from 'supertest';
 import { createApp } from '../index.js';
+import { tapUrl } from './notify.js';
 import { reset, size } from '../alertStore.js';
 
 const TOKEN = 'test-notify-token';
@@ -48,6 +49,33 @@ describe('auth', () => {
       .send({ from: 'a', message: 'b' })
       .expect(401);
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe('the tap on a report (PET-1092)', () => {
+  it('takes the first GitHub or pdlab.dev link and no other host', () => {
+    expect(tapUrl('9 findings https://github.com/PeteDio-Labs/petedio-iac/actions/runs/1.')).toBe('https://github.com/PeteDio-Labs/petedio-iac/actions/runs/1');
+    expect(tapUrl('see https://evil.example/x then https://docs.pdlab.dev/a')).toBe('https://docs.pdlab.dev/a');
+    for (const bad of ['no link', 'http://github.com/x', 'https://github.com.evil.com/x', 'https://evilpdlab.dev', 'https://user:pw@github.com/x']) expect(tapUrl(bad)).toBeNull();
+  });
+
+  it('sends the link as a button, and no components without one', async () => {
+    const a = fakeDiscord();
+    await post(a.client).send({ from: 'watch', message: 'run https://github.com/x/y' }).expect(200);
+    expect((a.send.mock.calls as unknown[][])[0]?.[0]).toHaveProperty('components');
+    const b = fakeDiscord();
+    await post(b.client).send({ from: 'watch', message: 'nothing to open' }).expect(200);
+    expect((b.send.mock.calls as unknown[][])[0]?.[0]).not.toHaveProperty('components');
+  });
+});
+
+describe('a refused button', () => {
+  it('sends the text alone', async () => {
+    let n = 0;
+    const a = fakeDiscord(async () => { if (n++ === 0) throw new Error('Invalid Form Body'); return { id: 'msg-2' }; });
+    const res = await post(a.client).send({ from: 'watch', message: 'run https://github.com/x/y' }).expect(200);
+    expect(res.body.messageId).toBe('msg-2');
+    expect((a.send.mock.calls as unknown[][])[1]?.[0]).not.toHaveProperty('components');
   });
 });
 
