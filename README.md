@@ -114,6 +114,10 @@ verdict to the review ledger and to its own table, where a later Codex review gr
 pass posts no comment, holds nothing and merges nothing. It needs `DESK_QWEN_URL`,
 `LLM_GATEWAY_URL` and `LLM_GATEWAY_TOKEN`, because this pass never asks Ollama direct.
 
+This pass reads a diff over 12,000 characters in parts of 9,000, split at file and hunk
+boundaries. One `block` blocks the diff. A diff that needs more than 16 parts is `too-large`.
+The fallback pass that runs while Codex is out does not split, so a long diff still holds there.
+
 `DESK_HOSTED_REVIEW=haiku|sonnet|opus` asks a hosted model about each tier 1 head that waits
 for a Claude review, and posts the `Claude review:` line with the findings and the cost. The
 line counts only when the desk's App login is also on `DESK_CLAUDE_REVIEWERS`. Leave the login
@@ -265,7 +269,7 @@ answers 404, and `lab-agent` starts without the route.
 
 | Tool | Reads |
 |---|---|
-| `query_metrics` | One named, read-only Prometheus query on metrics-240 (`service_probes`, `probes_down`, `targets_up`, `cpu_busy_percent`, `memory_available_percent`, `root_disk_used_percent`), optionally for one `instance`. The caller never writes PromQL, and at most 60 series return. `source` names the query and the series count. Offered when `LAB_PROMETHEUS_URL` is set (PET-991) |
+| `query_metrics` | One named, read-only Prometheus query on metrics-240 (`service_probes`, `probes_down`, `targets_up`, `cpu_busy_percent`, `memory_available_percent`, `root_disk_used_percent`, `gpu_memory_used_percent`, `gpu_temperature_celsius`, `thalamus_lane_up`, `thalamus_calls_last_hour`), optionally for one `instance`. The caller never writes PromQL, and at most 60 series return. `source` names the query and the series count. Offered when `LAB_PROMETHEUS_URL` is set (PET-991) |
 | `what_changed` | The lab's change feed in Loki (petedio-pm `scripts/change_feed.py`): change opened and closed events and merged PRs, newest first by event time, each with its CHG ID or `solo`. Each change shows whose idea it was (`ideaBy`: pedro or claude). Filters: `change_id`, `repo`, `pet`, `idea_by`. Offered when `LAB_LOKI_URL` is set (PET-1099) |
 | `find_in_library`, `trace_request`, `list_queue`, `list_queue_errors`, `diagnose_dead_download`, `check_vpn`, `check_seerr_drift`, `get_now_playing`, `check_storage_pools`, `check_disk_space`, `check_indexers`, `check_app_versions`, `list_partial_files` | tracerr on 237, `POST /api/tool/<name>`, read-only. An `ok:false` answer reaches the model as a finding |
 | `search_knowledge` | petedio-search, when `LAB_SEARCH_TOKEN` is set. It reranks by default; `LAB_SEARCH_RERANK=off` turns that off |

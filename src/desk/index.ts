@@ -2,6 +2,7 @@
  * Starts the merge desk when DESK_MODE asks for it (PET-645), and holds the one instance
  * the Discord button handler and /health read.
  */
+import { splittingReviewer, SPLIT } from './qwen-split.js';
 import { gatewayFromEnv } from '../clients/llmGateway.js';
 import { gatewayReviewer, ollamaReviewer, type QwenReviewer, type QwenSettings } from './qwen.js';
 import type { Client } from 'discord.js';
@@ -188,11 +189,13 @@ export function shadowQwenReviewer(q: QwenSettings, env: { LLM_GATEWAY_URL?: str
     logger.error('[Desk] DESK_QWEN_SHADOW is on but the llm gateway is not set, so the record-only pass is off');
     return undefined;
   }
-  return gatewayReviewer(gateway, { ...q, priority: 9 }, {
+  const reviewer = gatewayReviewer(gateway, { ...q, priority: 9 }, {
     review: async () => {
       throw new Error('the llm gateway is unreachable, and the record-only pass does not ask Ollama direct');
     },
   });
+  // Half the heads are too long for one prompt, so this pass reads them in parts. The fallback pass does not.
+  return splittingReviewer(reviewer, { ...SPLIT, maxDiffChars: q.maxDiffChars }, (line) => logger.info(`merge desk: record-only Qwen ${line}`));
 }
 
 /** Through llm-gateway when LLM_GATEWAY_URL and LLM_GATEWAY_TOKEN are both set, and Ollama direct otherwise. */
