@@ -345,8 +345,9 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
       const started = Date.now();
       try {
         const signal = AbortSignal.any([req.signal, AbortSignal.timeout(deps.deadlineMs ?? ASK_DEADLINE_MS)]);
-        // The machine sees read tools only: request_action is the one write path, and it stays in the original loop.
-        const machineTools = isMedia && deps.machine === 'on' ? new Map([...deps.mediaTools!].filter(([name]) => name !== PROPOSE_TOOL)) : undefined;
+        // The machine's model gets no tools and plans read tools only. Code alone calls request_action, for the search card
+        // on a missing title (PET-1069), so the map keeps it. It only builds a card, and a tap runs it.
+        const machineTools = isMedia && deps.machine === 'on' ? deps.mediaTools : undefined;
         let machineRun: Awaited<ReturnType<typeof runMachine>> | undefined;
         if (machineTools) {
           machineRun = await runMachine(body.question, machineTools, deps.callModel, deps.model, signal, {

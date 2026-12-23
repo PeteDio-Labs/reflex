@@ -69,6 +69,24 @@ describe('LAB_MACHINE', () => {
     expect(m.bodies[1]?.tools).toBeDefined();
   });
 
+  it('on: a missing title on a healthy stack ends in the search card, which the server must pass through (PET-1069)', async () => {
+    const f = (check: string, status: string) => ({ check, status, note: 'x' });
+    const findings = ['check_storage_pools', 'check_disk_space', 'check_vpn', 'check_indexers', 'list_queue_errors'].map((c) => f(c, 'ok')).concat(f('trace_request', 'attention'));
+    const card = { action: 'download', kind: 'movie', title: 'Dune', label: 'Search for Dune (Radarr)', confirm: true };
+    const tools = new Map(
+      ([
+        { ...mk('ask_doctor'), input: z.object({ title: z.string().optional(), season: z.number().optional() }), run: async () => ({ source: 'doctor', data: { findings } }) },
+        { ...mk('request_action'), input: z.object({ action: z.string(), title: z.string().optional(), season: z.number().optional() }), run: async () => ({ source: 'library', data: { proposal: card } }) },
+      ] as LabTool[]).map((t) => [t.name, t] as const),
+    );
+    const m = model([text('{"intent":"missing","title":"Dune","steps":[]}'), text('Dune has no file.')]);
+    const h = createLabHandler({ askToken: ASK, tools: new Map(), mediaTools: tools, callModel: m.call, model: 'm', checks: {}, machine: 'on', log: () => {} });
+    const res = await post(h, 'why is Dune missing');
+    const body = (await res.json()) as { proposals: unknown[]; machine?: unknown };
+    expect(body.proposals).toEqual([card]);
+    for (const b of m.bodies) expect(b.tools).toBeUndefined();
+  });
+
   it('shadow: the original loop answers, then one plan call is logged beside the tools it used', async () => {
     const m = model([toolUse('list_queue'), text('Two items.'), text('{"intent":"queue","steps":[{"tool":"list_queue","args":{}}]}')]);
     const logs: Array<[string, unknown]> = [];
