@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { encodeRecord } from '../desk/review-ledger.js';
 import { readLedger, summary } from './ledger.js';
 
 const line = (o: string, at = '2026-12-22T00:00:00Z') => ({ text: `REVIEW v=1 ${o}`, at });
@@ -31,6 +32,14 @@ describe('readLedger', () => {
     ]);
     expect(r.cases).toEqual([]);
     expect(r.skipped).toEqual({ 'missing repo, pr or sha': 1, 'a label is not in the allowed set': 1, 'not a REVIEW v=1 line': 1 });
+  });
+  test('keeps the verdicts and counts the desk really writes', () => {
+    const entry = (sha: string, verdict: string, p: { p0: number; p1: number; p2: number; p3: number }) => ({
+      text: encodeRecord({ repo: 'reflex', pr: 7, sha, by: 'codex', type: 'R3', state: 'done', effort: 'high', verdict, p }),
+    });
+    const r = readLedger([entry('abcdef1', 'no-blocking', { p0: 0, p1: 0, p2: 0, p3: 0 }), entry('abcdef2', 'changes-requested', { p0: 0, p1: 1, p2: 2, p3: 0 })]);
+    expect(r.cases.map((c) => [c.verdict, c.p])).toEqual([['no-blocking', 0], ['changes-requested', 3]]);
+    expect(r.skipped).toEqual({});
   });
   test('an empty ledger yields no cases and says so', () => {
     const r = readLedger([]);
