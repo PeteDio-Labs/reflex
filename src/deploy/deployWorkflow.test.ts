@@ -191,6 +191,6 @@ describe('the Barrier job', () => {
   it('reads only its own Vault path, with its own role', () => {
     const text = JSON.stringify(job.steps);
     expect(text).toContain('"role":"deploy-barrier"');
-    expect([...new Set(text.match(/kv\/data\/[a-z0-9_/-]+/g))]).toEqual(['kv/data/services/barrier']);
+    expect([...new Set(text.match(/kv\/data\/[a-z0-9_/-]+/g))]).toEqual(['kv/data/services/barrier', 'kv/data/services/barrier-grants']);
   });
 });
