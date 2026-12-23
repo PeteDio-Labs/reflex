@@ -20,7 +20,7 @@
  */
 import type { CodexQueue, QueueResult } from './codex.js';
 import { codexReviews } from './codex.js';
-import { claudeReviews } from './claude-review.js';
+import { claudeOnHead, claudeReviews } from './claude-review.js';
 import type { ClassifierSource, RunPython } from './classify.js';
 import { classify } from './classify.js';
 import type { QwenReviewer } from './qwen.js';
@@ -516,6 +516,7 @@ export class MergeDesk {
     try {
       const f = await this.facts(repo, n);
       this.gradeQwen(repo, n, f);
+      this.recordClaude(repo, n, f);
       const d = decide(f);
       await this.act(repo, f, d);
       this.shadowQwen(repo, n, f, d);
@@ -644,6 +645,31 @@ export class MergeDesk {
       }
     }
     return { checked: open.length, reverted, read };
+  }
+
+  /**
+   * PET-1237: writes the Claude line on the head to the review ledger, once, so Qwen's verdicts have
+   * something to be scored against. It changes no decision. A hosted line is recorded where it is posted.
+   */
+  private recordClaude(repo: string, n: number, f: Facts): void {
+    const { store, ledger, log } = this.deps;
+    const sha = f.pull.headSha;
+    const review = claudeOnHead(f.claude ?? [], sha, f.pull.author);
+    if (!ledger || !review || review.hosted) return;
+    const seen = f.memory.claudeSeen;
+    if (seen?.sha === sha && seen.verdict === review.verdict) return;
+    store.update(repo, n, { claudeSeen: { sha, verdict: review.verdict } });
+    const forget = () => store.update(repo, n, { claudeSeen: undefined });
+    const run = ledger
+      .record({ repo, pr: n, sha, by: 'claude', type: reviewTypeOf(f.classification.tier, 'claude').type, state: 'done', verdict: review.verdict, requestedBy: 'desk-seen' })
+      // A write that did not land is tried again on the next pass.
+      .then((ok) => void (ok || forget()))
+      .catch((err) => {
+        forget();
+        log.warn(`merge desk: recording the Claude review of ${repo}#${n} failed: ${String(err).slice(0, 200)}`);
+      })
+      .finally(() => this.inflight.delete(run));
+    this.inflight.add(run);
   }
 
   /**

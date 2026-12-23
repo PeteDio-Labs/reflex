@@ -757,6 +757,30 @@ describe('review-only repos (CHG-0024)', () => {
   });
 });
 
+describe('Claude lines in the review ledger (PET-1237)', () => {
+  const on = { claudeReviewers: new Set(['petedillo']), authors: new Set(['petedio-cloud-threads[bot]']) };
+  const line = (words: string) => ({ author: 'petedillo', body: `Claude review: ${words} at ${HEAD.slice(0, 12)}`, htmlUrl: 'https://github.com/c/1', updatedAt: '2026-11-15T01:00:00Z' });
+
+  it('records a line on the head once, and again when the word changes', async () => {
+    const records: { by: string; verdict?: string; requestedBy?: string }[] = [];
+    let lands = false;
+    gh.pull.author = 'petedio-cloud-threads[bot]';
+    gh.reviews = [];
+    gh.issueComments = [line('Changes requested')];
+    const desk = makeDesk(on, new DeskStore(':memory:'), undefined, { ledger: { record: async (r) => (records.push(r), lands) } });
+    const run = async () => {
+      await desk.evaluate(REPO, 5);
+      await settle(desk);
+    };
+    await run(); // the write does not land, so the next pass tries again
+    lands = true;
+    await run();
+    await run();
+    expect(records.map((r) => r.verdict)).toEqual(['changes-requested', 'changes-requested']);
+    expect(records[0]).toMatchObject({ by: 'claude', requestedBy: 'desk-seen' });
+  });
+});
+
 describe('record-only Qwen pass (CHG-0027)', () => {
   it('records each new head once and changes no decision', async () => {
     const store = new DeskStore(':memory:');
