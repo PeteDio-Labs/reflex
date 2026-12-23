@@ -704,6 +704,6 @@ When one lab apply finishes, Reflex starts the next (CHG-0028, PET-1248). To que
 - `target` is a playbook from `scripts/lab-playbooks.txt`. `args` is optional: `batch=apps`, `batch=platform`, `batch=plex` or `batch=rest`; `base/patch-guests.yml` needs one. An `id` starts with a letter.
 - Reflex dispatches `playbook_apply` of `lab-action.yml` with the restart card's GitHub App. Every run still waits for Pedro's tap on `lab-write`.
 - Pedro gets one message when a run waits at that tap, and one when a queue halts.
-- Queues run in file order, one step at a time, and never while an earlier run is still in flight. A pass that keeps failing for 10 minutes sends one message. A run that does not succeed, a rejected tap included, halts its queue. The next queue still runs.
+- Queues run in file order, one step at a time, and never while a run it started is still in flight. It also waits while any run of `petedio-iac` is `pending`, because a newer apply cancels a pending one in the `lab-write` group. A run started by hand just after that check can still cancel one, and a cancelled step halts its queue. A pass that keeps failing for 10 minutes sends one message. A run that does not succeed, a rejected tap included, halts its queue. The next queue still runs.
 - To retry, add the remaining steps under a new `id`. Remove finished queues: a lost state file would start them again.
 - Reflex reads the file every minute. GitHub can serve the previous copy for a few minutes after a merge.

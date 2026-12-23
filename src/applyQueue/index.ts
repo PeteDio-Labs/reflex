@@ -29,20 +29,23 @@ export function startApplyQueue(client: Client, ownerUserId: string, env: ApplyQ
   const statePath = applyQueueStatePath(env);
   if (!restartCardConfigured() || !statePath) return void logger.warn('[ApplyQueue] off: it needs the lab-action App and a state path');
   const { repo, workflow } = config.labAction;
+  const notify = async (text: string): Promise<void> => {
+    const user = await client.users.fetch(ownerUserId);
+    const dm = (await user.createDM()) as DMChannel;
+    await dm.send({ content: text, allowedMentions: { parse: [] }, flags: MessageFlags.SuppressEmbeds });
+  };
   let runner: ApplyQueueRunner;
   try {
     runner = new ApplyQueueRunner({
       settings: { repo, workflow, statePath, queueUrl: `https://raw.githubusercontent.com/${repo}/main/apply-queue.json` },
       token: () => mintRestartToken(),
       log: logger,
-      notify: async (text) => {
-        const user = await client.users.fetch(ownerUserId);
-        const dm = (await user.createDM()) as DMChannel;
-        await dm.send({ content: text, allowedMentions: { parse: [] }, flags: MessageFlags.SuppressEmbeds });
-      },
+      notify,
     });
   } catch (e) {
-    return void logger.error(`[ApplyQueue] off: the state file cannot be read: ${(e as Error).message}`);
+    const why = `the state file cannot be read: ${(e as Error).message}`;
+    logger.error(`[ApplyQueue] off: ${why}`);
+    return void notify(`Apply queue is off: ${why}`).catch((n: Error) => logger.error(`[ApplyQueue] the message did not send: ${n.message}`));
   }
   setInterval(() => void runner.tick().catch((e: Error) => logger.error(`[ApplyQueue] pass failed: ${e.message}`)), 60_000);
   logger.info('[ApplyQueue] on');

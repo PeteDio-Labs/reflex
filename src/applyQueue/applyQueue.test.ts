@@ -28,6 +28,7 @@ function world(queues: unknown[] = one) {
     creates: true,
     notifyFails: false,
     now: 0,
+    pending: 0,
     sent: [] as string[],
     dispatched: [] as Array<Record<string, string>>,
     runs: [] as Run[],
@@ -45,6 +46,7 @@ function world(queues: unknown[] = one) {
       }
       return new Response(null, { status: w.dispatchStatus });
     }
+    if (url.includes('status=pending')) return Response.json({ total_count: w.pending });
     const id = /\/actions\/runs\/(\d+)$/.exec(url)?.[1];
     if (id && !w.runs[Number(id) - 1]) return new Response(null, { status: 404 });
     return Response.json(id ? w.runs[Number(id) - 1] : { workflow_runs: w.runs });
@@ -205,6 +207,28 @@ describe('apply queue runner', () => {
     await expect(r.tick()).rejects.toThrow();
     await expect(r.tick()).rejects.toThrow();
     expect(w.sent).toEqual(['Apply queue is stuck: the queue file answered HTTP 500']);
+  });
+
+  test('errors that keep changing still count as stuck', async () => {
+    const { w, make } = world();
+    const r = make();
+    w.queueStatus = 502;
+    await expect(r.tick()).rejects.toThrow();
+    w.now = 11 * 60_000;
+    w.queueStatus = 503;
+    await expect(r.tick()).rejects.toThrow();
+    expect(w.sent.length).toBe(1);
+  });
+
+  test('it waits while another run is queued behind lab-write', async () => {
+    const { w, make } = world();
+    const r = make();
+    w.pending = 1;
+    await r.tick();
+    expect(w.dispatched).toEqual([]);
+    w.pending = 0;
+    await r.tick();
+    expect(w.dispatched.length).toBe(1);
   });
 
   test('ids start with a letter, and a patch step needs a batch', () => {

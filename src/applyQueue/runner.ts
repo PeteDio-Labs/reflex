@@ -13,7 +13,7 @@
  * that a run waits for a tap now.
  */
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
 import { GITHUB_API, githubHeaders } from '../vendors/github.js';
 import { parseQueues, stepKey, type Queue, type QueueStep } from './queue.js';
 
@@ -21,7 +21,7 @@ const TIMEOUT_MS = 15_000;
 /** A dispatched run shows in the list within seconds. Past this, the queue halts rather than guess. */
 const APPEAR_MS = 10 * 60_000;
 const KEEP_QUEUES = 100;
-/** A pass that keeps failing this long is told to him, once per reason. */
+/** A pass that keeps failing this long is told to him, once until a pass succeeds. */
 const STUCK_MS = 10 * 60_000;
 
 export interface ApplyQueueSettings {
@@ -72,7 +72,7 @@ export class ApplyQueueRunner {
   private state: State = {};
   private busy = false;
   private seen = '';
-  private stuck: { why: string; since: number; told: boolean } | null = null;
+  private stuck: { since: number; told: boolean } | null = null;
 
   constructor(private readonly d: ApplyQueueDeps) {
     this.load();
@@ -96,7 +96,14 @@ export class ApplyQueueRunner {
     // Only a queue that left the file and has nothing in flight is forgotten, oldest first.
     const gone = ids.filter((id) => !inFile!.has(id) && !Object.values(this.state[id]!).some((r) => r.state === 'started'));
     for (const id of gone.slice(0, Math.max(0, ids.length - KEEP_QUEUES))) delete this.state[id];
-    writeFileSync(`${p}.tmp`, JSON.stringify(this.state));
+    // Synced before the rename, so a power loss never leaves a cut-off file.
+    const fd = openSync(`${p}.tmp`, 'w');
+    try {
+      writeSync(fd, JSON.stringify(this.state));
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
     renameSync(`${p}.tmp`, p);
   }
 
@@ -135,7 +142,7 @@ export class ApplyQueueRunner {
   }
 
   private async tellStuck(why: string): Promise<void> {
-    if (this.stuck?.why !== why) this.stuck = { why, since: this.now(), told: false };
+    this.stuck ??= { since: this.now(), told: false };
     if (this.stuck.told || this.now() - this.stuck.since < STUCK_MS) return;
     try {
       await this.d.notify(`Apply queue is stuck: ${why}`);
@@ -158,6 +165,8 @@ export class ApplyQueueRunner {
     const queues = await this.queues();
     // Never a second apply while one is in flight, whatever the file now says.
     if (inFlight) return;
+    // A run already queued behind the lab-write group would be cancelled by a newer one, so wait for it.
+    if (queues.length && (await this.anotherPending())) return;
     for (const q of queues) {
       const records = Object.hasOwn(this.state, q.id) ? this.state[q.id]! : {};
       // Any failed record halts the queue, a step since edited away included.
@@ -169,6 +178,12 @@ export class ApplyQueueRunner {
       break;
     }
     await this.tellFailures();
+  }
+
+  private async anotherPending(): Promise<boolean> {
+    const res = await this.gh('/actions/runs?status=pending&per_page=1');
+    if (!res.ok) throw new Error(`reading pending runs answered HTTP ${res.status}`);
+    return ((await res.json()) as { total_count?: number }).total_count !== 0;
   }
 
   private async settle(rec: StepRecord): Promise<void> {
