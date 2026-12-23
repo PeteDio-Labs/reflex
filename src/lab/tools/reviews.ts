@@ -16,6 +16,7 @@
  * a Codex finding into a model prompt.
  */
 import { z } from 'zod';
+import { scoreReviews } from '../../review-replay/score.js';
 import { parseRecord, type ReviewRecord } from '../../desk/review-ledger.js';
 import { readEntries, type Entry, type HippocampusConfig } from './hippocampus.js';
 import { LabToolError, type LabTool } from './types.js';
@@ -110,6 +111,7 @@ export function reviewsTool(cfg: HippocampusConfig): LabTool {
     description:
       'List the code reviews the lab recorded, newest first, from the review ledger in the Hippocampus journal: repo, PR, the head sha reviewed, reviewer, review type (R0 to R6), state ' +
       '(requested, queued, done, failed, rate_limited), verdict, finding counts p0 to p3 and a link. Filter by repo, pr, reviewer or state. ' +
+      '`score` compares each Qwen verdict with Codex, or Claude, on the same head, beside what always blocking would have agreed on. ' +
       'It holds verdicts and counts, never the review text. A review of an older head does not cover a newer push: compare head_sha with the PR head.',
     input,
     async run(i: z.infer<typeof input>) {
@@ -126,7 +128,8 @@ export function reviewsTool(cfg: HippocampusConfig): LabTool {
       }
       return {
         source: `Hippocampus journal: read ${r.read} entries over ${days} d, ${r.tagged} tagged ${REVIEW_TAG}, ${r.unparsed} did not parse, ${rows.length} matched, ${Math.min(rows.length, limit)} shown${r.truncated ? `; READ HIT ITS ${READ_LIMIT} ENTRY LIMIT, older reviews may be missing` : ''}`,
-        data: { truncated: r.truncated, reviews: rows.slice(0, limit) },
+        // The score pairs reviewers, so it reads every reviewer and state of the chosen repo and PR.
+        data: { truncated: r.truncated, score: scoreReviews(r.reviews.filter((x) => (!i.repo || x.repo === i.repo) && (!i.pr || x.pr === i.pr))), reviews: rows.slice(0, limit) },
       };
     },
   };

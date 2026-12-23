@@ -118,6 +118,10 @@ This pass reads a diff over 12,000 characters in parts of 9,000, split at file a
 boundaries. One `block` blocks the diff. A diff that needs more than 16 parts is `too-large`.
 The fallback pass that runs while Codex is out does not split, so a long diff still holds there.
 
+The desk also writes each `Claude review:` line it reads on a head to the ledger. `lab_reviews`
+returns a `score`: Qwen against Codex, or Claude, on the same head, beside what always
+blocking would have agreed on.
+
 `DESK_HOSTED_REVIEW=haiku|sonnet|opus` asks a hosted model about each tier 1 head that waits
 for a Claude review, and posts the `Claude review:` line with the findings and the cost. The
 line counts only when the desk's App login is also on `DESK_CLAUDE_REVIEWERS`. Leave the login

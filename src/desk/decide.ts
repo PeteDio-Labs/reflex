@@ -56,6 +56,8 @@ export interface PrMemory {
   qwenShadow?: { sha: string; tries: number; done?: boolean };
   /** The hosted review of one head (CHG-0027). `decide` never reads it: only the posted line counts. */
   hosted?: { sha: string; tries: number; done?: boolean };
+  /** The Claude line the desk last wrote to the review ledger (PET-1237). `decide` never reads it. */
+  claudeSeen?: { sha: string; verdict: string };
   /** When the desk first saw this head waiting. The hosted review waits its turn from here. */
   hostedSeen?: { sha: string; at: string };
   /** The head the desk put in a merge queue. It does not add it twice. */
