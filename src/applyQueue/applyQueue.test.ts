@@ -28,7 +28,7 @@ function world(queues: unknown[] = one) {
     creates: true,
     notifyFails: false,
     now: 0,
-    pending: 0,
+    others: [] as Array<{ id: number; html_url: string; status: string; path: string; display_title: string }>,
     sent: [] as string[],
     dispatched: [] as Array<Record<string, string>>,
     runs: [] as Run[],
@@ -46,7 +46,8 @@ function world(queues: unknown[] = one) {
       }
       return new Response(null, { status: w.dispatchStatus });
     }
-    if (url.includes('status=pending')) return Response.json({ total_count: w.pending });
+    const status = /\/actions\/runs\?status=(\w+)/.exec(url)?.[1];
+    if (status) return Response.json({ workflow_runs: w.others.filter((o) => o.status === status) });
     const id = /\/actions\/runs\/(\d+)$/.exec(url)?.[1];
     if (id && !w.runs[Number(id) - 1]) return new Response(null, { status: 404 });
     return Response.json(id ? w.runs[Number(id) - 1] : { workflow_runs: w.runs });
@@ -220,15 +221,38 @@ describe('apply queue runner', () => {
     expect(w.sent.length).toBe(1);
   });
 
-  test('it waits while another run is queued behind lab-write', async () => {
+  const other = (status: string, title = 'lab-action playbook_apply x/y.yml [solo PET-1 ]', path = '.github/workflows/lab-action.yml') => ({ id: 99, html_url: 'u/99', status, path, display_title: title });
+
+  for (const status of ['queued', 'pending', 'waiting', 'in_progress']) {
+    test(`it starts nothing while another apply is ${status}`, async () => {
+      const { w, make } = world();
+      const r = make();
+      w.others = [other(status)];
+      await r.tick();
+      expect(w.dispatched).toEqual([]);
+      w.others = [];
+      await r.tick();
+      expect(w.dispatched.length).toBe(1);
+    });
+  }
+
+  test('a check, or a workflow outside lab-write, does not hold the queue', async () => {
+    const { w, make } = world();
+    w.others = [other('in_progress', 'lab-action playbook_check x/y.yml [solo PET-1]'), other('waiting', 'terraform', '.github/workflows/terraform.yml')];
+    await make().tick();
+    expect(w.dispatched.length).toBe(1);
+  });
+
+  test('a long hold is told once, with the run to tap or cancel', async () => {
     const { w, make } = world();
     const r = make();
-    w.pending = 1;
+    w.others = [other('waiting', 'aws-apply', '.github/workflows/aws-apply.yml')];
     await r.tick();
-    expect(w.dispatched).toEqual([]);
-    w.pending = 0;
+    expect(w.sent).toEqual([]);
+    w.now = 31 * 60_000;
     await r.tick();
-    expect(w.dispatched.length).toBe(1);
+    await r.tick();
+    expect(w.sent).toEqual(['Apply queue is waiting behind another run. Tap or cancel it:\nu/99']);
   });
 
   test('ids start with a letter, and a patch step needs a batch', () => {
