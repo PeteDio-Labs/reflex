@@ -32,7 +32,7 @@ export const QUERIES = {
   gpu_memory_used_percent: { help: 'GPU memory in use percent per card', promql: '100 * nvidia_smi_memory_used_bytes{{sel}} / nvidia_smi_memory_total_bytes{{sel}}', label: 'instance', keep: ['uuid', 'name'] },
   gpu_temperature_celsius: { help: 'GPU temperature per card', promql: 'nvidia_smi_temperature_gpu{{sel}}', label: 'instance', keep: ['uuid', 'name'] },
   thalamus_lane_up: { help: 'Thalamus Ollama lanes: 1 up, 0 down', promql: 'thalamus_lane_up{{sel}}', label: 'instance', keep: ['lane', 'model'] },
-  thalamus_calls_last_hour: { help: 'Thalamus model calls in the last hour by caller, lane and result', promql: 'sum by (instance, caller, lane, result) (increase(thalamus_calls_total{{sel}}[1h])) > 0', label: 'instance', keep: ['caller', 'lane', 'result'] },
+  thalamus_calls_last_hour: { help: 'Thalamus model calls in the last hour by caller, lane and result; the first call of a series after a gateway restart is not counted', promql: 'sum by (instance, caller, lane, result) (increase(thalamus_calls_total{{sel}}[1h])) > 0', label: 'instance', keep: ['caller', 'lane', 'result'] },
 } as const;
 
 type Name = keyof typeof QUERIES;
