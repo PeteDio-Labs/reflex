@@ -77,6 +77,13 @@ export class DeskStore {
         review_key TEXT PRIMARY KEY,
         written_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS codex_requests (
+        pr       TEXT PRIMARY KEY,
+        repo     TEXT NOT NULL,
+        n        INTEGER NOT NULL,
+        effort   TEXT NOT NULL,
+        attempts INTEGER NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS desk_prs (
         pr         TEXT PRIMARY KEY,
         memory     TEXT NOT NULL,
@@ -96,6 +103,19 @@ export class DeskStore {
 
   markBackfilled(key: string): void {
     this.db.prepare('INSERT OR IGNORE INTO review_backfill (review_key, written_at) VALUES (?, ?)').run(key, new Date().toISOString());
+  }
+
+  /** PET-1143: thread requests for Codex that have no result yet, so a restart can queue them again. */
+  codexPending(): { repo: string; n: number; effort: 'low' | 'medium' | 'high'; attempts: number }[] {
+    return this.db.query('SELECT repo, n, effort, attempts FROM codex_requests').all() as { repo: string; n: number; effort: 'low' | 'medium' | 'high'; attempts: number }[];
+  }
+
+  codexSave(repo: string, n: number, effort: string, attempts: number): void {
+    this.db.query('INSERT OR REPLACE INTO codex_requests (pr, repo, n, effort, attempts) VALUES (?, ?, ?, ?, ?)').run(`${repo}#${n}`, repo, n, effort, attempts);
+  }
+
+  codexDone(repo: string, n: number): void {
+    this.db.query('DELETE FROM codex_requests WHERE pr = ?').run(`${repo}#${n}`);
   }
 
   get(repo: string, n: number): DeskMemory {
