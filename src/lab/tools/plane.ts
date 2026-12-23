@@ -26,6 +26,7 @@
  */
 import { z } from 'zod';
 import { fetchWithTimeout, LabToolError, type LabTool } from './types.js';
+import { planeHeaders, planeWorkspaceUrl } from '../../vendors/plane.js';
 
 export const MAX_KEYS = 10;
 export const KEY_PATTERN = /^[A-Z][A-Z0-9]{1,9}-\d{1,5}$/;
@@ -67,11 +68,10 @@ export class PlaneClient {
   }
 
   private async get(path: string, allow404 = false): Promise<unknown | typeof NOT_FOUND> {
-    const base = this.cfg.baseUrl.replace(/\/$/, '');
     const res = await fetchWithTimeout(
       this.cfg.fetch ?? fetch,
-      `${base}/api/v1/workspaces/${encodeURIComponent(this.cfg.workspace)}${path}`,
-      { method: 'GET', headers: { 'X-API-Key': this.cfg.token }, redirect: 'error' },
+      `${planeWorkspaceUrl(this.cfg.baseUrl, this.cfg.workspace)}${path}`,
+      { method: 'GET', headers: planeHeaders(this.cfg.token), redirect: 'error' },
       this.cfg.timeoutMs ?? 8_000,
       `Plane ${path}`,
     );

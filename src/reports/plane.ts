@@ -9,6 +9,7 @@
  * ⚠ fetch HAS NO DEFAULT TIMEOUT. Every call carries one.
  */
 import type { PlaneSettings } from './settings.js';
+import { planeHeaders, planeWorkspaceUrl } from '../vendors/plane.js';
 
 const REQUEST_TIMEOUT_MS = 20_000;
 const MAX_PAGES = 40;
@@ -108,12 +109,12 @@ export class PlaneClient {
   }
 
   private projectUrl(path: string): string {
-    return `${this.s.baseUrl}/api/v1/workspaces/${this.s.workspace}/projects/${this.s.projectId}/${path}`;
+    return `${planeWorkspaceUrl(this.s.baseUrl, this.s.workspace)}/projects/${this.s.projectId}/${path}`;
   }
 
   private async get<T>(what: string, url: string): Promise<T> {
     const res = await this.fetchImpl(url, {
-      headers: { 'X-API-Key': this.s.apiKey, Accept: 'application/json' },
+      headers: planeHeaders(this.s.apiKey),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!res.ok) {
@@ -160,7 +161,7 @@ export class PlaneClient {
     });
     const res = await this.fetchImpl(this.projectUrl('work-items/'), {
       method: 'POST',
-      headers: { 'X-API-Key': this.s.apiKey, 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: { ...planeHeaders(this.s.apiKey), 'Content-Type': 'application/json' },
       body: JSON.stringify({
         name: item.name,
         description_html: item.descriptionHtml,
