@@ -1,0 +1,164 @@
+import { describe, expect, test } from 'bun:test';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { applyQueueStatePath } from './index.js';
+import { parseQueues } from './queue.js';
+import { ApplyQueueRunner } from './runner.js';
+
+const step = (target: string, pet = 'PET-1248') => ({ target, pet });
+const file = (queues: unknown[]) => JSON.stringify({ queues });
+const A = 'services/configure-a.yml';
+const B = 'services/configure-b.yml';
+const one = [{ id: 'q1', change: 'CHG-0028', steps: [step(A), step(B)] }];
+
+interface Run {
+  id: number;
+  html_url: string;
+  status: string;
+  conclusion: string | null;
+  display_title: string;
+}
+
+function world(queues: unknown[] = one) {
+  const w = {
+    text: file(queues),
+    queueStatus: 200,
+    dispatchStatus: 204,
+    creates: true,
+    notifyFails: false,
+    now: 0,
+    sent: [] as string[],
+    dispatched: [] as Array<Record<string, string>>,
+    runs: [] as Run[],
+    statePath: join(mkdtempSync(join(tmpdir(), 'aq-')), 'state.json'),
+  };
+  let n = 0;
+  const fetchImpl = (async (url: string, init?: RequestInit) => {
+    if (url === 'queue') return new Response(w.text, { status: w.queueStatus });
+    if (url.endsWith('/dispatches')) {
+      const i = (JSON.parse(String(init!.body)) as { inputs: Record<string, string> }).inputs;
+      w.dispatched.push(i);
+      if (w.creates) {
+        const id = w.runs.length + 1;
+        w.runs.push({ id, html_url: `u/${id}`, status: 'queued', conclusion: null, display_title: `lab-action playbook_apply ${i.target} [${i.change_id} ${i.pet} ${i.request_id}]` });
+      }
+      return new Response(null, { status: w.dispatchStatus });
+    }
+    const id = /\/actions\/runs\/(\d+)$/.exec(url)?.[1];
+    return Response.json(id ? w.runs[Number(id) - 1] : { workflow_runs: w.runs });
+  }) as unknown as typeof fetch;
+  const make = () =>
+    new ApplyQueueRunner({
+      settings: { repo: 'o/r', workflow: 'lab-action.yml', queueUrl: 'queue', statePath: w.statePath },
+      token: async () => 't',
+      notify: async (t) => {
+        if (w.notifyFails) throw new Error('discord down');
+        w.sent.push(t);
+      },
+      log: { info: () => {}, error: () => {} },
+      fetchImpl,
+      now: () => w.now,
+      nonce: () => `${++n}`,
+    });
+  const end = (i: number, conclusion: string) => Object.assign(w.runs[i]!, { status: 'completed', conclusion });
+  return { w, make, end };
+}
+
+describe('apply queue runner', () => {
+  test('starts one step, asks for a tap only when the run waits, then starts the next', async () => {
+    const { w, make, end } = world();
+    const r = make();
+    await r.tick();
+    expect(w.dispatched).toEqual([{ action: 'playbook_apply', target: A, args: '', change_id: 'CHG-0028', pet: 'PET-1248', request_id: 'q1' }]);
+    await r.tick();
+    expect(w.sent).toEqual([]);
+    w.runs[0]!.status = 'waiting';
+    await r.tick();
+    await r.tick();
+    expect(w.sent).toEqual([`Tap needed: ${A} for CHG-0028 PET-1248 (queue q1)\nu/1`]);
+    end(0, 'success');
+    await r.tick();
+    expect(w.dispatched.map((d) => d.target)).toEqual([A, B]);
+    end(1, 'success');
+    await r.tick();
+    await r.tick();
+    expect(w.dispatched.length).toBe(2);
+  });
+
+  test('a restart remembers what it started', async () => {
+    const { w, make } = world();
+    await make().tick();
+    await make().tick();
+    expect(w.dispatched.length).toBe(1);
+  });
+
+  test('a failed run halts its queue, and the next queue still runs', async () => {
+    const two = [...one, { id: 'q2', change: 'solo', steps: [step(B, 'PET-2')] }];
+    const { w, make, end } = world(two);
+    const r = make();
+    await r.tick();
+    end(0, 'cancelled');
+    await r.tick();
+    expect(w.sent).toEqual([`Apply queue halted: ${A} for CHG-0028 PET-1248 (queue q1)\nthe run ended cancelled\nu/1`]);
+    await r.tick();
+    await r.tick();
+    expect(w.dispatched.map((d) => d.pet)).toEqual(['PET-1248', 'PET-2']);
+  });
+
+  test('a message that does not send is tried again', async () => {
+    const { w, make, end } = world();
+    const r = make();
+    await r.tick();
+    end(0, 'failure');
+    w.notifyFails = true;
+    await expect(r.tick()).rejects.toThrow('discord down');
+    w.notifyFails = false;
+    await r.tick();
+    expect(w.sent.length).toBe(1);
+  });
+
+  test('a refused start halts, and a lost one is never sent twice', async () => {
+    const refused = world();
+    refused.w.dispatchStatus = 422;
+    refused.w.creates = false;
+    await refused.make().tick();
+    expect(refused.w.sent[0]).toContain('HTTP 422');
+
+    const lost = world();
+    lost.w.dispatchStatus = 502;
+    lost.w.creates = false;
+    const r = lost.make();
+    await r.tick();
+    await r.tick();
+    lost.w.now = 11 * 60_000;
+    await r.tick();
+    expect(lost.w.dispatched.length).toBe(1);
+    expect(lost.w.sent[0]).toContain('never appeared');
+  });
+
+  test('an unreadable or bad queue file starts nothing', async () => {
+    const down = world();
+    down.w.queueStatus = 500;
+    await expect(down.make().tick()).rejects.toThrow('HTTP 500');
+    const bad = world([{ id: 'q1', change: 'CHG-0028', steps: [step('../x.yml')] }]);
+    await expect(bad.make().tick()).rejects.toThrow('bad step');
+    const none = world();
+    none.w.queueStatus = 404;
+    await none.make().tick();
+    expect([...down.w.dispatched, ...bad.w.dispatched, ...none.w.dispatched]).toEqual([]);
+  });
+
+  test('a broken state file refuses to start', () => {
+    const { w, make } = world();
+    writeFileSync(w.statePath, '{');
+    expect(make).toThrow();
+  });
+
+  test('the file parser refuses doubles, and the state path follows the windows file', () => {
+    expect(() => parseQueues(file([one[0], one[0]]))).toThrow('twice');
+    expect(() => parseQueues(file([{ id: 'q', change: 'solo', steps: [step(A), step(A)] }]))).toThrow('twice');
+    expect(applyQueueStatePath({ WINDOWS_STATE_PATH: '/var/lib/pete-bot/windows.json' })).toBe('/var/lib/pete-bot/apply-queue.json');
+    expect(applyQueueStatePath({})).toBe('');
+  });
+});
