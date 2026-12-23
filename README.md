@@ -122,6 +122,10 @@ The desk also writes each `Claude review:` line it reads on a head to the ledger
 returns a `score`: Qwen against Codex, or Claude, on the same head, beside what always
 blocking would have agreed on.
 
+When Codex refuses a run on quota, the desk reads the reset time from the run's output. It
+opens no Codex call before then, then queues each open head and thread request. After you spend
+a free reset early, restart the service: held heads ask again at once.
+
 `DESK_HOSTED_REVIEW=haiku|sonnet|opus` asks a hosted model about each tier 1 head that waits
 for a Claude review, and posts the `Claude review:` line with the findings and the cost. The
 line counts only when the desk's App login is also on `DESK_CLAUDE_REVIEWERS`. Leave the login
