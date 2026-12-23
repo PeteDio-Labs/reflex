@@ -30,6 +30,7 @@ import { blocklistViaTracerr, grabReleaseViaTracerr, refreshPlexViaTracerr, repl
 import { bazarrFindTool, bazarrStatusTool, searchMissing } from './tools/bazarr.js';
 import { queryMetricsTool } from './tools/metrics.js';
 import { countLogsTool, queryLogsTool, traceRequestTool } from './tools/loki.js';
+import { explainIncidentTool } from './tools/incident.js';
 import { whatChangedTool } from './tools/changes.js';
 import { createRenderHandler, RenderQueue } from './renderQueue.js';
 import { renderSceneTool } from './tools/renderScene.js';
@@ -421,6 +422,8 @@ if (cfg.mcp) {
   if (cfg.prometheus) mcpTools.set('get_machine_state', machineStateTool({ vault: cfg.vault, prometheus: cfg.prometheus }));
   if (cfg.loki) for (const t of [queryLogsTool(cfg.loki), traceRequestTool(cfg.loki), countLogsTool(cfg.loki), whatChangedTool(cfg.loki)]) mcpTools.set(t.name, t);
   if (cfg.prometheus) mcpTools.set('query_metrics', queryMetricsTool(cfg.prometheus));
+  // PET-961: the incident reading needs both the logs and an audited model path.
+  if (cfg.loki && cfg.llmGateway) mcpTools.set('explain_incident', explainIncidentTool(cfg.loki, cfg.llmGateway));
   if (cfg.alertLogPath) {
     mcpTools.set('get_alert', alertTool(cfg.alertLogPath, cfg.loki ?? undefined));
     mcpTools.set('list_posts', listPostsTool(cfg.alertLogPath));
