@@ -49,13 +49,15 @@ export function machineStateTool(cfg: MachineStateConfig): LabTool {
       const up = await series(`up{${at}}`);
       if (up.length === 0) throw new LabToolError(`Prometheus scrapes no target on ${MACHINES[vmid]}, so nothing was read`);
       // A host with no systemd collector has no series at all, which must not read as "no failed units".
-      const units = await series(`node_systemd_units{${at},state="failed"}`);
+      // A down node exporter has no unit series either, which is "unknown", not "not collected".
+      const nodeDown = up.some((s) => s.metric.job === 'node' && s.value !== 1);
+      const units = nodeDown ? [] : await series(`node_systemd_units{${at},state="failed"}`);
       const failed = units.length ? (await series(`node_systemd_unit_state{${at},state="failed"} == 1`)).map((s) => s.metric.name ?? '?') : null;
       return {
         source: `Prometheus: ${up.length} scrape target(s) on ${MACHINES[vmid]}${vmid === '223' ? '; Vault sys/health' : ''}`,
         data: {
           targets: up.map((s) => ({ job: s.metric.job, up: s.value === 1 })),
-          failedUnits: failed ?? 'not collected on this host',
+          failedUnits: failed ?? (nodeDown ? 'unknown: the node exporter is down' : 'not collected on this host'),
           ...(vmid === '223' ? { vault: await vaultHealth() } : {}),
         },
       };
