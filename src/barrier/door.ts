@@ -8,7 +8,8 @@
  * certificate.
  *
  * ⚠ DEFAULT DENY. A tool is reachable only when a service below names it, the caller is granted that
- * service, and the tool is read-only. A new lab tool reaches no agent until someone adds it here.
+ * service, and the tool is read-only. The one write is a message into the shared journal space, under a `write` level.
+ * A new lab tool reaches no agent until someone adds it here.
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { callTool, inputJsonSchema, tierOf, type LabTool } from '../lab/tools/types.js';
@@ -19,7 +20,14 @@ export const BARRIER_SERVICES = {
   media: ['find_in_library', 'trace_request', 'list_queue', 'list_queue_errors', 'diagnose_dead_download', 'check_vpn', 'get_now_playing'],
   search: ['search_knowledge'],
   plane: ['get_plane_item', 'list_plane_projects'],
+  journal: ['read_messages'],
 } as const satisfies Record<string, readonly string[]>;
+
+/**
+ * The write tools a `write` level adds, by service. Only the shared journal space has one (PET-1286): the
+ * journal service itself limits the caller to its own tag, so this cannot reach Claude's journal.
+ */
+const BARRIER_WRITE_TOOLS: Partial<Record<keyof typeof BARRIER_SERVICES, readonly string[]>> = { journal: ['send_message'] };
 
 export type BarrierService = keyof typeof BARRIER_SERVICES;
 
@@ -30,7 +38,7 @@ const CALLS_PER_MINUTE = 30;
 
 export interface BarrierConfig {
   port: number;
-  callers: Array<{ name: string; digest: Buffer; services: BarrierService[] }>;
+  callers: Array<{ name: string; digest: Buffer; services: BarrierService[]; writes: BarrierService[] }>;
 }
 
 const sha = (s: string) => createHash('sha256').update(s).digest();
@@ -79,13 +87,18 @@ export function loadBarrierConfig(env: Record<string, string | undefined>): Barr
     const entry = (grants as Record<string, unknown>)[name];
     if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) throw invalid(`BARRIER_GRANTS: ${name} must be an object`);
     const services: BarrierService[] = [];
+    const writes: BarrierService[] = [];
     for (const [service, level] of Object.entries(entry)) {
       if (!Object.hasOwn(BARRIER_SERVICES, service)) throw invalid(`BARRIER_GRANTS: ${name} names no such service: ${service}`);
-      // No write level exists yet, so a list that asks for one is refused rather than downgraded.
-      if (level !== 'read' && level !== 'off') throw invalid(`BARRIER_GRANTS: ${name}.${service} must be read or off`);
-      if (level === 'read') services.push(service as BarrierService);
+      // `write` exists only where a service has a write tool. Anywhere else it is refused, not downgraded.
+      const writable = Object.hasOwn(BARRIER_WRITE_TOOLS, service);
+      if (level !== 'read' && level !== 'off' && !(level === 'write' && writable)) {
+        throw invalid(`BARRIER_GRANTS: ${name}.${service} must be read${writable ? ', write' : ''} or off`);
+      }
+      if (level !== 'off') services.push(service as BarrierService);
+      if (level === 'write') writes.push(service as BarrierService);
     }
-    callers.push({ name, digest, services });
+    callers.push({ name, digest, services, writes });
   }
   const unknown = Object.keys(grants).filter((g) => !callers.some((c) => c.name === g));
   if (unknown.length) throw invalid(`BARRIER_GRANTS names callers with no token: ${unknown.join(', ')}`);
@@ -120,13 +133,18 @@ export function createBarrierHandler(deps: BarrierDeps): (req: Request) => Promi
     return found;
   };
 
-  const granted = (services: BarrierService[]) => {
+  const granted = ({ services, writes }: BarrierConfig['callers'][number]) => {
     const out = new Map<string, LabTool>();
     for (const service of services) {
       for (const name of BARRIER_SERVICES[service]) {
         const tool = deps.tools.get(name);
-        // A tool this host has no settings for is absent, and a write tool is never offered.
+        // A tool this host has no settings for is absent, and this list never offers a write tool.
         if (tool && tierOf(tool) === 'read') out.set(name, tool);
+      }
+      if (!writes.includes(service)) continue;
+      for (const name of BARRIER_WRITE_TOOLS[service] ?? []) {
+        const tool = deps.tools.get(name);
+        if (tool) out.set(name, tool);
       }
     }
     return out;
@@ -157,7 +175,7 @@ export function createBarrierHandler(deps: BarrierDeps): (req: Request) => Promi
       return json({ error: 'unauthorized' }, 401);
     }
     if (overLimit(caller.name, 1)) return tooMany(caller.name);
-    const tools = granted(caller.services);
+    const tools = granted(caller);
 
     if (pathname === '/api/tools' && req.method === 'GET') {
       log('barrier list', { caller: caller.name, tools: tools.size });

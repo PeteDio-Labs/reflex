@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { journalAppendTool, MUSE_SPACE, readEntries, type HippocampusConfig } from '../lab/tools/hippocampus.js';
 import { kumaStatusTool } from '../lab/tools/kuma.js';
 import { PlaneClient, planeItemTool, planeProjectsTool } from '../lab/tools/plane.js';
 import { ProxmoxClient, pveBackupJobsTool, pveGuestsTool, pveGuestTool } from '../lab/tools/proxmox.js';
@@ -29,5 +31,37 @@ export function buildBarrierTools(env: Record<string, string | undefined>, grant
     const plane = new PlaneClient({ baseUrl: need('BARRIER_PLANE_URL'), workspace: need('BARRIER_PLANE_WORKSPACE'), identifiers, token: need('BARRIER_PLANE_TOKEN') });
     tools.push(planeItemTool(plane), planeProjectsTool(plane));
   }
+  if (granted.has('journal')) tools.push(...messageTools({ baseUrl: need('BARRIER_JOURNAL_URL'), token: need('BARRIER_JOURNAL_TOKEN') }));
   return new Map(tools.map((t) => [t.name, t]));
+}
+
+/**
+ * The shared space with Claude (PET-1286). The token is the journal service's `muse` caller, which the
+ * service limits to entries tagged `muse-chat`: it reads those and writes those, and nothing else.
+ */
+export function messageTools(cfg: HippocampusConfig): LabTool[] {
+  const readInput = z.strictObject({ limit: z.number().int().min(1).max(50).optional(), since: z.string().datetime().optional() });
+  const sendInput = z.strictObject({ text: z.string().min(1).max(4000) });
+  const append = journalAppendTool(cfg);
+  return [
+    {
+      name: 'read_messages',
+      description: 'The newest messages in the space you share with Claude, oldest first. `who` says which of you wrote each one.',
+      input: readInput,
+      async run({ limit, since }: z.infer<typeof readInput>) {
+        const r = await readEntries(cfg, limit ?? 20, since, MUSE_SPACE);
+        return {
+          source: `${r.entries.length} messages from the shared journal space`,
+          data: { messages: r.entries.map((e) => ({ at: e.at, who: e.author, text: String(e.text).slice(0, 4000) })) },
+        };
+      },
+    },
+    {
+      name: 'send_message',
+      readOnly: false,
+      description: 'Leave a message for Claude in the space you share. Claude reads it at its next session, so do not expect an instant answer. Messages cannot be edited or deleted. Never put a secret in one.',
+      input: sendInput,
+      run: ({ text }: z.infer<typeof sendInput>) => append.run({ text }),
+    },
+  ];
 }
