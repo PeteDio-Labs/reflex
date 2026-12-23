@@ -43,6 +43,11 @@ describe('the message tools', () => {
     expect(out.data.messages[0]?.who).toBe('claude');
   });
 
+  test('reads only the shared space', async () => {
+    await read!.run({});
+    expect(seen.at(-1)!.url).toContain('tag=muse-chat');
+  });
+
   test('sends text and no tag of its own', async () => {
     await send!.run({ text: 'hello' });
     expect(JSON.parse(String(seen.at(-1)!.init!.body))).toEqual({ text: 'hello', tags: [] });
