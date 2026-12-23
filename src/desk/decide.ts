@@ -56,6 +56,8 @@ export interface PrMemory {
   qwenShadow?: { sha: string; tries: number; done?: boolean };
   /** The hosted review of one head (CHG-0027). `decide` never reads it: only the posted line counts. */
   hosted?: { sha: string; tries: number; done?: boolean };
+  /** When the desk first saw this head waiting. The hosted review waits its turn from here. */
+  hostedSeen?: { sha: string; at: string };
 }
 
 /** A failed Codex queue call is retried after this long, up to QUEUE_MAX_TRIES calls per head. */

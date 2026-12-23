@@ -386,6 +386,15 @@ export class GitHubApp {
     return text;
   }
 
+  /** The diff of one commit against its base, so a push during a review cannot swap what was read. */
+  async diffAt(repo: string, base: string, sha: string): Promise<string> {
+    const res = await this.request(`${this.repoPath(repo)}/compare/${encodeURIComponent(base)}...${sha}`, { accept: 'application/vnd.github.diff' });
+    if (!res.ok) throw new GitHubError(`reading the diff of ${repo} at ${sha.slice(0, 12)}`, res.status, await short(res));
+    const text = await res.text();
+    if (!text.trim()) throw new Error(`the diff of ${repo} at ${sha.slice(0, 12)} came back empty`);
+    return text;
+  }
+
   /** First lines of the newest commits on a branch. A failed read throws; an empty list is a real answer only with no throw. */
   async recentCommitSubjects(repo: string, branch: string, count = 100): Promise<string[]> {
     const raw = await this.json<{ commit: { message: string } }[]>(

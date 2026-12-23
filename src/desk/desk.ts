@@ -704,6 +704,11 @@ export class MergeDesk {
     if (d.kind !== 'wait' || d.reason !== WAITING_FOR_CLAUDE || f.classification.tier !== 1) return;
     const prior = f.memory.hosted?.sha === sha ? f.memory.hosted : undefined;
     if (prior && (prior.done || prior.tries >= 2)) return;
+    // A block on any head of this PR is for a person or a thread to answer, never for this model to clear.
+    if (f.claude?.some((c) => c.verdict === 'changes-requested')) return;
+    const seen = f.memory.hostedSeen?.sha === sha ? Date.parse(f.memory.hostedSeen.at) : null;
+    if (seen === null) store.update(repo, n, { hostedSeen: { sha, at: new Date().toISOString() } });
+    if (Date.now() - (seen ?? Date.now()) < cfg.afterMs) return;
     const day = new Date().toISOString().slice(0, 10);
     if (this.hostedDay.day !== day) this.hostedDay = { day, calls: 0 };
     if (this.hostedDay.calls >= cfg.dailyMax) return;
@@ -711,10 +716,11 @@ export class MergeDesk {
     const tries = (prior?.tries ?? 0) + 1;
     const run = (async () => {
       store.update(repo, n, { hosted: { sha, tries } });
-      const diff = await this.deps.github.diff(repo, n);
-      if (diff.length > HOSTED_MAX_DIFF_CHARS) {
+      const diff = await this.deps.github.diffAt(repo, f.pull.baseRef, sha);
+      // A binary file reads as "Binary files differ", which is no review of it.
+      if (diff.length > HOSTED_MAX_DIFF_CHARS || /^(Binary files |GIT binary patch)/m.test(diff)) {
         store.update(repo, n, { hosted: { sha, tries, done: true } });
-        log.info(`merge desk: ${repo}#${n} is too large for the hosted review (${diff.length} characters)`);
+        log.info(`merge desk: ${repo}#${n} gets no hosted review: ${diff.length} characters, or it holds a binary file`);
         return;
       }
       this.hostedDay.calls++;
@@ -724,10 +730,11 @@ export class MergeDesk {
       // A push, or another reviewer's line, while the model ran makes this answer the wrong one to post:
       // the newest line wins, so ours must never land on top of a person's "Changes requested".
       const now = await this.facts(repo, n);
-      store.update(repo, n, { hosted: { sha, tries, done: true } });
       const after = decide(now);
-      if (now.pull.headSha !== sha || after.kind !== 'wait' || after.reason !== WAITING_FOR_CLAUDE) return;
+      const blocked = (await this.deps.github.listReviews(repo, n)).some((x) => x.state === 'CHANGES_REQUESTED');
+      if (blocked || now.pull.headSha !== sha || after.kind !== 'wait' || after.reason !== WAITING_FOR_CLAUDE) return;
       await this.deps.github.comment(repo, n, hostedComment(sha, hosted.provider, { ...r, verdict: r.verdict }));
+      store.update(repo, n, { hosted: { sha, tries, done: true } });
       await this.deps.ledger?.record({
         repo,
         pr: n,

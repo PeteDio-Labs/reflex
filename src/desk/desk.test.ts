@@ -3,6 +3,7 @@
  * what it says once, and what a tap can and cannot do.
  */
 import { describe, it, expect, beforeEach } from 'bun:test';
+import { claudeOnHead, claudeReviewOf, HOSTED_MARK } from './claude-review.js';
 import { MergeDesk, buttonId, parseButtonId, TIER2_CANARIES, type Button, type DeskDeps } from './desk.js';
 import { DeskStore } from './store.js';
 import { CodexGradeStore } from './codex-grades.js';
@@ -47,6 +48,7 @@ const codexReview = (verdict: string, commit = HEAD, at = '2026-10-16T01:00:00Z'
 
 class FakeGitHub {
   diff = async (): Promise<string> => 'diff';
+  diffAt = async (): Promise<string> => 'diff';
   pull: PullDetail = {
     number: 5,
     title: 'Docs: tidy',
@@ -782,7 +784,7 @@ describe('hosted tier 1 review (CHG-0027)', () => {
     const rows = paths.map((p) => ({ path: p, tier: p.endsWith('.tf') || TIER2_CANARIES.includes(p) ? 2 : p.startsWith('scripts/') ? 1 : 0, reason: 'fixture' }));
     return { exitCode: 0, stdout: JSON.stringify({ tier: Math.max(...rows.map((r) => r.tier)), floor_note: null, paths: rows }), stderr: '' };
   };
-  const on = { hostedReview: { provider: 'haiku' as const, dailyMax: 5 }, claudeReviewers: new Set(['desk[bot]']) };
+  const on = { hostedReview: { provider: 'haiku' as const, dailyMax: 5, afterMs: 0 }, claudeReviewers: new Set(['desk[bot]']) };
   const answer = (verdict: 'clean' | 'block' | 'unreadable', findings = '') => ({ provider: 'haiku' as const, review: async () => ({ verdict, findings, costUsd: 0.0012 }) });
   const tier1 = () => {
     gh.files = [{ path: 'scripts/x.sh' }];
@@ -817,5 +819,30 @@ describe('hosted tier 1 review (CHG-0027)', () => {
       await settle(desk);
     }
     expect(gh.comments.filter((c) => c.startsWith('Claude review:'))).toEqual([]);
+  });
+
+  it('stays out after a block, and waits for another reviewer first', async () => {
+    tier1();
+    let asked = 0;
+    const hosted = { provider: 'haiku' as const, review: async () => (asked++, { verdict: 'clean' as const, findings: '', costUsd: null }) };
+    const waiting = makeDesk({ ...on, hostedReview: { provider: 'haiku', dailyMax: 5, afterMs: 60_000 } }, new DeskStore(':memory:'), undefined, { hosted, runPython: scriptsAreTier1 });
+    await waiting.evaluate(REPO, 5);
+    await settle(waiting);
+    gh.comments.push(`Claude review: Changes requested at ${NEXT.slice(0, 12)}`);
+    const blocked = makeDesk({ ...on, claudeReviewers: new Set(['reviewer']) }, new DeskStore(':memory:'), undefined, { hosted, runPython: scriptsAreTier1 });
+    gh.reviews = [{ ...codexReview('No blocking findings'), author: 'reviewer', body: `Claude review: Changes requested at ${NEXT.slice(0, 12)}` }];
+    await blocked.evaluate(REPO, 5);
+    await settle(blocked);
+    expect(asked).toBe(0);
+  });
+});
+
+describe('a hosted line never outranks another review', () => {
+  it('prefers the other reviewer on the same head', () => {
+    const allowed = new Set(['a', 'desk']);
+    const head = `${HEAD.slice(0, 12)}`;
+    const human = claudeReviewOf('a', `Claude review: Changes requested at ${head}`, 'u1', '2026-10-16T01:00:00Z', allowed)!;
+    const bot = claudeReviewOf('desk', `Claude review: No blocking findings at ${head}\n${HOSTED_MARK}`, 'u2', '2026-10-16T02:00:00Z', allowed)!;
+    expect(claudeOnHead([bot, human], HEAD, 'author')?.url).toBe('u1');
   });
 });

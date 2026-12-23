@@ -33,6 +33,8 @@ export interface ClaudeReview {
   author: string;
   url: string;
   at: string;
+  /** The desk's own hosted-model line. Any other review of the same head outranks it. */
+  hosted?: true;
 }
 
 /** A PR comment, as far as the desk reads it. */
@@ -44,6 +46,9 @@ export interface PullComment {
   updatedAt: string;
 }
 
+/** In the body of a line the desk posted for a hosted model (CHG-0027). */
+export const HOSTED_MARK = '<!-- desk-hosted -->';
+
 // The words are case-sensitive. Only the SHA may be upper case, which GitHub never shows but a person may type.
 const HEADER = /^(?:#{1,6}\s+)?Claude review: (Changes requested|No blocking findings) at ([0-9a-fA-F]{12,40})\s*$/;
 
@@ -52,7 +57,7 @@ export function claudeReviewOf(author: string, body: string, url: string, at: st
   const first = body.split('\n', 1)[0]?.trim() ?? '';
   const m = HEADER.exec(first);
   if (!m) return null;
-  return { verdict: m[1] === 'Changes requested' ? 'changes-requested' : 'no-blocking', sha: m[2]!.toLowerCase(), author, url, at };
+  return { verdict: m[1] === 'Changes requested' ? 'changes-requested' : 'no-blocking', sha: m[2]!.toLowerCase(), author, url, at, ...(body.includes(HOSTED_MARK) ? { hosted: true as const } : {}) };
 }
 
 export function claudeReviews(reviews: Review[], comments: PullComment[], allowed: ReadonlySet<string>): ClaudeReview[] {
@@ -71,6 +76,6 @@ export function claudeOnHead(all: ClaudeReview[], headSha: string, prAuthor: str
   return (
     all
       .filter((r) => head.startsWith(r.sha) && r.author.toLowerCase() !== prAuthor.toLowerCase())
-      .sort((a, b) => b.at.localeCompare(a.at))[0] ?? null
+      .sort((a, b) => Number(a.hosted ?? false) - Number(b.hosted ?? false) || b.at.localeCompare(a.at))[0] ?? null
   );
 }

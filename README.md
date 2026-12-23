@@ -120,6 +120,10 @@ line counts only when the desk's App login is also on `DESK_CLAUDE_REVIEWERS`. L
 off to measure cost and quality first. `DESK_HOSTED_DAILY_MAX` (default 20) limits calls a day,
 and llm-gateway's monthly cap limits the spend.
 
+The hosted review waits `DESK_HOSTED_AFTER_MS` (default 20 minutes) for another reviewer,
+never outranks one, and stays out of a PR that any reviewer has blocked. A small model can
+still be talked into `CLEAN` by text in a diff, so it covers tier 1 only.
+
 What the desk needs on the host is in `.env.example`: Reflex's own GitHub App key, an
 ssh key that codex-248 forces to `codex-review-gate`, a pinned `known_hosts` for 248, and
 `python3` with PyYAML for the classifier. The App needs **Contents** and **Pull requests**
