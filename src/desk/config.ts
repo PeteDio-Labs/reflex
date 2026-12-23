@@ -50,6 +50,8 @@ export interface DeskSettings {
   python: string;
   /** Codex-out fallback (PET-751). Null keeps the Codex-only gate. */
   fallback?: { afterMs: number; qwen: import('./qwen.js').QwenSettings } | null;
+  /** CHG-0027: Qwen also reads every open head and only records its verdict. Needs `fallback` for the reviewer. */
+  qwenShadow?: boolean;
   codex: {
     target: string;
     keyPath: string;
@@ -96,6 +98,7 @@ export interface DeskEnv {
   DESK_CODEX_GRADES_PATH?: string;
   DESK_QWEN_URL?: string;
   DESK_QWEN_MODEL?: string;
+  DESK_QWEN_SHADOW?: string;
   DESK_FALLBACK_AFTER_MS?: string;
   /** The model gateway (PET-964). Both set sends the Qwen review through it. */
   LLM_GATEWAY_URL?: string;
@@ -205,6 +208,10 @@ export function loadDeskSettings(
     };
   }
 
+  const shadow = (env.DESK_QWEN_SHADOW ?? '').trim();
+  if (shadow !== '' && shadow !== 'on' && shadow !== 'off') return bad('DESK_QWEN_SHADOW must be on, off or empty');
+  if (shadow === 'on' && !fallback) return bad('DESK_QWEN_SHADOW=on needs DESK_QWEN_URL');
+
   return {
     state: 'ready',
     settings: {
@@ -225,6 +232,7 @@ export function loadDeskSettings(
       classifierPath: (env.DESK_CLASSIFIER_PATH ?? '').trim() || 'scripts/pr-blast-radius.py',
       python: (env.DESK_PYTHON ?? '').trim() || 'python3',
       fallback,
+      qwenShadow: shadow === 'on',
       codex: { target: codexTarget, keyPath: codexKey, knownHostsPath: knownHosts, timeoutMs },
     },
   };

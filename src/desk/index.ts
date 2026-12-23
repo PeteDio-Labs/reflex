@@ -113,6 +113,7 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
     qwen: s.fallback ? qwenReviewer(s.fallback.qwen, env) : undefined,
     store,
     grades,
+    ledger,
     // CHG-0024: tier 2 PRs in review-only repos get Codex without a thread asking. DESK_AUTO_QUEUE=off turns it off.
     reviewOnly: s.reviewOnlyRepos.length > 0 && (env.DESK_AUTO_QUEUE ?? '').trim() !== 'off' ? { repos: s.reviewOnlyRepos, request: (repo, pr, effort) => reviewRequests!.request(repo, pr, effort), budget: () => codexQuota.autoQueueBudget() } : undefined,
     notifier: (env.DESK_DM ?? '').trim() === 'on' ? discordNotifier(client, ownerUserId) : logNotifier(),

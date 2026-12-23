@@ -25,11 +25,12 @@ import type { ClassifierSource, RunPython } from './classify.js';
 import { classify } from './classify.js';
 import type { QwenReviewer } from './qwen.js';
 import type { CodexGradeStore, GradeSummary } from './codex-grades.js';
-import { checkGate, decide, blockingRounds, MAX_ROUNDS, QUEUE_MAX_TRIES, type Decision, type Facts } from './decide.js';
+import { checkGate, decide, blockingRounds, MAX_ROUNDS, QUEUE_MAX_TRIES, type Decision, type Facts, QWEN_MAX_TRIES } from './decide.js';
 import type { DeskSettings } from './config.js';
 import type { GitHubApp } from './github.js';
 import type { DeskStore, Outgoing } from './store.js';
-import { reviewTypeLabel } from './review-type.js';
+import { reviewTypeLabel, reviewTypeOf } from './review-type.js';
+import type { ReviewLedger } from './review-ledger.js';
 
 export interface Button {
   customId: string;
@@ -61,6 +62,8 @@ export interface DeskDeps {
   /** Codex's grades of Qwen's verdicts (PET-899). Absent turns grading off. Never read into a Qwen prompt. */
   grades?: CodexGradeStore;
   notifier: Notifier;
+  /** The review ledger (CHG-0024). The record-only Qwen pass writes to it. */
+  ledger?: ReviewLedger;
   log: DeskLog;
   runPython?: RunPython;
   /**
@@ -464,6 +467,7 @@ export class MergeDesk {
       this.gradeQwen(repo, n, f);
       const d = decide(f);
       await this.act(repo, f, d);
+      this.shadowQwen(repo, n, f, d);
       return d;
     } finally {
       this.busy.delete(key);
@@ -636,6 +640,54 @@ export class MergeDesk {
       since: rows.length ? rows[rows.length - 1]!.judgedAt : null,
       recent: rows.slice(0, 10).map((r) => ({ repo: r.repo, pr: r.pr, by: r.by, verdict: r.verdict, merged: !!r.mergedAt, outcome: r.outcome, at: r.judgedAt })),
     };
+  }
+
+  /** One record-only review at a time: a poll over many PRs must not queue them all on one GPU. */
+  private shadowBusy = false;
+
+  /**
+   * CHG-0027: asks Qwen about an open head and only records the answer, so it can be scored
+   * against the other reviewers. It sets no memory `decide` reads, posts no comment and merges nothing.
+   */
+  private shadowQwen(repo: string, n: number, f: Facts, d: Decision): void {
+    const { settings, qwen, store, log } = this.deps;
+    const { pull } = f;
+    const sha = pull.headSha;
+    if (!settings.qwenShadow || !qwen || this.shadowBusy) return;
+    if (pull.state !== 'open' || pull.merged || pull.draft || pull.headRepo.toLowerCase() !== f.repoFullName.toLowerCase()) return;
+    // The fallback pass reads this head itself.
+    if (d.kind === 'qwen' || f.memory.qwen?.sha === sha) return;
+    const prior = f.memory.qwenShadow?.sha === sha ? f.memory.qwenShadow : undefined;
+    if (prior && (prior.done || prior.tries >= QWEN_MAX_TRIES)) return;
+    this.shadowBusy = true;
+    const tries = (prior?.tries ?? 0) + 1;
+    const run = (async () => {
+      store.update(repo, n, { qwenShadow: { sha, tries } });
+      const verdict = await qwen.review({ title: pull.title, diff: await this.deps.github.diff(repo, n) });
+      // The diff endpoint returns the head of the moment. After a push, the answer has no known head.
+      if ((await this.deps.github.getPull(repo, n)).headSha !== sha) return;
+      if (verdict === 'unreadable' && tries < QWEN_MAX_TRIES) return;
+      store.update(repo, n, { qwenShadow: { sha, tries, done: true } });
+      // A fallback verdict that arrived meanwhile owns the row.
+      if (store.get(repo, n).qwen?.sha !== sha) store.ledgerJudge({ repo, pr: n, sha, tier: f.classification.tier, by: 'qwen', verdict });
+      await this.deps.ledger?.record({
+        repo,
+        pr: n,
+        sha,
+        by: 'qwen',
+        type: reviewTypeOf(f.classification.tier, 'qwen').type,
+        state: 'done',
+        verdict: verdict === 'clean' ? 'no-blocking' : verdict === 'block' ? 'changes-requested' : verdict,
+        requestedBy: 'desk-shadow',
+      });
+      log.info(`merge desk: recorded a Qwen verdict on ${repo}#${n} at ${short(sha)}; it decides nothing`);
+    })()
+      .catch((err) => log.warn(`merge desk: the record-only Qwen review of ${repo}#${n} failed: ${String(err).slice(0, 200)}`))
+      .finally(() => {
+        this.shadowBusy = false;
+        this.inflight.delete(run);
+      });
+    this.inflight.add(run);
   }
 
   /** Runs the Qwen pass on one head, records the word, comments, and decides again. */

@@ -46,6 +46,7 @@ const codexReview = (verdict: string, commit = HEAD, at = '2026-10-16T01:00:00Z'
 });
 
 class FakeGitHub {
+  diff = async (): Promise<string> => 'diff';
   pull: PullDetail = {
     number: 5,
     title: 'Docs: tidy',
@@ -739,5 +740,37 @@ describe('review-only repos (CHG-0024)', () => {
     const desk = makeDesk({ repos: [], reviewOnlyRepos: [RO] });
     await desk.poll();
     expect(desk.reviewOnlyUnread).toEqual([]);
+  });
+});
+
+describe('record-only Qwen pass (CHG-0027)', () => {
+  it('records each new head once and changes no decision', async () => {
+    const store = new DeskStore(':memory:');
+    const records: unknown[] = [];
+    let asked = 0;
+    gh.reviews = [];
+    const desk = makeDesk({ qwenShadow: true }, store, undefined, {
+      qwen: { review: async () => (asked++, 'block') },
+      ledger: { record: async (r) => (records.push(r), true) },
+    });
+    const first = await desk.evaluate(REPO, 5);
+    await settle(desk);
+    await desk.evaluate(REPO, 5);
+    await settle(desk);
+    expect(asked).toBe(1);
+    expect(first.kind).toBe('queue');
+    expect(records).toEqual([expect.objectContaining({ by: 'qwen', sha: HEAD, verdict: 'changes-requested', requestedBy: 'desk-shadow' })]);
+    expect(store.get(REPO, 5).qwen).toBeUndefined();
+    expect(store.ledgerForPr(REPO, 5)).toHaveLength(1);
+    expect(gh.merges).toEqual([]);
+    expect(gh.comments.filter((c) => c.includes('Qwen'))).toEqual([]);
+  });
+
+  it('is off unless asked for', async () => {
+    let asked = 0;
+    const desk = makeDesk({}, new DeskStore(':memory:'), undefined, { qwen: { review: async () => (asked++, 'clean') } });
+    await desk.poll();
+    await settle(desk);
+    expect(asked).toBe(0);
   });
 });

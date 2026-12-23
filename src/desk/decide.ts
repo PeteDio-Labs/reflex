@@ -52,6 +52,8 @@ export interface PrMemory {
   queuedAt?: string;
   /** The local Qwen pass on one head (PET-751). Reset by any push, because it names its SHA. */
   qwen?: { sha: string; verdict: QwenVerdict | 'running'; at: string; tries?: number };
+  /** The record-only Qwen pass (CHG-0027). `decide` never reads it, so it cannot hold or merge a PR. */
+  qwenShadow?: { sha: string; tries: number; done?: boolean };
 }
 
 /** A failed Codex queue call is retried after this long, up to QUEUE_MAX_TRIES calls per head. */
