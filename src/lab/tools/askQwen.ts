@@ -19,6 +19,11 @@ export const MAX_BENCH_PROMPT_CHARS = 20_000;
 export const MAX_SYSTEM_CHARS = 2_000;
 export const MAX_REPLY_TOKENS = 1_024;
 export const RATE_MAX = 60;
+// Pedro's call on 2026-12-23: a higher limit for overnight experiments, until 7 AM ET. It ends by itself.
+export const BOOST_RATE_MAX = 300;
+export const BOOST_UNTIL = Date.parse('2026-12-23T12:00:00Z');
+// While the boost runs, a call that names no lane goes here: the laptop GPU is taken by model tests (PET-1072).
+export const BOOST_LANE = '3060ti';
 // One per Ollama lane the gateway round-robins over (LLM_OLLAMA_LANES), so parallel calls land on different GPUs.
 export const MAX_IN_FLIGHT = 2;
 export const RATE_WINDOW_MS = 60 * 60 * 1000;
@@ -56,7 +61,7 @@ export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {})
     description:
       'Send one prompt to Qwen on the lab GPUs through the model gateway, and get its text back. Use it to hand a bounded, ' +
       `mechanical job to Qwen: draft, classify, summarize. The prompt may hold up to ${MAX_PROMPT_CHARS} characters. ` +
-      `At most ${RATE_MAX} calls an hour and ${MAX_IN_FLIGHT} at a time; send them together to use every GPU. Qwen has no tools and no memory here, so put everything it needs in the prompt. ` +
+      `At most ${RATE_MAX} calls an hour (${BOOST_RATE_MAX} until ${new Date(BOOST_UNTIL).toISOString().slice(0, 16)}Z, when a call with no lane runs on ${BOOST_LANE}) and ${MAX_IN_FLIGHT} at a time; send them together to use every GPU. Qwen has no tools and no memory here, so put everything it needs in the prompt. ` +
       'Failed and timed-out calls count toward the limit. Review its answer before you act on it. Never send a secret.',
     input,
     async run({ prompt, system, maxTokens, lane, numCtx }: z.infer<typeof input>) {
@@ -64,18 +69,22 @@ export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {})
       const t = now();
       while (calls.length && calls[0]! <= t - RATE_WINDOW_MS) calls.shift();
       if (inFlight >= MAX_IN_FLIGHT) throw new LabToolError(`ask_qwen already has ${MAX_IN_FLIGHT} calls in flight; wait for one and ask again`);
-      if (calls.length >= RATE_MAX) {
-        const retryMin = Math.ceil((calls[0]! + RATE_WINDOW_MS - t) / 60_000);
-        throw new LabToolError(`ask_qwen is at its limit of ${RATE_MAX} calls an hour; try again in about ${retryMin} minutes`);
+      const boost = t < BOOST_UNTIL;
+      const rateMax = boost ? BOOST_RATE_MAX : RATE_MAX;
+      const useLane = lane ?? (boost ? BOOST_LANE : undefined);
+      if (calls.length >= rateMax) {
+        // With more calls in the window than the limit (the boost just ended), room opens when enough of them age out.
+        const retryMin = Math.ceil((calls[calls.length - rateMax]! + RATE_WINDOW_MS - t) / 60_000);
+        throw new LabToolError(`ask_qwen is at its limit of ${rateMax} calls an hour; try again in about ${retryMin} minutes`);
       }
       inFlight++;
       calls.push(t);
       try {
         const text = (
-          await gatewayAsk(gateway, { caller: CALLER, provider: 'ollama', ...(system ? { system } : {}), prompt, priority: PRIORITY, maxTokens: maxTokens ?? 512, ...(lane ? { lane } : {}), ...(numCtx ? { numCtx } : {}) }, opts.timeoutMs ?? TIMEOUT_MS, opts.fetch ?? fetch)
+          await gatewayAsk(gateway, { caller: CALLER, provider: 'ollama', ...(system ? { system } : {}), prompt, priority: PRIORITY, maxTokens: maxTokens ?? 512, ...(useLane ? { lane: useLane } : {}), ...(numCtx ? { numCtx } : {}) }, opts.timeoutMs ?? TIMEOUT_MS, opts.fetch ?? fetch)
         ).trim();
         if (!text) throw new LabToolError('the gateway answered with no text');
-        return { source: `llm gateway /v1/ask, provider ollama, caller ${CALLER} (${calls.length} of ${RATE_MAX} calls this hour)`, data: { text } };
+        return { source: `llm gateway /v1/ask, provider ollama, caller ${CALLER} (${calls.length} of ${rateMax} calls this hour)`, data: { text } };
       } catch (err) {
         if (err instanceof LabToolError) throw err;
         // The gateway's error body can echo the prompt, so a refused call reports its status and record only.
