@@ -79,7 +79,7 @@ export function createPostHandler(poster: Poster, gate: RepeatGate = new RepeatG
     const gateKey = key ? JSON.stringify([from, key]) : '';
     const id = standaloneAlertId(from);
     let via = 'reflex';
-    const record = (outcome: Outcome): void => recordAlert('hub', id, [from], message, { severity: sent, outcome, via });
+    const record = (outcome: Outcome): void => void recordAlert('hub', id, [from], message, { severity: sent, outcome, via });
 
     if (!wantsDm(severity)) {
       record('recorded');
