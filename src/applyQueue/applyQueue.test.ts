@@ -118,7 +118,7 @@ describe('apply queue runner', () => {
     end(0, 'cancelled');
     await r.tick();
     expect(w.sent).toEqual([]);
-    expect(w.reported).toEqual([`Apply queue halted: ${A} for CHG-0028 PET-1248 (queue q1)\nthe run ended cancelled\nu/1`]);
+    expect(w.reported).toEqual([`Apply queue halted: ${A} for CHG-0028 PET-1248 (queue q1)\nthe run ended cancelled\nrun 1`]);
     await r.tick();
     await r.tick();
     expect(w.dispatched.map((d) => d.pet)).toEqual(['PET-1248', 'PET-2']);
@@ -296,6 +296,8 @@ describe('apply queue runner', () => {
     expect(JSON.parse(bodies[0]!)).toEqual({ text: 'x', tags: ['apply-queue'] });
     status = 500;
     expect(await report('x')).toBe(false);
+    status = 422;
+    expect(await report('x')).toBe(true);
     expect(await journalReport({ baseUrl: '', token: '', log: { error: () => {} } })('x')).toBe(true);
   });
 

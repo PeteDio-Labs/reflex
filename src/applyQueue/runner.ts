@@ -273,7 +273,7 @@ export class ApplyQueueRunner {
     for (const records of Object.values(this.state)) {
       for (const rec of Object.values(records)) {
         if (rec.state !== 'failed' || rec.told === 'failed') continue;
-        if (!(await this.d.report(`Apply queue halted: ${rec.label}\n${rec.why}${rec.url ? `\n${rec.url}` : ''}`))) continue;
+        if (!(await this.d.report(`Apply queue halted: ${rec.label}\n${rec.why}${rec.runId ? `\nrun ${rec.runId}` : ''}`))) continue;
         rec.told = 'failed';
         this.save();
       }
