@@ -50,6 +50,15 @@ export interface LedgerRow {
   outcome: 'reverted' | 'held' | null;
 }
 
+export interface SavedRequest {
+  repo: string;
+  n: number;
+  effort: 'low' | 'medium' | 'high';
+  sha: string;
+  /** When the thread first asked. */
+  since: string;
+}
+
 export class DeskStore {
   private readonly db: Database;
   private readonly getStmt: Statement;
@@ -82,7 +91,8 @@ export class DeskStore {
         repo     TEXT NOT NULL,
         n        INTEGER NOT NULL,
         effort   TEXT NOT NULL,
-        attempts INTEGER NOT NULL
+        sha      TEXT NOT NULL,
+        since    TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS desk_prs (
         pr         TEXT PRIMARY KEY,
@@ -106,12 +116,12 @@ export class DeskStore {
   }
 
   /** PET-1143: thread requests for Codex that have no result yet, so a restart can queue them again. */
-  codexPending(): { repo: string; n: number; effort: 'low' | 'medium' | 'high'; attempts: number }[] {
-    return this.db.query('SELECT repo, n, effort, attempts FROM codex_requests').all() as { repo: string; n: number; effort: 'low' | 'medium' | 'high'; attempts: number }[];
+  codexPending(): SavedRequest[] {
+    return this.db.query('SELECT repo, n, effort, sha, since FROM codex_requests').all() as SavedRequest[];
   }
 
-  codexSave(repo: string, n: number, effort: string, attempts: number): void {
-    this.db.query('INSERT OR REPLACE INTO codex_requests (pr, repo, n, effort, attempts) VALUES (?, ?, ?, ?, ?)').run(`${repo}#${n}`, repo, n, effort, attempts);
+  codexSave(r: SavedRequest): void {
+    this.db.query('INSERT OR REPLACE INTO codex_requests (pr, repo, n, effort, sha, since) VALUES (?, ?, ?, ?, ?, ?)').run(`${r.repo}#${r.n}`, r.repo, r.n, r.effort, r.sha, r.since);
   }
 
   codexDone(repo: string, n: number): void {

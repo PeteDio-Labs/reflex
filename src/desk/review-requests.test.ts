@@ -165,10 +165,10 @@ describe('a restart (PET-1143)', () => {
     expect(saved.codexPending()).toEqual([]);
   });
 
-  it('drops a request after three starts with no result, and settles one that was reviewed meanwhile', async () => {
+  it('drops a day-old request, and settles one that was reviewed meanwhile', async () => {
     const saved = new DeskStore(':memory:');
-    saved.codexSave('petedio-iac', 5, 'medium', 3);
-    saved.codexSave('pete-bot', 6, 'medium', 1);
+    saved.codexSave({ repo: 'petedio-iac', n: 5, effort: 'medium', sha: 'aaaaaaa1', since: '2000-01-01T00:00:00Z' });
+    saved.codexSave({ repo: 'pete-bot', n: 6, effort: 'medium', sha: 'aaaaaaa1', since: new Date().toISOString() });
     const { reqs, calls } = setup({ saved, reviews: [review('aaaaaaa1')] });
     expect(await reqs.resume()).toEqual({ read: 2, queued: 0, settled: 1, dropped: 1, failed: 0 });
     expect(calls).toEqual([]);
