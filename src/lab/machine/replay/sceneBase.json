@@ -1,0 +1,114 @@
+{
+  "events": [],
+  "layers": [
+    {
+      "id": "hardware",
+      "label": "Hardware"
+    },
+    {
+      "id": "platform",
+      "label": "Platform"
+    },
+    {
+      "id": "data",
+      "label": "Data"
+    },
+    {
+      "id": "identity_edge",
+      "label": "Identity and edge"
+    },
+    {
+      "id": "delivery",
+      "label": "Delivery"
+    },
+    {
+      "id": "observability",
+      "label": "Observability"
+    },
+    {
+      "id": "change",
+      "label": "Change"
+    }
+  ],
+  "links": [
+    {
+      "from": "g1",
+      "kind": "runs-on",
+      "to": "g3"
+    },
+    {
+      "from": "g2",
+      "kind": "runs-on",
+      "to": "g3"
+    },
+    {
+      "from": "g4",
+      "kind": "runs-on",
+      "to": "g3"
+    },
+    {
+      "from": "g5",
+      "kind": "runs-on",
+      "to": "g3"
+    },
+    {
+      "from": "g6",
+      "kind": "runs-on",
+      "to": "g3"
+    }
+  ],
+  "nodes": [
+    {
+      "block": "core",
+      "count": 3,
+      "id": "g1",
+      "label": "Core services",
+      "layer": "data",
+      "status": "live"
+    },
+    {
+      "block": "apps",
+      "count": 2,
+      "id": "g2",
+      "label": "Apps",
+      "layer": "delivery",
+      "status": "live"
+    },
+    {
+      "block": "node",
+      "count": 2,
+      "id": "g3",
+      "label": "Cluster nodes",
+      "layer": "hardware",
+      "status": "live"
+    },
+    {
+      "block": "core",
+      "count": 2,
+      "id": "g4",
+      "label": "Core services",
+      "layer": "identity_edge",
+      "status": "live"
+    },
+    {
+      "block": "apps",
+      "count": 1,
+      "id": "g5",
+      "label": "Apps",
+      "layer": "observability",
+      "status": "live"
+    },
+    {
+      "block": "media",
+      "count": 2,
+      "id": "g6",
+      "label": "Media",
+      "layer": "platform",
+      "status": "down"
+    }
+  ],
+  "spec": 1,
+  "style": "iso",
+  "tier": "public",
+  "title": "The lab, by layer"
+}
