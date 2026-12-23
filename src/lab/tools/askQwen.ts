@@ -19,9 +19,9 @@ export const MAX_BENCH_PROMPT_CHARS = 20_000;
 export const MAX_SYSTEM_CHARS = 2_000;
 export const MAX_REPLY_TOKENS = 1_024;
 export const RATE_MAX = 60;
-// Pedro's call on 2026-12-23: a higher limit for overnight experiments, until 7 AM ET. It ends by itself.
+// Pedro's call on 2026-12-23: a higher limit for overnight experiments, until noon ET. It ends by itself.
 export const BOOST_RATE_MAX = 300;
-export const BOOST_UNTIL = Date.parse('2026-12-23T12:00:00Z');
+export const BOOST_UNTIL = Date.parse('2026-12-23T17:00:00Z');
 // While the boost runs, a call that names no lane goes here: the laptop GPU is taken by model tests (PET-1072).
 export const BOOST_LANE = '3060ti';
 // One per Ollama lane the gateway round-robins over (LLM_OLLAMA_LANES), so parallel calls land on different GPUs.
