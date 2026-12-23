@@ -65,6 +65,8 @@ export interface LabServerDeps {
   skillDeadlineMs?: number;
   /** LAB_MACHINE. Absent means off. */
   machine?: 'off' | 'shadow' | 'on';
+  /** LAB_MACHINE_PROPOSE. Absent means off: a write intent goes to the original loop. */
+  machinePropose?: 'off' | 'on';
   /** The confirmed subtitle search (PET-869). Absent, /v1/media/act answers 404. */
   actBazarr?: (kind: 'series' | 'movie', id: number) => Promise<string>;
   /** The confirmed download search: tracerr's request_missing_search for one title. Absent, a download act answers 404. */
@@ -352,6 +354,7 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
         if (machineTools) {
           machineRun = await runMachine(body.question, machineTools, deps.callModel, deps.model, signal, {
             history: body.history,
+            propose: deps.machinePropose === 'on',
             onState: ({ state, ...rest }) => log('machine state', { state, ...rest }),
           });
           if (machineRun.kind === 'handoff') log('machine handoff', { reason: machineRun.reason, intent: machineRun.intent, requestId: currentRequestId() });

@@ -104,6 +104,8 @@ const EnvSchema = z.object({
   LAB_MEDIA_TOOLKITS: z.string().optional(),
   // The plan, act, check state machine for media questions. off: the original loop. shadow: the original loop answers and one plan call is logged beside it. on: read questions use the machine; writes still use the original loop.
   LAB_MACHINE: z.enum(['off', 'shadow', 'on']).default('off'),
+  // With LAB_MACHINE=on: a download or subtitle ask ends in its Confirm card from the machine (machine/writeCard.ts).
+  LAB_MACHINE_PROPOSE: z.enum(['off', 'on']).default('off'),
   // The alert skill (machine/alertSkill.ts): on serves POST /v1/skill/alert. off answers 404, and Reflex keeps its plain triage.
   LAB_SKILL_ALERT: z.enum(['off', 'on']).default('off'),
   // The scene skill (machine/sceneSkill.ts): on serves POST /v1/skill/scene. It reads the change feed, so it needs LAB_LOKI_URL.
@@ -176,6 +178,8 @@ export interface LabConfig {
   mediaToolkits: string[];
   /** LAB_MACHINE: off, shadow or on. */
   machine: 'off' | 'shadow' | 'on';
+  /** LAB_MACHINE_PROPOSE: off or on. */
+  machinePropose: 'off' | 'on';
   /** LAB_SKILL_ALERT: off or on. */
   skillAlert: 'off' | 'on';
   /** LAB_SKILL_SCENE: off or on. */
@@ -292,6 +296,7 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
     prometheus: e.LAB_PROMETHEUS_URL ? { baseUrl: e.LAB_PROMETHEUS_URL.replace(/\/$/, '') } : null,
     mediaToolkits: parseToolkits(e.LAB_MEDIA_TOOLKITS),
     machine: e.LAB_MACHINE,
+    machinePropose: e.LAB_MACHINE_PROPOSE,
     skillAlert: e.LAB_SKILL_ALERT,
     skillScene: e.LAB_SKILL_SCENE,
     render: e.LAB_RENDER_HOST ? { host: e.LAB_RENDER_HOST, port: e.LAB_RENDER_PORT, peer: e.LAB_RENDER_PEER } : null,
