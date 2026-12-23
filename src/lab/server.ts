@@ -92,7 +92,7 @@ const AlertBody = z.object({ monitor: z.string().trim().min(1).max(200), detail:
 /** One feed read and one model call over at most 30 changes. */
 export const SCENE_SKILL_DEADLINE_MS = 60_000;
 const SceneBody = z
-  .object({ spec: PublicSpec.refine((s) => s.events.length === 0 && s.nodes.length > 0, 'the base spec needs nodes and no events'), sinceDays: z.number().int().min(1).max(30).default(3) })
+  .object({ spec: PublicSpec.refine((s) => s.events.length === 0 && s.nodes.length > 0, 'the base spec needs nodes and no events'), sinceDays: z.number().int().min(1).max(7).default(3) })
   .strict();
 const AskBody = z.object({ question: z.string().trim().min(3).max(500) }).strict();
 const MediaBody = z
@@ -281,7 +281,7 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
       try {
         const parsed = SceneBody.safeParse(await req.json());
         // No detail from the parser: it would echo the caller's text.
-        if (!parsed.success) return json({ error: 'body must be {"spec": <a public scene spec with nodes and no events>, "sinceDays": <1 to 30, default 3>}' }, 400);
+        if (!parsed.success) return json({ error: 'body must be {"spec": <a public scene spec with nodes and no events>, "sinceDays": <1 to 7, default 3>}' }, 400);
         input = parsed.data;
       } catch {
         return json({ error: 'body is not JSON' }, 400);
@@ -298,8 +298,8 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
           log('skill scene failed', { level: 'error', ...fields });
           return json({ error: 'the change feed was not read, so no scene was built', evidence: r.evidence }, 502);
         }
-        log('skill scene answered', { ...fields, events: scene.spec.events.length, placed: scene.placed, read: scene.read, skipped: scene.skipped });
-        return json({ spec: scene.spec, by: r.by, placed: scene.placed, read: scene.read, skipped: scene.skipped, evidence: r.evidence, examined: r.toolCalls.length, notes: r.notes });
+        log('skill scene answered', { ...fields, events: scene.spec.events.length, placed: scene.placed, read: scene.read, skipped: scene.skipped, cut: scene.cut });
+        return json({ spec: scene.spec, by: r.by, placed: scene.placed, read: scene.read, skipped: scene.skipped, cut: scene.cut, evidence: r.evidence, examined: r.toolCalls.length, notes: r.notes });
       } catch (err) {
         const message = err instanceof ModelError ? err.message : `internal error (${(err as Error)?.name ?? 'unknown'})`;
         log('skill scene failed', { level: 'error', ms: Date.now() - started, error: message });

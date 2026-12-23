@@ -14,10 +14,11 @@ export function feedFixture(c: SceneCase): Map<string, LabTool> {
   const tool: LabTool = {
     name: 'what_changed',
     description: '',
-    input: z.object({ since_days: z.number(), limit: z.number() }),
+    input: z.object({ since_days: z.number(), limit: z.number(), tagged: z.boolean() }),
     run: async () => ({
       source: `Loki change feed: ${c.changes.length} shown`,
       data: {
+        events_read: c.changes.length,
         changes: c.changes.map((x, i) => ({ kind: 'change.pr_merged', eventId: `ev${i}`, at: '2026-12-22T12:00:00Z', changeId: 'CHG-0003', title: x.title, repo: x.repo, pr: i + 1, pets: [] })),
       },
     }),

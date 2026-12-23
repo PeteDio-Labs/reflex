@@ -69,14 +69,18 @@ describe('the scene skill', () => {
     expect(r.by).toBe('template');
     expect(scene!.spec.events[0]!.target).toBe(ruleTarget(sceneBase(), { repo: 'reflex' }));
   });
-  it('asks no model and adds no event when no change has a change ID', async () => {
-    const solo: LabTool = { name: 'what_changed', description: '', input: z.object({ since_days: z.number(), limit: z.number() }), run: async () => ({ source: 's', data: { changes: [{ changeId: 'solo' }] } }) };
+  it('asks no model and adds no event when no change can be shown', async () => {
+    const solo: LabTool = { name: 'what_changed', description: '', input: z.object({ since_days: z.number(), limit: z.number(), tagged: z.boolean() }), run: async () => ({ source: 's', data: { events_read: 1, changes: [{ changeId: 'CHG-0003', at: '2026-02-30T00:00:00Z' }] } }) };
     const { r, scene } = await run(async () => { throw new Error('asked'); }, new Map([[solo.name, solo]]));
     expect(r.modelCalls).toBe(0);
     expect(scene).toMatchObject({ read: 1, skipped: 1, spec: { events: [] } });
   });
+  it('gives no spec when the feed holds no event at all', async () => {
+    const empty: LabTool = { name: 'what_changed', description: '', input: z.object({ since_days: z.number(), limit: z.number(), tagged: z.boolean() }), run: async () => ({ source: 's', data: { events_read: 0, changes: [] } }) };
+    expect((await run(reply('{}'), new Map([[empty.name, empty]]))).scene).toBeNull();
+  });
   it('gives no spec when the feed cannot be read', async () => {
-    const down: LabTool = { name: 'what_changed', description: '', input: z.object({ since_days: z.number(), limit: z.number() }), run: async () => { throw new LabToolError('connection refused'); } };
+    const down: LabTool = { name: 'what_changed', description: '', input: z.object({ since_days: z.number(), limit: z.number(), tagged: z.boolean() }), run: async () => { throw new LabToolError('connection refused'); } };
     expect((await run(reply('{}'), new Map([[down.name, down]]))).scene).toBeNull();
   });
 });

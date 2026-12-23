@@ -60,4 +60,10 @@ describe('what_changed', () => {
     const res = await callTool(whatChangedTool(cfg(mock(async () => reply(lines)))), { since_days: 30, limit: FEED_LIMIT }, FEED_BYTES);
     expect((JSON.parse((res as { text: string }).text) as { data: { changes: unknown[] } }).data.changes).toHaveLength(FEED_LIMIT);
   });
+  it('filters to tagged events before the limit, and counts the events it read', async () => {
+    const t = whatChangedTool(cfg(mock(async () => reply([ev({ event_id: 'a', at: '2026-12-19T00:00:00Z' }), ev({ event_id: 'b', change_id: 'solo' })]))));
+    const res = (await t.run(t.input.parse({ tagged: true, limit: 1 }))) as { data: { events_read: number; changes: { eventId: string }[] } };
+    expect(res.data.changes.map((c) => c.eventId)).toEqual(['a']);
+    expect(res.data.events_read).toBe(2);
+  });
 });

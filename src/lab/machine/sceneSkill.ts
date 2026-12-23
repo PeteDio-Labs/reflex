@@ -61,17 +61,23 @@ export interface FeedRead {
   /** Changes a public spec can show, newest first. `ref` counts from 1. */
   changes: Array<ChangeEvent & { ref: number }>;
   read: number;
-  /** Solo or unattributed changes: a spec event needs a change ID. */
+  /** Events a spec cannot show: no change ID, or a time that is not real. */
   skipped: number;
+  /** The read hit its limit, so older changes in the window are not on the scene. */
+  cut: boolean;
 }
+
+const realTime = (at: unknown): boolean => typeof at === 'string' && Number.isFinite(Date.parse(at)) && new Date(at).toISOString() === at.replace('Z', '.000Z');
 
 export function feedChanges(evidence: readonly Evidence[]): FeedRead {
   const hit = evidence.find((e) => e.tool === 'what_changed' && e.ok);
-  const rows = asRecord(hit?.json).changes;
-  if (!Array.isArray(rows)) return { ok: false, changes: [], read: 0, skipped: 0 };
+  const data = asRecord(hit?.json);
+  const rows = data.changes;
+  // A feed with no event at all over a whole day or more was not read, whatever the status said.
+  if (!Array.isArray(rows) || !(Number(data.events_read) > 0)) return { ok: false, changes: [], read: 0, skipped: 0, cut: false };
   const all = rows as ChangeEvent[];
-  const changes = all.filter((c) => /^CHG-[0-9]{4}$/.test(c.changeId)).map((c, i) => ({ ...c, ref: i + 1 }));
-  return { ok: true, changes, read: all.length, skipped: all.length - changes.length };
+  const changes = all.filter((c) => /^CHG-[0-9]{4}$/.test(c.changeId) && realTime(c.at)).map((c, i) => ({ ...c, ref: i + 1 }));
+  return { ok: true, changes, read: all.length, skipped: all.length - changes.length, cut: all.length >= FEED_LIMIT };
 }
 
 /** The node a change lands on by rule: the first node of its repo's layer, then of `platform`, then the first node. */
@@ -108,7 +114,7 @@ export const sceneSkill: GatheredSkill<SceneInput, SceneOutput> = {
     required: ['events'],
   },
   gather: async (input, read) => {
-    await read('what_changed', { since_days: input.sinceDays, limit: FEED_LIMIT });
+    await read('what_changed', { since_days: input.sinceDays, limit: FEED_LIMIT, tagged: true });
   },
   quiet: (_input, evidence) => {
     const feed = feedChanges(evidence);
@@ -133,6 +139,7 @@ export interface Scene {
   placed: { model: number; rule: number };
   read: number;
   skipped: number;
+  cut: boolean;
 }
 
 /** The finished spec, checked again. Null when the feed was not read. */
@@ -149,5 +156,5 @@ export function assembleScene(input: SceneInput, evidence: readonly Evidence[], 
     return { id: `e${i + 1}`, target: node ?? ruleTarget(input.spec, c), kind, change_id: c.changeId, at: c.at, label: EVENT_LABELS[kind] };
   });
   const spec = PublicSpec.parse({ ...input.spec, title: events.length ? 'The lab, by layer and change' : input.spec.title, events });
-  return { spec, placed: { model, rule: events.length - model }, read: feed.read, skipped: feed.skipped };
+  return { spec, placed: { model, rule: events.length - model }, read: feed.read, skipped: feed.skipped, cut: feed.cut };
 }
