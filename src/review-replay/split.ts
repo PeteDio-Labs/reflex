@@ -144,7 +144,7 @@ export interface ReplayPrompt {
 export function buildPrompt(title: string, chunk: Chunk, allFiles: string[], arm: Arm = 'desk', evidence = ''): ReplayPrompt {
   const part =
     chunk.total > 1
-      ? `This is part ${chunk.index} of ${chunk.total} of one diff, split at hunk boundaries. Judge only the lines shown. Other parts are reviewed separately.\nFiles in the whole diff: ${allFiles.join(', ')}\n\n`
+      ? `This is part ${chunk.index} of ${chunk.total} of one diff, split at hunk boundaries. Judge only the lines shown. Other parts are reviewed separately.\nFiles in the whole diff: ${allFiles.join(', ').slice(0, 1500)}\n\n`
       : '';
   // The `ci` arm is the skill arm plus what CI read at this head: check names and results, never a person's or Codex's words.
   const ci = arm === 'ci' && evidence ? `Results of the repository's own checks at this head (read-only; Qwen runs nothing):\n${evidence.slice(0, 1500)}\n\n` : '';

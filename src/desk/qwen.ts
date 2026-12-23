@@ -13,8 +13,15 @@ import { circuitBreaker, HttpStatusError, withRetry } from '../utils/resilience.
 import { GatewayUnreachable, gatewayChat, type GatewaySettings } from '../clients/llmGateway.js';
 import type { QwenVerdict } from './decide.js';
 
+/** Which part of a split diff the prompt holds, with every file the whole diff touches. */
+export interface DiffPart {
+  index: number;
+  total: number;
+  files: string[];
+}
+
 export interface QwenReviewer {
-  review(input: { title: string; diff: string }): Promise<QwenVerdict>;
+  review(input: { title: string; diff: string; part?: DiffPart }): Promise<QwenVerdict>;
 }
 
 export interface QwenSettings {
@@ -37,6 +44,15 @@ export const SYSTEM = [
   'After the first line, give at most five short lines of reasons.',
 ].join(' ');
 
+/** The user message: the title, the part note for a split diff, and the diff. */
+export function userPrompt(title: string, diff: string, part?: DiffPart): string {
+  const note =
+    part && part.total > 1
+      ? `This is part ${part.index} of ${part.total} of one diff, split at hunk boundaries. Judge only the lines shown. Other parts are reviewed separately.\nFiles in the whole diff: ${part.files.join(', ').slice(0, 1500)}\n\n`
+      : '';
+  return `Title: ${title.slice(0, 200)}\n\n${note}Diff:\n${diff}`;
+}
+
 /** Reads the verdict from a reply's first line. Exported for tests. */
 export function parseVerdict(reply: string): QwenVerdict {
   const first = reply.replace(/<think>[\s\S]*?<\/think>/g, '').trim().split('\n', 1)[0]?.trim() ?? '';
@@ -48,7 +64,7 @@ export function parseVerdict(reply: string): QwenVerdict {
 export function ollamaReviewer(s: QwenSettings, fetchImpl: typeof fetch = fetch): QwenReviewer {
   const breaker = circuitBreaker('Ollama', { threshold: 3, openMs: 30_000 });
   return {
-    async review({ title, diff }) {
+    async review({ title, diff, part }) {
       if (diff.length > s.maxDiffChars) return 'too-large';
       // One try per call would turn a cold model load into a held PR. Retry, and skip fast while Ollama is down.
       const res = await breaker.run(() =>
@@ -63,7 +79,7 @@ export function ollamaReviewer(s: QwenSettings, fetchImpl: typeof fetch = fetch)
               options: { temperature: 0, num_ctx: s.numCtx },
               messages: [
                 { role: 'system', content: SYSTEM },
-                { role: 'user', content: `Title: ${title.slice(0, 200)}\n\nDiff:\n${diff}` },
+                { role: 'user', content: userPrompt(title, diff, part) },
               ],
             }),
             signal: AbortSignal.timeout(s.timeoutMs),
@@ -88,7 +104,7 @@ export function ollamaReviewer(s: QwenSettings, fetchImpl: typeof fetch = fetch)
  */
 export function gatewayReviewer(g: GatewaySettings, s: QwenSettings, direct: QwenReviewer, fetchImpl: typeof fetch = fetch): QwenReviewer {
   return {
-    async review({ title, diff }) {
+    async review({ title, diff, part }) {
       if (diff.length > s.maxDiffChars) return 'too-large';
       const ask = () =>
         gatewayChat(
@@ -101,7 +117,7 @@ export function gatewayReviewer(g: GatewaySettings, s: QwenSettings, direct: Qwe
             maxTokens: 512,
             messages: [
               { role: 'system', content: SYSTEM },
-              { role: 'user', content: `Title: ${title.slice(0, 200)}\n\nDiff:\n${diff}` },
+              { role: 'user', content: userPrompt(title, diff, part) },
             ],
           },
           s.timeoutMs,
@@ -123,7 +139,7 @@ export function gatewayReviewer(g: GatewaySettings, s: QwenSettings, direct: Qwe
       } catch (err) {
         if (!(err instanceof GatewayUnreachable)) throw err;
         console.warn(`desk: ${err.message}; asking Ollama direct, this review is not audited`);
-        return direct.review({ title, diff });
+        return direct.review({ title, diff, part });
       }
     },
   };

@@ -114,6 +114,10 @@ verdict to the review ledger and to its own table, where a later Codex review gr
 pass posts no comment, holds nothing and merges nothing. It needs `DESK_QWEN_URL`,
 `LLM_GATEWAY_URL` and `LLM_GATEWAY_TOKEN`, because this pass never asks Ollama direct.
 
+This pass reads a diff over 12,000 characters in parts of 9,000, split at file and hunk
+boundaries. One `block` blocks the diff. A diff that needs more than 16 parts is `too-large`.
+The fallback pass that runs while Codex is out does not split, so a long diff still holds there.
+
 `DESK_HOSTED_REVIEW=haiku|sonnet|opus` asks a hosted model about each tier 1 head that waits
 for a Claude review, and posts the `Claude review:` line with the findings and the cost. The
 line counts only when the desk's App login is also on `DESK_CLAUDE_REVIEWERS`. Leave the login
