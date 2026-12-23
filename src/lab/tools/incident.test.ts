@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { explainIncidentTool } from './incident.js';
+import { explainIncidentTool, RATE_MAX } from './incident.js';
 
 const NOW = Date.parse('2026-12-23T12:00:00Z');
 const gateway = { url: 'http://gw.test', token: 't' };
@@ -46,5 +46,30 @@ describe('explain_incident', () => {
     const ask = (async () => new Response('secret prompt echo', { status: 429 })) as unknown as typeof fetch;
     const tool = explainIncidentTool(loki([], ['boom']), gateway, { fetch: ask });
     await expect(tool.run({ host: 'n8n-224' })).rejects.toThrow(/HTTP 429$/);
+  });
+
+  test('a noisy window keeps the header and both lists inside the output cap, and says what it dropped', async () => {
+    let prompt = '';
+    const ask = (async (_u: string, init: RequestInit) => {
+      prompt = JSON.parse(String(init.body)).prompt;
+      return Response.json({ text: 'noisy.' });
+    }) as unknown as typeof fetch;
+    const long = Array.from({ length: 60 }, (_, i) => `${i} ${'x'.repeat(380)}`);
+    const out = await explainIncidentTool(loki(long.slice(0, 40), long), gateway, { fetch: ask }).run({ host: 'n8n-224' });
+    expect(prompt.startsWith('Host: n8n-224')).toBe(true);
+    expect(prompt).toContain('EVENTS');
+    expect(prompt.length).toBeLessThan(13_000);
+    expect(JSON.stringify(out.data).length).toBeLessThan(14 * 1024);
+    expect(out.source).toContain('oldest dropped to fit');
+    expect(out.source).toContain('limit of 60 was reached');
+  });
+
+  test('allows one model call at a time and a set number an hour', async () => {
+    const ask = (async () => Response.json({ text: 'ok.' })) as unknown as typeof fetch;
+    const tool = explainIncidentTool(loki([], ['boom']), gateway, { fetch: ask, now: () => NOW });
+    const both = await Promise.allSettled([tool.run({ host: 'n8n-224' }), tool.run({ host: 'n8n-224' })]);
+    expect(both.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    for (let i = 1; i < RATE_MAX; i++) await tool.run({ host: 'n8n-224' });
+    await expect(tool.run({ host: 'n8n-224' })).rejects.toThrow(/limit/);
   });
 });
