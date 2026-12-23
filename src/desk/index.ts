@@ -13,6 +13,7 @@ import { CodexQuotaWatch, type CodexQuotaState } from './codex-quota.js';
 import { CodexReviewRequests, RESUME_AFTER_MS } from './review-requests.js';
 import { hippocampusLedger, offLedger } from './review-ledger.js';
 import { backfillReviews } from './review-backfill.js';
+import { runContextJob } from '../review-replay/context-job.js';
 import { MergeDesk, type DeskStatus } from './desk.js';
 import { discordNotifier } from './discord.js';
 import { GitHubApp } from './github.js';
@@ -152,6 +153,17 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
     void backfillReviews({ github, ledger, store, repos: [...s.repos, ...s.reviewOnlyRepos], days: Math.min(backfillDays, 90), log: logger }).catch((err) => {
       logger.error(`[Desk] Review backfill failed: ${String(err).slice(0, 200)}`);
     });
+  }
+  // CHG-0027: the one-time context test. It calls the model at the back of the gateway queue. DESK_CONTEXT_TEST=off stops it.
+  const contextGateway = gatewayFromEnv(env.LLM_GATEWAY_URL, env.LLM_GATEWAY_TOKEN);
+  if (contextGateway && s.statePath !== ':memory:' && (env.DESK_CONTEXT_TEST ?? '').trim() !== 'off') {
+    setTimeout(() => {
+      const job = () => runContextJob({ gateway: contextGateway, path: `${s.statePath}.context-test.json`, log: logger });
+      // A run that failed once gets its second try in a second pass.
+      void job()
+        .then((r) => (r.done < r.wanted ? job() : r))
+        .catch((err) => logger.warn(`context test: ${String(err).slice(0, 200)}`));
+    }, 60_000).unref?.();
   }
   logger.info(`[Desk] The merge desk is ${s.mode} for ${s.repos.join(', ')}`);
 }

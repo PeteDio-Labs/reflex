@@ -92,6 +92,8 @@ export interface DeskEnv {
   DESK_LEDGER_TOKEN?: string;
   /** CHG-0024: days of Codex reviews the desk backfills into the ledger at start (default 0 = off, at most 90). A second start writes none of them again. */
   DESK_LEDGER_BACKFILL_DAYS?: string;
+  /** CHG-0027: `off` stops the one-time context test (`review-replay/context-job.ts`). */
+  DESK_CONTEXT_TEST?: string;
   DESK_CLASSIFIER_REPO?: string;
   DESK_CLASSIFIER_PATH?: string;
   DESK_PYTHON?: string;

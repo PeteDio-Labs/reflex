@@ -2,105 +2,98 @@
  {
   "id": "iac955-e04199d",
   "pr": 955,
-  "head": "e04199d4439e",
+  "head": "e04199d4439e2528eb161ea98d0b604e9989f449",
   "expect": "clean",
   "by": "codex"
  },
  {
   "id": "iac970-c76d2d8",
   "pr": 970,
-  "head": "c76d2d840bb8",
+  "head": "c76d2d840bb8a58b969efa1c5d893496be4adad8",
   "expect": "block",
   "by": "codex"
  },
  {
   "id": "iac970-ec1b03d",
   "pr": 970,
-  "head": "ec1b03d2ed53",
+  "head": "ec1b03d2ed53037688bf5bc86ed744141952edb6",
   "expect": "block",
   "by": "codex"
  },
  {
   "id": "iac984-7c89af3",
   "pr": 984,
-  "head": "7c89af32911c",
+  "head": "7c89af32911cc74ea6559ee320812a92553b6353",
   "expect": "block",
   "by": "codex"
  },
  {
   "id": "iac984-09c1799",
   "pr": 984,
-  "head": "09c17991fd92",
+  "head": "09c17991fd92ee0632d5c0362c6fd6ff055cbc55",
   "expect": "block",
   "by": "codex"
  },
  {
   "id": "iac957-0d6a14c",
   "pr": 957,
-  "head": "0d6a14c",
+  "head": "0d6a14c78e8ae8af6ee97713e19167fbf2d4b1b2",
   "expect": "block",
   "by": "codex"
  },
  {
   "id": "iac957-9a8aa4a",
   "pr": 957,
-  "head": "9a8aa4a",
+  "head": "9a8aa4ae6d391d03843cbb53c23f87a6715cc4e5",
   "expect": "block",
   "by": "codex"
  },
  {
   "id": "iac1116-dec6be1",
   "pr": 1116,
-  "head": "dec6be115a54",
+  "head": "dec6be115a547437f569e1f3baf2cd668a109dba",
   "expect": "block",
   "by": "claude"
  },
  {
   "id": "iac1119-8b4cf45",
   "pr": 1119,
-  "head": "8b4cf455a6c0",
+  "head": "8b4cf455a6c0975ce50dfffffe6c012bdb1ed89d",
   "expect": "block",
   "by": "claude"
  },
  {
   "id": "iac1009-3d0d027",
   "pr": 1009,
-  "head": "3d0d02789aae",
+  "head": "3d0d02789aae4c4b6a03eb0961701de2083bb5c2",
   "expect": "clean",
   "by": "claude"
  },
  {
   "id": "iac996-68f833c",
   "pr": 996,
-  "head": "68f833c639ac",
-  "expect": "clean",
-  "by": "claude"
- },
- {
-  "id": "iac988-be9cd15",
-  "pr": 988,
-  "head": "be9cd15b3e85",
+  "head": "68f833c639acbbd0994c93c10e3c7188516b492f",
   "expect": "clean",
   "by": "claude"
  },
  {
   "id": "iac987-330f321",
   "pr": 987,
-  "head": "330f321d6434",
+  "head": "330f321d64340f0f8f76bd00351a426455ea210c",
   "expect": "clean",
   "by": "claude"
  },
  {
   "id": "iac983-c254ce6",
   "pr": 983,
-  "head": "c254ce6",
+  "head": "c254ce696b4293a0fd85a861ea362db0bcb9557a",
   "expect": "clean",
   "by": "claude"
  },
  {
   "id": "iac982-673a858",
   "pr": 982,
-  "head": "673a858",
+  "head": "673a8589dc09e0bfe50a2d763767121d4fc3b13f",
   "expect": "clean",
   "by": "claude"
  }
