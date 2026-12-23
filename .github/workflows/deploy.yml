@@ -55,10 +55,12 @@ jobs:
         with:
           bun-version: latest
 
+      # --ignore-scripts: this runner is shared and holds lab credentials, so no package's install
+      # script runs here (PET-1257, CHG-0030). Both builds were checked without them.
       - name: Compile the llm-gateway binary
         working-directory: llm
         run: |
-          bun install --frozen-lockfile
+          bun install --frozen-lockfile --ignore-scripts
           bun run build:binary
           test -x dist/petedio-llm
           file dist/petedio-llm | grep -qi 'x86-64\|x86_64'
@@ -66,7 +68,7 @@ jobs:
       - name: Compile the standalone binary
         working-directory: pete-bot
         run: |
-          bun install --frozen-lockfile
+          bun install --frozen-lockfile --ignore-scripts
           bun run build:binary
           test -x dist/pete-bot
           file dist/pete-bot | grep -qi 'x86-64\|x86_64'

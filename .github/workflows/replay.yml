@@ -47,7 +47,7 @@ jobs:
           echo "Ollama answered; $(printf '%s' "$models" | grep -o '"name"' | wc -l) models listed."
 
       - name: Install
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
 
       - name: Replay the plan state and the alert skill
         env:
