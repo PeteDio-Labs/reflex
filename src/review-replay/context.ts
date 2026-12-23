@@ -19,7 +19,10 @@ export const MAX_PROMPT_CHARS = 40_000;
 const INVENTORY = 'ansible/inventory/hosts.yml';
 
 export function contextPrompts(arm: ContextArm, diff: string, read: (path: string) => string | null): { prompts: ReplayPrompt[]; omitted: string[] } {
-  const paths = parseDiff(diff).map((f) => f.path);
+  const parsed = parseDiff(diff);
+  const paths = parsed.map((f) => f.path);
+  // A new file is in the diff whole, so its text is not sent twice.
+  const added = new Set(parsed.filter((f) => f.head.includes('\nnew file mode ')).map((f) => f.path));
   if (arm === 'parts') return { prompts: splitDiff(diff, PART_CHARS).map((c) => buildPrompt('(withheld)', c, paths)), omitted: [] };
   const whole = buildPrompt('(withheld)', { index: 1, total: 1, text: diff, files: paths }, paths);
   if (arm === 'whole') return { prompts: [whole], omitted: [] };
@@ -27,7 +30,7 @@ export function contextPrompts(arm: ContextArm, diff: string, read: (path: strin
   const blocks: string[] = [];
   const omitted: string[] = [];
   let used = whole.prompt.length;
-  for (const p of wanted) {
+  for (const p of wanted.filter((w) => !added.has(w))) {
     const text = read(p);
     if (text === null) continue; // deleted at this head
     const block = `--- ${p}\n${text}`;
