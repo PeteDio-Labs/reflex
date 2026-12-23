@@ -13,8 +13,8 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { config } from '../config.js';
 import { appJwt } from '../desk/github.js';
+import { GITHUB_API as API, githubHeaders } from '../vendors/github.js';
 
-const API = 'https://api.github.com';
 const TIMEOUT_MS = 15_000;
 /** The change and PET item every restart dispatch names. lab-action's stamp checks both (`^(CHG-[0-9]{4,}|solo)$`, `^PET-[0-9]+$`). */
 const CHANGE_ID = 'solo';
@@ -46,10 +46,7 @@ export async function mintRestartToken(now: () => number = Date.now): Promise<st
   const res = await fetch(`${API}/app/installations/${installationId}/access_tokens`, {
     method: 'POST',
     headers: {
-      Accept: 'application/vnd.github+json',
-      Authorization: `Bearer ${jwt}`,
-      'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': 'pete-bot',
+      ...githubHeaders('pete-bot', jwt),
       'content-type': 'application/json',
     },
     body: JSON.stringify({ repositories: [repo.split('/').pop()], permissions: { actions: 'write' } }),
@@ -69,10 +66,7 @@ async function gh(token: string, path: string, init: RequestInit = {}): Promise<
   return fetch(`${API}${path}`, {
     ...init,
     headers: {
-      Accept: 'application/vnd.github+json',
-      Authorization: `Bearer ${token}`,
-      'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': 'pete-bot',
+      ...githubHeaders('pete-bot', token),
       ...(init.headers as Record<string, string> | undefined),
     },
     // ⚠ fetch has NO default timeout.

@@ -13,8 +13,8 @@
  * process's argv is readable by every user on the host, and its environment is not.
  */
 import { appJwt } from '../../desk/github.js';
+import { GITHUB_API as API, githubHeaders } from '../../vendors/github.js';
 
-const API = 'https://api.github.com';
 const REQUEST_TIMEOUT_MS = 20_000;
 
 export interface RepoTokenOptions {
@@ -40,10 +40,7 @@ export function repoReadToken(opts: RepoTokenOptions): () => Promise<string> {
     const res = await fetchImpl(`${API}/app/installations/${opts.installationId}/access_tokens`, {
       method: 'POST',
       headers: {
-        Accept: 'application/vnd.github+json',
-        Authorization: `Bearer ${jwt}`,
-        'X-GitHub-Api-Version': '2022-11-28',
-        'User-Agent': 'lab-agent',
+        ...githubHeaders('lab-agent', jwt),
         'content-type': 'application/json',
       },
       body: JSON.stringify({ repositories: [opts.repo], permissions: { contents: 'read' } }),

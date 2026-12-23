@@ -13,6 +13,7 @@
  */
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dueWindows, missedWindows, type WindowSlot } from './schedule.js';
+import { GITHUB_API, githubHeaders } from '../vendors/github.js';
 
 export interface WindowSettings {
   token: string;
@@ -72,15 +73,9 @@ export class WindowRunner {
   async dispatch(slot: WindowSlot): Promise<void> {
     if (!SLOT_RE.test(slot)) throw new Error('unknown slot');
     const { repo, workflow, token } = this.d.settings;
-    const res = await (this.d.fetchImpl ?? fetch)(`https://api.github.com/repos/${repo}/actions/workflows/${workflow}/dispatches`, {
+    const res = await (this.d.fetchImpl ?? fetch)(`${GITHUB_API}/repos/${repo}/actions/workflows/${workflow}/dispatches`, {
       method: 'POST',
-      headers: {
-        Accept: 'application/vnd.github+json',
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        'X-GitHub-Api-Version': '2022-11-28',
-        'User-Agent': 'pete-bot',
-      },
+      headers: { ...githubHeaders('pete-bot', token), 'Content-Type': 'application/json' },
       body: JSON.stringify({ ref: 'main', inputs: { slot } }),
       signal: AbortSignal.timeout(15_000),
     });
@@ -96,8 +91,8 @@ export class WindowRunner {
   async dispatchRun(slot: WindowSlot, since: Date): Promise<'yes' | 'no' | 'unknown'> {
     const { repo, workflow, token } = this.d.settings;
     try {
-      const res = await (this.d.fetchImpl ?? fetch)(`https://api.github.com/repos/${repo}/actions/workflows/${workflow}/runs?event=workflow_dispatch&per_page=10`, {
-        headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`, 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'pete-bot' },
+      const res = await (this.d.fetchImpl ?? fetch)(`${GITHUB_API}/repos/${repo}/actions/workflows/${workflow}/runs?event=workflow_dispatch&per_page=10`, {
+        headers: githubHeaders('pete-bot', token),
         signal: AbortSignal.timeout(15_000),
       });
       if (!res.ok) return 'unknown';
