@@ -833,7 +833,7 @@ jobs:
         run: |
           umask 077
           python3 - <<'PY'
-          import json, os, ssl, sys, urllib.request
+          import json, os, ssl, sys, urllib.error, urllib.request
 
           ctx = ssl.create_default_context(cafile=os.environ["VAULT_CA"])
           req = urllib.request.Request(
@@ -841,6 +841,21 @@ jobs:
               headers={"X-Vault-Token": os.environ["VAULT_TOKEN"]},
           )
           data = json.load(urllib.request.urlopen(req, context=ctx, timeout=30))["data"]["data"]
+          # The permission list that keys.yml syncs from petedio-iac wins (PET-1282). Only "not there"
+          # falls back to the old field: a refused or failed read stops the deploy, because the old
+          # list can be wider than the synced one.
+          listed = urllib.request.Request(
+              "https://192.168.50.223:8200/v1/kv/data/services/barrier-grants",
+              headers={"X-Vault-Token": os.environ["VAULT_TOKEN"]},
+          )
+          try:
+              data["grants"] = json.load(urllib.request.urlopen(listed, context=ctx, timeout=30))["data"]["data"]["grants"]
+              print("grants: the synced list in kv/services/barrier-grants")
+          except urllib.error.HTTPError as err:
+              if err.code != 404:
+                  print(f"::error title=deploy::kv/services/barrier-grants answered {err.code}. Apply the deploy-barrier Vault policy (PET-1282).")
+                  sys.exit(1)
+              print("grants: nothing synced yet, so the grants field in kv/services/barrier")
           extra = {"barrier_binary_src": "/src/" + os.environ["BINARY"], "ansible_ssh_private_key_file": "/key"}
           for field in ("muse_token", "mtrace_token", "grants"):
               value = data.get(field, "")
