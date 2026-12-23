@@ -76,7 +76,7 @@ export async function classify(
 
     // -I: isolated mode. Python adds neither the script's directory nor the environment's
     // PYTHON* settings to what it imports.
-    const out = await run([python, '-I', script, '--paths-from', list, '--repo-root', join(dir, 'root'), '--json']);
+    const out = await run([python, '-I', script, '--paths-from', list, '--repo-root', join(dir, 'root'), '--repo', repo, '--json']);
     if (out.exitCode !== 0) {
       throw new Error(`the classifier exited ${out.exitCode}: ${out.stderr.trim().slice(-300)}`);
     }

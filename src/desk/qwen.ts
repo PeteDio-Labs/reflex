@@ -24,6 +24,8 @@ export interface QwenSettings {
   /** A diff longer than this is not reviewed. The desk holds it instead of reading half. */
   maxDiffChars: number;
   timeoutMs: number;
+  /** The gateway queue place. 7 by default; the record-only pass runs behind everything. */
+  priority?: number;
 }
 
 export const SYSTEM = [
@@ -94,7 +96,7 @@ export function gatewayReviewer(g: GatewaySettings, s: QwenSettings, direct: Qwe
           {
             caller: 'desk-review',
             job: 'cortex/think',
-            priority: 7,
+            priority: s.priority ?? 7,
             numCtx: s.numCtx,
             maxTokens: 512,
             messages: [

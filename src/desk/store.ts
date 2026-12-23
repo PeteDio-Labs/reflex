@@ -39,8 +39,8 @@ export interface LedgerRow {
   pr: number;
   sha: string;
   tier: number;
-  /** 'qwen' for a tier 1 head, 'ci' for a tier 0 head merged on checks alone. */
-  by: 'qwen' | 'ci';
+  /** 'qwen' for a tier 1 head, 'ci' for a tier 0 head merged on checks alone, 'shadow' for a record-only Qwen verdict. */
+  by: 'qwen' | 'ci' | 'shadow';
   /** Qwen's word, or 'none' for a CI-only head. */
   verdict: string;
   judgedAt: string;
@@ -149,7 +149,7 @@ export class DeskStore {
   }
 
   /** Records a verdict on a head. A second verdict for the same head and lane replaces the first. */
-  ledgerJudge(row: { repo: string; pr: number; sha: string; tier: number; by: 'qwen' | 'ci'; verdict: string }): void {
+  ledgerJudge(row: { repo: string; pr: number; sha: string; tier: number; by: 'qwen' | 'ci' | 'shadow'; verdict: string }): void {
     this.db
       .query(
         `INSERT INTO qwen_ledger (repo, pr, sha, tier, by, verdict, judged_at) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -176,7 +176,7 @@ export class DeskStore {
 
   /** The Qwen rows for one PR. A query with parameters, so the poll never loads the whole table. */
   ledgerForPr(repo: string, pr: number): LedgerRow[] {
-    const rows = this.ledger('WHERE by = ? AND repo = ? AND pr = ?', ['qwen', repo, pr]);
+    const rows = this.ledger('WHERE by IN (?, ?) AND repo = ? AND pr = ?', ['qwen', 'shadow', repo, pr]);
     return rows;
   }
 
@@ -192,7 +192,7 @@ export class DeskStore {
       pr: r.pr as number,
       sha: r.sha as string,
       tier: r.tier as number,
-      by: r.by as 'qwen' | 'ci',
+      by: r.by as 'qwen' | 'ci' | 'shadow',
       verdict: r.verdict as string,
       judgedAt: r.judged_at as string,
       mergedSha: (r.merged_sha as string | null) ?? null,

@@ -109,6 +109,11 @@ it would have made. Use it first on a new repository. `/health` reports the desk
 `misconfigured` (with the reason), `starting` or `running`, and a running desk names the
 PRs its last poll read.
 
+`DESK_QWEN_SHADOW=on` makes Qwen read every open head, one at a time. The desk writes the
+verdict to the review ledger and to its own table, where a later Codex review grades it. The
+pass posts no comment, holds nothing and merges nothing. It needs `DESK_QWEN_URL`,
+`LLM_GATEWAY_URL` and `LLM_GATEWAY_TOKEN`, because this pass never asks Ollama direct.
+
 What the desk needs on the host is in `.env.example`: Reflex's own GitHub App key, an
 ssh key that codex-248 forces to `codex-review-gate`, a pinned `known_hosts` for 248, and
 `python3` with PyYAML for the classifier. The App needs **Contents** and **Pull requests**
