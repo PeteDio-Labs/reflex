@@ -5,14 +5,14 @@ const cfg = { baseUrl: 'http://h:8530', tidyToken: 'tidytok' };
 const gw = { url: 'http://127.0.0.1:3100', token: 'gwtok' };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
 
-function fake(opts: { digest?: Response; journal?: unknown; ask?: Response; put?: Response }) {
+function fake(opts: { digest?: Response; journal?: unknown; ask?: Response | string; put?: Response }) {
   const seen: Array<{ url: string; method: string; auth: string | null; body?: string }> = [];
   const f = (async (url: string, init?: RequestInit) => {
     const h = (init?.headers ?? {}) as Record<string, string>;
     seen.push({ url, method: init?.method ?? 'GET', auth: h.authorization ?? null, body: init?.body ? String(init.body) : undefined });
     if (url.endsWith('/v1/digest') && (init?.method ?? 'GET') === 'GET') return opts.digest ?? new Response('', { status: 404 });
     if (url.includes('/v1/journal')) return json(opts.journal ?? { entries: [], examined: 0 });
-    if (url.includes('3100/v1/ask')) return opts.ask ?? json({ text: 'All quiet.' });
+    if (url.includes('3100/v1/ask')) return typeof opts.ask === 'string' ? json({ text: opts.ask }) : (opts.ask ?? json({ text: 'All quiet.' }));
     if (url.endsWith('/v1/digest')) return opts.put ?? json({ ok: true });
     throw new Error(`unexpected ${url}`);
   }) as unknown as typeof fetch;
@@ -45,7 +45,7 @@ describe('hippocampus tidy', () => {
   });
 
   it('reports a credential-like refusal as not written, and fails loudly on every other fault', async () => {
-    const journal = { entries: [{ at: 'a', text: 'x' }], examined: 1 };
+    const journal = { entries: [{ at: '2026-12-20T01:00:00.000Z', text: 'x' }], examined: 1 };
     expect((await runHippocampusTidy(cfg, gw, { fetch: fake({ journal, put: json({}, 422) }).f })).wrote).toBe(false);
     await expect(runHippocampusTidy(cfg, gw, { fetch: fake({ journal, put: json({}, 500) }).f })).rejects.toThrow('HTTP 500');
     await expect(runHippocampusTidy(cfg, gw, { fetch: fake({ journal, ask: json({ text: '  ' }) }).f })).rejects.toThrow('no text');
@@ -53,15 +53,32 @@ describe('hippocampus tidy', () => {
     await expect(runHippocampusTidy(cfg, gw, { fetch: fake({ digest: json({}, 403) }).f })).rejects.toThrow('refused the tidy token');
   });
 
-  it('stamps with the last covered entry when the prompt cap stops short, so nothing is skipped for good', async () => {
-    const big = 'x'.repeat(9_000);
-    const journal = { entries: [{ at: '2026-12-20T01:00:00.000Z', text: big }, { at: '2026-12-20T02:00:00.000Z', text: big }, { at: '2026-12-20T03:00:00.000Z', text: big }], examined: 3 };
-    const { f, seen } = fake({ journal });
+  it('covers a busy day in one pass, in batches that update one digest', async () => {
+    const entries = Array.from({ length: 80 }, (_, i) => ({ at: `2026-12-20T01:${String(i % 60).padStart(2, '0')}:00.000Z`, text: 'x'.repeat(2_000) }));
+    const { f, seen } = fake({ journal: { entries, examined: 80 }, ask: 'w'.repeat(12_000) });
     const o = await runHippocampusTidy(cfg, gw, { fetch: f, now: () => new Date('2026-12-21T08:15:00Z') });
-    expect(o.wrote).toBe(true);
-    expect(o.entries).toBe(1);
-    expect(o.reason).toContain('1 of 3 entries');
+    const asks = seen.filter((s) => s.url.includes('3100/v1/ask'));
+    expect(asks.length).toBeGreaterThan(1);
+    // Thalamus refuses a longer prompt, however long the model's own digest was.
+    for (const a of asks) expect((JSON.parse(a.body!).prompt as string).length).toBeLessThanOrEqual(20_000);
+    expect(JSON.parse(asks[1]!.body!).prompt).toContain('Digest of the earlier entries');
+    expect(o.entries).toBe(80);
     const text = JSON.parse(seen.find((s) => s.method === 'PUT')!.body!).text as string;
-    expect(text).toContain('Written 2026-12-20T01:00:00.000Z from 1 entries.');
+    expect(text).toContain('Written 2026-12-21T08:15:00.000Z from 80 entries.');
+  });
+
+  it('keeps model authors out of the prompt and copies the newest fact check as written', async () => {
+    const journal = {
+      entries: [
+        { at: '2026-12-19T08:00:00.000Z', text: 'read 9 notes; 1 stale', tags: ['factcheck'], author: 'claude' },
+        { at: '2026-12-21T01:00:00.000Z', text: 'codex verdict', author: 'codex' },
+      ],
+      examined: 2,
+    };
+    const { f, seen } = fake({ journal });
+    await runHippocampusTidy(cfg, gw, { fetch: f, now: () => new Date('2026-12-21T08:15:00Z') });
+    expect(JSON.parse(seen.find((s) => s.url.includes('3100/v1/ask'))!.body!).prompt).not.toContain('codex verdict');
+    const text = JSON.parse(seen.find((s) => s.method === 'PUT')!.body!).text as string;
+    expect(text).toContain('read 9 notes; 1 stale (entry of 2026-12-19T08:00:00.000Z). The last fact check is 2 days old');
   });
 });

@@ -8,6 +8,10 @@
  *
  * ⚠ A QUIET NIGHT IS A COUNT, NOT A FAILURE, AND A FAILED RUN IS NEVER QUIET. The result says how many entries it
  * read; every failure throws and the schedule logs it at error level.
+ *
+ * ⚠ ONE PASS CATCHES UP. A busy day does not fit one prompt, so the entries go in batches and each batch updates
+ * the digest of the one before. With one batch a night the digest fell further behind the journal every night.
+ * What does not fit is counted in the digest itself.
  */
 import { gatewayAsk, type GatewaySettings } from '../clients/llmGateway.js';
 import { fetchWithTimeout, LabToolError } from './tools/types.js';
@@ -29,9 +33,66 @@ const SYSTEM =
   'what happened, what is open, what changed since the last digest. Use only what the entries say. ' +
   'Never invent a fact, and never repeat a credential. Under 400 words.';
 
-const MAX_PROMPT_CHARS = 18_000;
+// Thalamus refuses a prompt over 20,000 characters with a 400, so a batch and the digest it carries share that.
+const MAX_PROMPT_CHARS = 14_000;
+const MAX_CARRIED_CHARS = 5_000;
+const MAX_LINE_CHARS = 600;
+const MAX_BATCHES = 20;
+// The service answers with the NEWEST entries up to this limit, oldest first.
 const READ_LIMIT = 500;
+/** Authors whose entries never reach a Qwen prompt or the digest (PET-1213), as in the hippocampus repo's tidy. */
+const MODEL_AUTHORS = ['codex', 'qwen-code', 'desk'];
+const DAY_MS = 86_400_000;
 const WRITTEN = /^Written (\d{4}-\d{2}-\d{2}T[0-9:.]+Z) from /m;
+
+interface Entry {
+  at: string;
+  text: string;
+  tags?: string[];
+  author?: string;
+}
+
+async function readEntries(cfg: TidyConfig, since: string | null, f: typeof fetch): Promise<{ entries: Entry[]; examined: number }> {
+  const q = new URLSearchParams({ limit: String(READ_LIMIT) });
+  if (since) q.set('since', since);
+  const j = await api(cfg, 'GET', `/v1/journal?${q}`, f);
+  if (!j.ok) throw new Error(`hippocampus answered HTTP ${j.status} for the journal read`);
+  const body = (await j.json()) as { entries?: Entry[]; examined?: number };
+  if (!Array.isArray(body.entries)) throw new Error('hippocampus answered with no entries field');
+  return { entries: body.entries, examined: Number(body.examined ?? body.entries.length) };
+}
+
+const fromPeople = (e: Entry): boolean => !MODEL_AUTHORS.includes(e.author ?? '');
+
+/** Splits lines into prompts that fit, oldest first. */
+function toBatches(lines: string[]): string[][] {
+  const batches: string[][] = [];
+  let used = MAX_PROMPT_CHARS;
+  for (const line of lines) {
+    if (used + line.length + 1 > MAX_PROMPT_CHARS) {
+      batches.push([]);
+      used = 0;
+    }
+    batches[batches.length - 1]!.push(line);
+    used += line.length + 1;
+  }
+  return batches;
+}
+
+/**
+ * The newest `factcheck` journal entry, copied as written (PET-1164). The model never rewrites it, so a stale-note
+ * list cannot be softened. A missing or old entry is stated: a quiet section would read as "nothing is stale".
+ */
+function factCheckSection(entries: Entry[], now: Date): string {
+  const newest = entries.filter((e) => fromPeople(e) && e.tags?.includes('factcheck')).at(-1);
+  if (!newest) {
+    const where = entries.length >= READ_LIMIT ? `in the newest ${READ_LIMIT} journal entries` : 'in the journal';
+    return `## Fact check\n\nNo fact check entry is ${where}, so nothing says whether the notes are true.\n`;
+  }
+  const ageDays = Math.floor((now.getTime() - new Date(newest.at).getTime()) / DAY_MS);
+  const old = ageDays >= 2 ? ` The last fact check is ${ageDays} days old; the nightly run may have stopped.` : '';
+  return `## Fact check\n\n${newest.text.replace(/\s+/g, ' ').trim()} (entry of ${newest.at}).${old}\n`;
+}
 
 async function api(cfg: TidyConfig, method: 'GET' | 'PUT', path: string, f: typeof fetch, body?: unknown): Promise<Response> {
   const res = await fetchWithTimeout(
@@ -68,36 +129,31 @@ export async function runHippocampusTidy(
     since = WRITTEN.exec(await d.text())?.[1] ?? null;
   }
 
-  const q = new URLSearchParams({ limit: String(READ_LIMIT) });
-  if (since) q.set('since', since);
-  const j = await api(cfg, 'GET', `/v1/journal?${q}`, f);
-  if (!j.ok) throw new Error(`hippocampus answered HTTP ${j.status} for the journal read`);
-  const body = (await j.json()) as { entries?: Array<{ at: string; text: string; tags?: string[] }>; examined?: number };
-  if (!Array.isArray(body.entries)) throw new Error('hippocampus answered with no entries field');
-  const examined = Number(body.examined ?? body.entries.length);
-  if (body.entries.length === 0) return { entries: 0, examined, wrote: false, reason: `no entries since ${since ?? 'the start'}` };
+  const read = await readEntries(cfg, since, f);
+  const examined = read.examined;
+  // The service's `since` is inclusive, so the entry the last digest ended on is dropped here.
+  const fresh = read.entries.filter((e) => fromPeople(e) && (!since || e.at > since));
+  if (fresh.length === 0) return { entries: 0, examined, wrote: false, reason: `no entries since ${since ?? 'the start'}` };
 
-  // Take entries oldest first while they fit. When the prompt cap or the read limit stops short, the digest is stamped
-  // with the last entry it covers, so the next night continues from there and no entry is skipped for good.
-  const picked: string[] = [];
-  let used = 0;
-  let last = '';
-  for (const e of body.entries) {
-    const line = `- ${e.at} [${(e.tags ?? []).join(',')}] ${String(e.text).replace(/\s+/g, ' ')}`;
-    if (picked.length > 0 && used + line.length + 1 > MAX_PROMPT_CHARS) break;
-    picked.push(line.slice(0, MAX_PROMPT_CHARS));
-    used += line.length + 1;
-    last = e.at;
+  const all = toBatches(fresh.map((e) => `- ${e.at} [${(e.tags ?? []).join(',')}] ${String(e.text).replace(/\s+/g, ' ')}`.slice(0, MAX_LINE_CHARS)));
+  const batches = all.slice(-MAX_BATCHES);
+  const covered = batches.reduce((n, b) => n + b.length, 0);
+  let text = '';
+  for (const batch of batches) {
+    const soFar = text ? `Digest of the earlier entries, to update and keep under 400 words:\n${text.slice(0, MAX_CARRIED_CHARS)}\n\n` : '';
+    text = (await gatewayAsk(gateway, { caller: 'hippocampus-tidy', provider: 'ollama', system: SYSTEM, prompt: `${soFar}Journal entries:\n${batch.join('\n')}`, priority: 5, maxTokens: 1024 }, opts.timeoutMs ?? 120_000, f)).trim();
+    if (!text) throw new Error('the gateway answered with no text, so no digest was written');
   }
-  const partial = picked.length < body.entries.length || body.entries.length >= READ_LIMIT;
-  const lines = picked.join('\n');
-  const text = (await gatewayAsk(gateway, { caller: 'hippocampus-tidy', provider: 'ollama', system: SYSTEM, prompt: `Journal entries:\n${lines}`, priority: 5, maxTokens: 1024 }, opts.timeoutMs ?? 120_000, f)).trim();
-  if (!text) throw new Error('the gateway answered with no text, so no digest was written');
 
-  const stamp = partial ? last : startedAt;
-  const digest = `# Digest\n\nWritten ${stamp} from ${picked.length} entries.\n\n${text}\n`;
+  const left: string[] = [];
+  if (covered < fresh.length) left.push(`${fresh.length - covered} older entries did not fit in this digest.`);
+  if (read.entries.length >= READ_LIMIT) left.push(`The journal answered with its newest ${READ_LIMIT} entries only, so any older ones are not here.`);
+  const note = left.length ? `\n\n> ${left.join(' ')}` : '';
+  // The fact check entry can be older than the last digest, so it has its own read.
+  const facts = factCheckSection((await readEntries(cfg, null, f)).entries, now());
+  const digest = `# Digest\n\nWritten ${startedAt} from ${covered} entries.\n\n${text}${note}\n\n${facts}`;
   const put = await api(cfg, 'PUT', '/v1/digest', f, { text: digest });
-  if (put.status === 422) return { entries: picked.length, examined, wrote: false, reason: "the service refused the digest as credential-like, so nothing was written" };
+  if (put.status === 422) return { entries: covered, examined, wrote: false, reason: 'the service refused the digest as credential-like, so nothing was written' };
   if (!put.ok) throw new Error(`hippocampus answered HTTP ${put.status} for the digest write`);
-  return { entries: picked.length, examined, wrote: true, reason: partial ? `${picked.length} of ${body.entries.length} entries, the rest wait for the next pass` : `${picked.length} entries` };
+  return { entries: covered, examined, wrote: true, reason: `${covered} of ${fresh.length} entries in ${batches.length} batches` };
 }
