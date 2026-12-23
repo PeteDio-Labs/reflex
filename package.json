@@ -15,7 +15,8 @@
     "test": "bun test",
     "build:binary": "bun build src/index.ts --compile --target=bun-linux-x64 --outfile dist/pete-bot",
     "build:doctor-binary": "bun build src/doctor/main.ts --compile --target=bun-linux-x64 --outfile dist/media-doctor",
-    "build:lab-binary": "bun build src/lab/main.ts --compile --target=bun-linux-x64 --outfile dist/lab-agent"
+    "build:lab-binary": "bun build src/lab/main.ts --compile --target=bun-linux-x64 --outfile dist/lab-agent",
+    "build:barrier-binary": "bun build src/barrier/main.ts --compile --target=bun-linux-x64 --outfile dist/barrier"
   },
   "dependencies": {
     "discord.js": "^14.16.0",

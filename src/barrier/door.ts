@@ -3,19 +3,19 @@
  * proves who it is, offers only the tools its permission list grants, and runs them with the lab's
  * own service credentials, so the agent never holds a service key.
  *
- * It listens on 127.0.0.1 only. `tailscale serve` on the host is what puts it on the tailnet with a
- * trusted certificate, so a merge of this file alone opens nothing. It stays off until
- * BARRIER_TOKENS is set.
+ * It runs as its own process on its own host, with its own read-only credentials (src/barrier/main.ts).
+ * It listens on 127.0.0.1 only: `tailscale serve` on that host puts it on the tailnet with a trusted
+ * certificate.
  *
  * ⚠ DEFAULT DENY. A tool is reachable only when a service below names it, the caller is granted that
  * service, and the tool is read-only. A new lab tool reaches no agent until someone adds it here.
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { callTool, inputJsonSchema, tierOf, type LabTool } from './tools/types.js';
+import { callTool, inputJsonSchema, tierOf, type LabTool } from '../lab/tools/types.js';
 
 /** The services a permission list can name, and the read tools behind each. */
 export const BARRIER_SERVICES = {
-  health: ['get_overview', 'check_monitors', 'list_guests', 'get_guest', 'list_backup_jobs', 'check_services'],
+  health: ['check_monitors', 'list_guests', 'get_guest', 'list_backup_jobs'],
   media: ['find_in_library', 'trace_request', 'list_queue', 'list_queue_errors', 'diagnose_dead_download', 'check_vpn', 'get_now_playing'],
   search: ['search_knowledge'],
   plane: ['get_plane_item', 'list_plane_projects'],
@@ -34,21 +34,20 @@ export interface BarrierConfig {
 }
 
 const sha = (s: string) => createHash('sha256').update(s).digest();
-const invalid = (why: string) => new Error(`lab-agent settings are invalid: ${why}`);
+/** The search sources a caller may name. Claude's journal is never one, and Plane needs the plane grant. */
+const SEARCH_SOURCES = ['vault', 'repo'] as const;
+export const invalid = (why: string) => new Error(`barrier settings are invalid: ${why}`);
 
 /**
  * BARRIER_TOKENS is `name=token,name2=token2`. BARRIER_GRANTS is JSON,
- * `{"name":{"media":"read","plane":"off"}}`. Both or neither. Any doubt stops startup: a skipped
+ * `{"name":{"media":"read","plane":"off"}}`. Both are required. Any doubt stops startup: a skipped
  * entry would leave an agent with a permission nobody can see. No message carries a token.
  */
-export function loadBarrierConfig(env: Record<string, string | undefined>): BarrierConfig | null {
+export function loadBarrierConfig(env: Record<string, string | undefined>): BarrierConfig {
   const rawTokens = env.BARRIER_TOKENS?.trim();
   const rawGrants = env.BARRIER_GRANTS?.trim();
-  if (!rawTokens) {
-    if (rawGrants) throw invalid('BARRIER_GRANTS is set, so BARRIER_TOKENS must be too');
-    return null;
-  }
-  if (!rawGrants) throw invalid('BARRIER_TOKENS is set, so BARRIER_GRANTS must be too');
+  if (!rawTokens) throw invalid('BARRIER_TOKENS is not set');
+  if (!rawGrants) throw invalid('BARRIER_GRANTS is not set');
 
   let grants: unknown;
   try {
@@ -130,13 +129,19 @@ export function createBarrierHandler(deps: BarrierDeps): (req: Request) => Promi
     return out;
   };
 
-  const overLimit = (caller: string) => {
+  // `cost` is the reads a request makes upstream, so ten Plane keys count as ten calls.
+  const overLimit = (caller: string, cost: number) => {
     const since = now() - 60_000;
     const calls = (recent.get(caller) ?? []).filter((t) => t > since);
-    const over = calls.length >= CALLS_PER_MINUTE;
-    if (!over) calls.push(now());
+    const over = calls.length + cost > CALLS_PER_MINUTE;
+    if (!over) for (let i = 0; i < cost; i++) calls.push(now());
     recent.set(caller, calls);
     return over;
+  };
+
+  const tooMany = (caller: string) => {
+    log('barrier refused', { caller, status: 429 });
+    return json({ error: `over ${CALLS_PER_MINUTE} calls a minute` }, 429);
   };
 
   return async (req) => {
@@ -148,10 +153,7 @@ export function createBarrierHandler(deps: BarrierDeps): (req: Request) => Promi
       log('barrier refused', { status: 401 });
       return json({ error: 'unauthorized' }, 401);
     }
-    if (overLimit(caller.name)) {
-      log('barrier refused', { caller: caller.name, status: 429 });
-      return json({ error: `over ${CALLS_PER_MINUTE} calls a minute` }, 429);
-    }
+    if (overLimit(caller.name, 1)) return tooMany(caller.name);
     const tools = granted(caller.services);
 
     if (pathname === '/api/tools' && req.method === 'GET') {
@@ -183,6 +185,19 @@ export function createBarrierHandler(deps: BarrierDeps): (req: Request) => Promi
         return json({ error: 'body is not JSON' }, 400);
       }
     }
+    const parsed = tool.input.safeParse(input);
+    if (!parsed.success) return json({ error: 'the input does not match this tool; read input_schema at /api/tools' }, 400);
+    const fields = parsed.data as { source?: string; keys?: string[] };
+
+    if (name === 'search_knowledge') {
+      // One search covers the vault, Plane, digests and Claude's journal, so the source is required:
+      // without this, `search: read` would read Plane for a caller with `plane: off`.
+      const allowed: string[] = [...SEARCH_SOURCES, ...(caller.services.includes('plane') ? ['plane'] : [])];
+      if (!fields.source || !allowed.includes(fields.source)) return json({ error: `set source to one of: ${allowed.join(', ')}` }, 403);
+    }
+    const extra = name === 'get_plane_item' ? (fields.keys?.length ?? 1) - 1 : 0;
+    if (extra > 0 && overLimit(caller.name, extra)) return tooMany(caller.name);
+
     const result = await callTool(tool, input);
     // Names and outcomes only: an input can carry a title or a query, and an output is lab data.
     log('barrier call', { caller: caller.name, tool: name, ok: result.ok });

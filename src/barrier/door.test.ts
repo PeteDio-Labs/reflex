@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
-import { createBarrierHandler, loadBarrierConfig } from './barrier.js';
-import type { LabTool } from './tools/types.js';
+import { createBarrierHandler, loadBarrierConfig } from './door.js';
+import type { LabTool } from '../lab/tools/types.js';
 
 const TOKEN = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
@@ -11,7 +11,13 @@ const tool = (name: string, extra: Partial<LabTool> = {}): [string, LabTool] => 
   name,
   { name, description: name, input: z.strictObject({}), run: async () => ({ source: 'fake, 1 read', data: { name } }), ...extra },
 ];
-const tools = new Map([tool('list_queue'), tool('search_knowledge'), tool('notify_pedro', { readOnly: false }), tool('query_logs')]);
+const tools = new Map([
+  tool('list_queue'),
+  tool('search_knowledge', { input: z.strictObject({ query: z.string(), source: z.string().optional() }) }),
+  tool('get_plane_item', { input: z.strictObject({ keys: z.array(z.string()).max(10) }) }),
+  tool('notify_pedro', { readOnly: false }),
+  tool('query_logs'),
+]);
 
 function door(grants: unknown = { muse: { media: 'read', search: 'off' } }, log: Array<[string, unknown]> = [], now?: () => number) {
   const handler = createBarrierHandler({ config: loadBarrierConfig(env(grants))!, tools, now, log: (m, f) => void log.push([m, f]) });
@@ -20,7 +26,7 @@ function door(grants: unknown = { muse: { media: 'read', search: 'off' } }, log:
 }
 
 describe('settings', () => {
-  test('off when unset', () => expect(loadBarrierConfig({})).toBeNull());
+  test('refuses to start with nothing set', () => expect(() => loadBarrierConfig({})).toThrow('barrier settings are invalid'));
 
   test.each([
     ['tokens with no grants', { BARRIER_TOKENS: `muse=${TOKEN}` }],
@@ -33,7 +39,7 @@ describe('settings', () => {
     ['an unknown service', env({ muse: { vault: 'read' } })],
     ['a write level', env({ muse: { media: 'write' } })],
   ])('refuses %s', (_name, e) => {
-    expect(() => loadBarrierConfig(e)).toThrow('lab-agent settings are invalid');
+    expect(() => loadBarrierConfig(e)).toThrow('barrier settings are invalid');
   });
 
   test('a bad entry never echoes the token', () => {
@@ -77,6 +83,29 @@ describe('door', () => {
     expect(body.tools).toEqual([]);
   });
 
+  test('search needs a source, never the journal, and Plane only with the plane grant', async () => {
+    const search = (grants: unknown, body: unknown) => door(grants)('/api/tool/search_knowledge', { method: 'POST', body: JSON.stringify(body) });
+    const only = { muse: { search: 'read' } };
+    for (const source of [undefined, 'plane', 'journal', 'digest']) expect((await search(only, { query: 'abc', source })).status).toBe(403);
+    expect((await search(only, { query: 'abc', source: 'vault' })).status).toBe(200);
+    const both = { muse: { search: 'read', plane: 'read' } };
+    expect((await search(both, { query: 'abc', source: 'plane' })).status).toBe(200);
+    expect((await search(both, { query: 'abc', source: 'journal' })).status).toBe(403);
+  });
+
+  test('counts one call for each Plane key', async () => {
+    const call = door({ muse: { plane: 'read' } });
+    const ten = { method: 'POST', body: JSON.stringify({ keys: Array.from({ length: 10 }, (_, i) => `PET-${i}`) }) };
+    expect((await call('/api/tool/get_plane_item', ten)).status).toBe(200);
+    expect((await call('/api/tool/get_plane_item', ten)).status).toBe(200);
+    expect((await call('/api/tool/get_plane_item', ten)).status).toBe(200);
+    expect((await call('/api/tool/get_plane_item', ten)).status).toBe(429);
+  });
+
+  test('input that does not fit is a 400', async () => {
+    expect((await door()('/api/tool/list_queue', { method: 'POST', body: '{"extra":1}' })).status).toBe(400);
+  });
+
   test('refuses a large body and bad JSON', async () => {
     const call = door();
     expect((await call('/api/tool/list_queue', { method: 'POST', body: 'x'.repeat(9000) })).status).toBe(413);
@@ -94,9 +123,9 @@ describe('door', () => {
 
   test('logs the caller and tool, never the token or the input', async () => {
     const log: Array<[string, unknown]> = [];
-    await door(undefined, log)('/api/tool/list_queue', { method: 'POST', body: '{"secretword":1}' });
+    await door({ muse: { plane: 'read' } }, log)('/api/tool/get_plane_item', { method: 'POST', body: '{"keys":["secretword"]}' });
     const text = JSON.stringify(log);
-    expect(text).toContain('list_queue');
+    expect(text).toContain('get_plane_item');
     expect(text).not.toContain(TOKEN);
     expect(text).not.toContain('secretword');
   });

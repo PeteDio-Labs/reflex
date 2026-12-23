@@ -13,7 +13,6 @@ import { ollamaCaller } from './ollama.js';
 import { loadLabConfig, type LabConfig } from './config.js';
 import { AccessVerifier } from './access.js';
 import { createMcpHandler } from './mcp.js';
-import { createBarrierHandler, loadBarrierConfig } from './barrier.js';
 import { createLabHandler, type Check } from './server.js';
 import { createLabMetrics, createMetricsHandler } from './metrics.js';
 import { ALL_TOOLKITS, selectMediaTools } from './toolkits.js';
@@ -393,17 +392,4 @@ if (cfg.mcp) {
   log('lab MCP listening', { address: `${mcpCfg.host}:${mcpServer.port}`, peer: mcpCfg.peer, tools: [...mcpTools.keys()] });
 } else {
   log('lab MCP off: LAB_ACCESS_AUD is not set');
-}
-
-// Barrier (CHG-0032): one token per agent, a permission list, read tools only. Loopback, so only
-// `tailscale serve` on this host can put it on the tailnet. Off while BARRIER_TOKENS is unset.
-const barrierCfg = loadBarrierConfig(process.env);
-if (barrierCfg) {
-  const barrierTools = new Map(tools);
-  if (cfg.tracerr) for (const t of tracerrTools(cfg.tracerr)) barrierTools.set(t.name, t);
-  const barrierHandler = createBarrierHandler({ config: barrierCfg, tools: barrierTools, log });
-  const barrierServer = Bun.serve({ hostname: '127.0.0.1', port: barrierCfg.port, idleTimeout: 60, fetch: barrierHandler });
-  log('barrier listening', { address: `127.0.0.1:${barrierServer.port}`, callers: barrierCfg.callers.map((c) => ({ name: c.name, services: c.services })) });
-} else {
-  log('barrier off: BARRIER_TOKENS is not set');
 }
