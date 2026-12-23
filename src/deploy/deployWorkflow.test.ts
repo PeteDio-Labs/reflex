@@ -175,10 +175,17 @@ describe('deploy.yml secret contract', () => {
 describe('the Barrier job', () => {
   const job = workflow.jobs.barrier as unknown as { if: string; steps: Step[] };
 
+  const flat = (text: string) => text.replace(/\s+/g, ' ').trim();
+
   it('runs only from main, on a dispatch that asks for it or behind the repository variable', () => {
-    expect(job.if).toContain("github.ref == 'refs/heads/main'");
-    expect(job.if).toContain("github.event_name == 'workflow_dispatch' && inputs.barrier");
-    expect(job.if).toContain("vars.BARRIER_DEPLOY == 'on'");
+    expect(flat(job.if)).toBe(
+      "${{ github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.barrier) || (github.event_name == 'push' && vars.BARRIER_DEPLOY == 'on')) }}",
+    );
+  });
+
+  it('keeps a Barrier-only dispatch from redeploying pete-bot', () => {
+    const deploy = workflow.jobs.deploy as unknown as { if: string };
+    expect(flat(deploy.if)).toBe("${{ !(github.event_name == 'workflow_dispatch' && inputs.barrier) }}");
   });
 
   it('reads only its own Vault path, with its own role', () => {

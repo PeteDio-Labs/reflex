@@ -21,7 +21,9 @@ on:
         default: false
 
 concurrency:
-  group: deploy-pete-bot # serialize deploys against LXC 237
+  # Serialize deploys against LXC 237. A Barrier-only dispatch has its own group, so it never
+  # replaces a pending pete-bot deploy.
+  group: ${{ inputs.barrier && 'deploy-barrier' || 'deploy-pete-bot' }}
   cancel-in-progress: false
 
 permissions:
@@ -779,6 +781,7 @@ jobs:
       ((github.event_name == 'workflow_dispatch' && inputs.barrier) ||
       (github.event_name == 'push' && vars.BARRIER_DEPLOY == 'on')) }}
     runs-on: [self-hosted, linux, x64, homelab]
+    timeout-minutes: 20
     env:
       SERVICE: barrier
       PLAYBOOK: services/configure-barrier.yml
@@ -799,12 +802,12 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      # --ignore-scripts for the same reason as the deploy job above (PET-1257).
-      - name: Test, then compile the standalone binary
+      # --ignore-scripts for the same reason as the deploy job above (PET-1257). No tests here: they would
+      # run package code in a job that can mint the Vault role, and PR CI already runs them.
+      - name: Compile the standalone binary
         working-directory: app
         run: |
           bun install --frozen-lockfile --ignore-scripts
-          bun test src/barrier
           bun run build:barrier-binary
           test -x "$BINARY"
           file -b "$BINARY" | grep -q '^ELF 64-bit.*x86-64' \
@@ -905,4 +908,12 @@ jobs:
 
       - name: Remove the staged secrets
         if: always()
-        run: rm -f "$RUNNER_TEMP/lxc_ssh_key" "$RUNNER_TEMP/lxc_ssh_key.pub" "$RUNNER_TEMP/lxc_ssh_key-cert.pub" "$RUNNER_TEMP/extra.json" "$RUNNER_TEMP/vault.hdr" "$RUNNER_TEMP/sign.json" "$RUNNER_TEMP/signed.json"
+        env:
+          VAULT_CA: ${{ github.workspace }}/iac/environments/homelab/vault-ca.crt
+        run: |
+          # A failed staging or signing step leaves the Vault token live, so revoke it here too.
+          if [ -n "${VAULT_TOKEN:-}" ] && [ -f "$VAULT_CA" ]; then
+            printf 'X-Vault-Token: %s\n' "$VAULT_TOKEN" | curl -sS --cacert "$VAULT_CA" -m 10 -o /dev/null -H @- \
+              -X POST https://192.168.50.223:8200/v1/auth/token/revoke-self || true
+          fi
+          rm -f "$RUNNER_TEMP/lxc_ssh_key" "$RUNNER_TEMP/lxc_ssh_key.pub" "$RUNNER_TEMP/lxc_ssh_key-cert.pub" "$RUNNER_TEMP/extra.json" "$RUNNER_TEMP/vault.hdr" "$RUNNER_TEMP/sign.json" "$RUNNER_TEMP/signed.json"
