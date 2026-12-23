@@ -63,7 +63,8 @@ export interface ChatCall extends JobHint {
   caller: string;
   messages: unknown[];
   tools?: unknown[];
-  format?: 'json';
+  /** `json`, or a JSON schema the reply is held to. */
+  format?: 'json' | Record<string, unknown>;
   numCtx?: number;
   maxTokens?: number;
   priority?: number;

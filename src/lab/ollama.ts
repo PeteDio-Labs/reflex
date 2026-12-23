@@ -71,6 +71,8 @@ export function toOllamaMessages(system: unknown, messages: AnthropicMessage[]):
   return out;
 }
 
+const isFormat = (f: unknown): f is 'json' | Record<string, unknown> => f === 'json' || (typeof f === 'object' && f !== null && !Array.isArray(f));
+
 /** POST one Messages-shaped request to Ollama's /api/chat. */
 export function ollamaCaller(baseUrl: string, numCtx: number, fetchImpl: typeof fetch = fetch, gateway: GatewaySettings | null = null): CallModel {
   let seq = 0;
@@ -80,8 +82,8 @@ export function ollamaCaller(baseUrl: string, numCtx: number, fetchImpl: typeof 
       model: body.model,
       stream: false,
       think: false,
-      // A plan call asks for JSON output, so the reply parses. The gateway accepts only the word json.
-      ...(body.format === 'json' ? { format: 'json' as const } : {}),
+      // A plan or skill call asks for JSON output, so the reply parses: the word json, or a JSON schema.
+      ...(isFormat(body.format) ? { format: body.format } : {}),
       messages: toOllamaMessages(body.system, body.messages as AnthropicMessage[]),
       ...(tools.length
         ? { tools: tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } })) }

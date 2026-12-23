@@ -33,6 +33,30 @@ export const PlanSchema = z.preprocess(dropEmpty, z.object({
 }));
 export type Plan = z.infer<typeof PlanSchema>;
 
+/**
+ * The shape Ollama's `format` holds the plan reply to (PET-995). It fixes the keys and their types. `PlanSchema`
+ * above stays the check: a gateway or a model that ignores the shape still meets the same parse.
+ */
+export const PLAN_JSON_SCHEMA = {
+  type: 'object',
+  properties: {
+    intent: { type: 'string', enum: [...ALL_INTENTS] },
+    title: { type: 'string' },
+    year: { type: 'integer' },
+    season: { type: 'integer' },
+    steps: { type: 'array', items: { type: 'string' } },
+    ask_user: {
+      type: 'object',
+      properties: {
+        question: { type: 'string' },
+        options: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, reply: { type: 'string' } }, required: ['label', 'reply'] } },
+      },
+      required: ['question', 'options'],
+    },
+  },
+  required: ['intent', 'steps'],
+} as const;
+
 /** The first JSON object in the text, in a fence or in prose. Null when there is none or it is not a plan. */
 export function parsePlan(text: string): Plan | null {
   const start = text.indexOf('{');
