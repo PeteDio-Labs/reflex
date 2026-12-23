@@ -56,6 +56,8 @@ export interface GatheredSkill<I, O> {
   allowed: readonly string[];
   maxTokens: number;
   system: string;
+  /** The JSON shape `parse` reads, sent as the model's `format`. Without it the model is only held to JSON. */
+  schema?: Record<string, unknown>;
   /** Runs the reads. Code writes every argument. */
   gather(input: I, read: Read): Promise<void>;
   /**
@@ -202,7 +204,7 @@ export async function runSkill<I, O>(
         {
           model,
           max_tokens: skill.maxTokens,
-          format: 'json',
+          format: skill.schema ?? 'json',
           system: [{ type: 'text', text: skill.system }],
           messages: [{ role: 'user', content: payload }, ...(attempt ? [{ role: 'user', content: 'That was not valid JSON in the shape asked for. Reply with the JSON object only.' }] : [])],
         },

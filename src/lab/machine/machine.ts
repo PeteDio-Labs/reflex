@@ -18,7 +18,7 @@ import type { Proposal } from '../tools/propose.js';
 import { currentRequestId } from '../../utils/requestId.js';
 import { classifyError, type StepRecord } from './check.js';
 import { READ_INTENTS, isReadIntent } from './intents.js';
-import { explainPlanFailure, parsePlan, validatePlan, type Plan } from './plan.js';
+import { explainPlanFailure, parsePlan, PLAN_JSON_SCHEMA, validatePlan, type Plan } from './plan.js';
 import { proposalFrom, searchIsNextStep } from './missingFix.js';
 
 export const MAX_REPLANS = 2;
@@ -106,7 +106,7 @@ export async function planOnly(
   onFailure?: (why: string) => void,
 ): Promise<{ intent: string; tools: string[]; notes: string[]; title?: string; rawTitle?: string } | null> {
   const available = new Set(toolNames);
-  const res = await callModel({ model, max_tokens: MAX_TOKENS, format: 'json', system: [{ type: 'text', text: planSystem(available) }], messages: [...history, { role: 'user', content: question }] }, signal);
+  const res = await callModel({ model, max_tokens: MAX_TOKENS, format: PLAN_JSON_SCHEMA, system: [{ type: 'text', text: planSystem(available) }], messages: [...history, { role: 'user', content: question }] }, signal);
   const said = textOf(res);
   const plan = parsePlan(said);
   if (!plan) {
@@ -152,7 +152,7 @@ async function runMachineInner(
       modelCalls++;
       let res;
       try {
-        res = await callModel({ model, max_tokens: MAX_TOKENS, ...(json ? { format: 'json' } : {}), system: [{ type: 'text', text: system }], messages }, signal);
+        res = await callModel({ model, max_tokens: MAX_TOKENS, ...(json ? { format: PLAN_JSON_SCHEMA } : {}), system: [{ type: 'text', text: system }], messages }, signal);
       } catch (err) {
         // Same as ask(): an abort is the deadline, not a model failure.
         if (signal?.aborted) throw new DeadlineError();

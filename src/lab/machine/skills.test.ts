@@ -91,7 +91,7 @@ describe('runSkill with the alert skill', () => {
     expect(r.evidence).toContain('40 monitors from Uptime Kuma status page "lab", 1 not up');
     expect(m.bodies.length).toBe(1);
     expect(m.bodies[0]?.tools).toBeUndefined();
-    expect(m.bodies[0]?.format).toBe('json');
+    expect(m.bodies[0]?.format).toEqual(alertSkill.schema);
     expect(r.evidence).toContain('guest 236 from Proxmox cluster/resources');
   });
 

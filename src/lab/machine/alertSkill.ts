@@ -119,6 +119,7 @@ export const alertSkill: GatheredSkill<AlertInput, TriageResult> = {
   allowed: ['check_monitors', 'get_git_history', 'find_host', 'get_guest'],
   maxTokens: 300,
   system: SYSTEM,
+  schema: { type: 'object', properties: { act: { type: 'boolean' }, why: { type: 'string' }, step: { type: 'string' } }, required: ['act', 'why', 'step'] },
   gather,
   describe: (i) => ({ monitor: i.monitor.slice(0, 120), probeMessage: i.detail.slice(0, 600) }),
   parse: parseTriage,
