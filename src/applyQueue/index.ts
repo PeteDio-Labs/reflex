@@ -8,11 +8,14 @@ import { MessageFlags, type Client, type DMChannel } from 'discord.js';
 import { mintRestartToken, restartCardConfigured } from '../clients/labAction.js';
 import { config } from '../config.js';
 import { logger } from '../utils/index.js';
+import { journalReport } from './report.js';
 import { ApplyQueueRunner } from './runner.js';
 
 export interface ApplyQueueEnv {
   APPLY_QUEUE?: string;
   APPLY_QUEUE_STATE_PATH?: string;
+  DESK_LEDGER_URL?: string;
+  DESK_LEDGER_TOKEN?: string;
   WINDOWS_STATE_PATH?: string;
 }
 
@@ -34,6 +37,7 @@ export function startApplyQueue(client: Client, ownerUserId: string, env: ApplyQ
     const dm = (await user.createDM()) as DMChannel;
     await dm.send({ content: text, allowedMentions: { parse: [] }, flags: MessageFlags.SuppressEmbeds });
   };
+  const report = journalReport({ baseUrl: (env.DESK_LEDGER_URL ?? '').trim(), token: (env.DESK_LEDGER_TOKEN ?? '').trim(), log: logger });
   let runner: ApplyQueueRunner;
   try {
     runner = new ApplyQueueRunner({
@@ -41,11 +45,11 @@ export function startApplyQueue(client: Client, ownerUserId: string, env: ApplyQ
       token: () => mintRestartToken(),
       log: logger,
       notify,
+      report,
     });
   } catch (e) {
     const why = `the state file cannot be read: ${(e as Error).message}`;
-    logger.error(`[ApplyQueue] off: ${why}`);
-    return void notify(`Apply queue is off: ${why}`).catch((n: Error) => logger.error(`[ApplyQueue] the message did not send: ${n.message}`));
+    return void report(`Apply queue is off: ${why}`);
   }
   setInterval(() => void runner.tick().catch((e: Error) => logger.error(`[ApplyQueue] pass failed: ${e.message}`)), 60_000);
   logger.info('[ApplyQueue] on');
