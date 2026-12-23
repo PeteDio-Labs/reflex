@@ -52,6 +52,9 @@ export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {})
       // Benchmarks: run on one named lane (3060ti, laptop) with no failover, and set the context window.
       lane: z.string().regex(/^[\w.-]{1,40}$/).optional(),
       numCtx: z.number().int().min(2048).max(32768).optional(),
+      // A thalamus job class (PET-1074), and a JSON schema the reply is held to. The gateway caps the schema at 20 KB.
+      job: z.enum(['cortex/fast', 'cortex/think', 'cortex/tools']).optional(),
+      jsonSchema: z.record(z.string(), z.unknown()).optional(),
     })
     .strict();
   return {
@@ -62,9 +65,10 @@ export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {})
       'Send one prompt to Qwen on the lab GPUs through the model gateway, and get its text back. Use it to hand a bounded, ' +
       `mechanical job to Qwen: draft, classify, summarize. The prompt may hold up to ${MAX_PROMPT_CHARS} characters. ` +
       `At most ${RATE_MAX} calls an hour (${BOOST_RATE_MAX} until ${new Date(BOOST_UNTIL).toISOString().slice(0, 16)}Z, when a call with no lane runs on ${BOOST_LANE}) and ${MAX_IN_FLIGHT} at a time; send them together to use every GPU. Qwen has no tools and no memory here, so put everything it needs in the prompt. ` +
+      'Pass job to use a gateway class, and jsonSchema to hold the reply to a schema. ' +
       'Failed and timed-out calls count toward the limit. Review its answer before you act on it. Never send a secret.',
     input,
-    async run({ prompt, system, maxTokens, lane, numCtx }: z.infer<typeof input>) {
+    async run({ prompt, system, maxTokens, lane, numCtx, job, jsonSchema }: z.infer<typeof input>) {
       if (prompt.length > MAX_PROMPT_CHARS && !lane) throw new LabToolError(`the prompt is over ${MAX_PROMPT_CHARS} characters; pin a lane to send up to ${MAX_BENCH_PROMPT_CHARS}`);
       const t = now();
       while (calls.length && calls[0]! <= t - RATE_WINDOW_MS) calls.shift();
@@ -81,7 +85,7 @@ export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {})
       calls.push(t);
       try {
         const text = (
-          await gatewayAsk(gateway, { caller: CALLER, provider: 'ollama', ...(system ? { system } : {}), prompt, priority: PRIORITY, maxTokens: maxTokens ?? 512, ...(useLane ? { lane: useLane } : {}), ...(numCtx ? { numCtx } : {}) }, opts.timeoutMs ?? TIMEOUT_MS, opts.fetch ?? fetch)
+          await gatewayAsk(job ? { ...gateway, jobs: 'all' } : gateway, { caller: CALLER, provider: 'ollama', ...(system ? { system } : {}), prompt, priority: PRIORITY, maxTokens: maxTokens ?? 512, ...(useLane ? { lane: useLane } : {}), ...(numCtx ? { numCtx } : {}), ...(job ? { job } : {}), ...(jsonSchema ? { jsonSchema } : {}) }, opts.timeoutMs ?? TIMEOUT_MS, opts.fetch ?? fetch)
         ).trim();
         if (!text) throw new LabToolError('the gateway answered with no text');
         return { source: `llm gateway /v1/ask, provider ollama, caller ${CALLER} (${calls.length} of ${rateMax} calls this hour)`, data: { text } };
