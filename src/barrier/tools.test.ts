@@ -17,6 +17,11 @@ describe('barrier tools', () => {
 
   test('needs no credential for a service nobody has', () => expect(buildBarrierTools({}, new Set(), ca).size).toBe(0));
 
+  test('refuses a project list it cannot read, and trims spaces', () => {
+    expect(() => buildBarrierTools({ ...env, BARRIER_PLANE_PROJECTS: 'PET, fol' }, new Set(['plane']), ca)).toThrow('BARRIER_PLANE_PROJECTS');
+    expect(buildBarrierTools({ ...env, BARRIER_PLANE_PROJECTS: 'PET, FOL' }, new Set(['plane']), ca).size).toBe(2);
+  });
+
   test('refuses a granted service with no settings', () => {
     expect(() => buildBarrierTools({}, new Set(['media']), ca)).toThrow('BARRIER_MTRACE_URL');
   });

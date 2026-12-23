@@ -226,7 +226,7 @@ Barrier (`src/barrier/`, CHG-0032) is a door for an outside agent, such as Muse.
 | `BARRIER_SEARCH_URL`, `BARRIER_SEARCH_TOKEN` | Needed for `search` |
 | `BARRIER_PLANE_URL`, `_PLANE_WORKSPACE`, `_PLANE_PROJECTS`, `_PLANE_TOKEN` | Needed for `plane` |
 
-The services are `health`, `media`, `search` and `plane`. `BARRIER_SERVICES` in `door.ts` lists each one's tools. A level is `read` or `off`; anything else stops startup. A search names its `source`: `vault`, `repo`, or `plane` for a caller that also has `plane`. Claude's journal is never searchable.
+The services are `health`, `media`, `search` and `plane`. `BARRIER_SERVICES` in `door.ts` lists each one's tools. A level is `read` or `off`; anything else stops startup. A search names its `source`: `vault` or `repo`. Plane and Claude's journal are not searchable; `plane` reads items by key.
 
 | Route | Answer |
 |---|---|

@@ -34,7 +34,10 @@ export interface BarrierConfig {
 }
 
 const sha = (s: string) => createHash('sha256').update(s).digest();
-/** The search sources a caller may name. Claude's journal is never one, and Plane needs the plane grant. */
+/**
+ * The search sources a caller may name. Never Claude's journal, and never Plane: petedio-search indexes
+ * more projects than Barrier's allowlist, so Plane is read only through get_plane_item.
+ */
 const SEARCH_SOURCES = ['vault', 'repo'] as const;
 export const invalid = (why: string) => new Error(`barrier settings are invalid: ${why}`);
 
@@ -186,13 +189,14 @@ export function createBarrierHandler(deps: BarrierDeps): (req: Request) => Promi
       }
     }
     const parsed = tool.input.safeParse(input);
-    if (!parsed.success) return json({ error: 'the input does not match this tool; read input_schema at /api/tools' }, 400);
+    // An object schema drops an unknown key, and the kit then refuses it. Refuse it here, as the caller's fault.
+    const extraKey = parsed.success && Object.keys(input as object).some((k) => !Object.hasOwn(parsed.data as object, k));
+    if (!parsed.success || extraKey) return json({ error: 'the input does not match this tool; read input_schema at /api/tools' }, 400);
     const fields = parsed.data as { source?: string; keys?: string[] };
 
     if (name === 'search_knowledge') {
-      // One search covers the vault, Plane, digests and Claude's journal, so the source is required:
-      // without this, `search: read` would read Plane for a caller with `plane: off`.
-      const allowed: string[] = [...SEARCH_SOURCES, ...(caller.services.includes('plane') ? ['plane'] : [])];
+      // One search covers the vault, Plane, digests and Claude's journal, so the source is required.
+      const allowed: readonly string[] = SEARCH_SOURCES;
       if (!fields.source || !allowed.includes(fields.source)) return json({ error: `set source to one of: ${allowed.join(', ')}` }, 403);
     }
     const extra = name === 'get_plane_item' ? (fields.keys?.length ?? 1) - 1 : 0;

@@ -24,7 +24,9 @@ export function buildBarrierTools(env: Record<string, string | undefined>, grant
   if (granted.has('media')) tools.push(...tracerrTools({ baseUrl: need('BARRIER_MTRACE_URL').replace(/\/$/, ''), token: need('BARRIER_MTRACE_TOKEN') }));
   if (granted.has('search')) tools.push(searchLabTool({ baseUrl: need('BARRIER_SEARCH_URL').replace(/\/$/, ''), token: need('BARRIER_SEARCH_TOKEN') }));
   if (granted.has('plane')) {
-    const plane = new PlaneClient({ baseUrl: need('BARRIER_PLANE_URL'), workspace: need('BARRIER_PLANE_WORKSPACE'), identifiers: need('BARRIER_PLANE_PROJECTS').split(','), token: need('BARRIER_PLANE_TOKEN') });
+    const identifiers = need('BARRIER_PLANE_PROJECTS').split(',').map((p) => p.trim());
+    if (!identifiers.every((p) => /^[A-Z][A-Z0-9]*$/.test(p))) throw invalid('BARRIER_PLANE_PROJECTS must be project keys, such as PET,MED');
+    const plane = new PlaneClient({ baseUrl: need('BARRIER_PLANE_URL'), workspace: need('BARRIER_PLANE_WORKSPACE'), identifiers, token: need('BARRIER_PLANE_TOKEN') });
     tools.push(planeItemTool(plane), planeProjectsTool(plane));
   }
   return new Map(tools.map((t) => [t.name, t]));

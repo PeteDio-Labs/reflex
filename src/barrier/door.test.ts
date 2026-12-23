@@ -15,6 +15,7 @@ const tools = new Map([
   tool('list_queue'),
   tool('search_knowledge', { input: z.strictObject({ query: z.string(), source: z.string().optional() }) }),
   tool('get_plane_item', { input: z.strictObject({ keys: z.array(z.string()).max(10) }) }),
+  tool('check_vpn', { input: z.object({}) }),
   tool('notify_pedro', { readOnly: false }),
   tool('query_logs'),
 ]);
@@ -62,7 +63,7 @@ describe('door', () => {
 
   test('lists only granted tools', async () => {
     const body = (await (await door()('/api/tools')).json()) as { tools: Array<{ name: string }> };
-    expect(body.tools.map((t) => t.name)).toEqual(['list_queue']);
+    expect(body.tools.map((t) => t.name)).toEqual(['list_queue', 'check_vpn']);
   });
 
   test('runs a granted tool', async () => {
@@ -83,13 +84,13 @@ describe('door', () => {
     expect(body.tools).toEqual([]);
   });
 
-  test('search needs a source, never the journal, and Plane only with the plane grant', async () => {
+  test('search needs a source, and never reaches Plane or the journal', async () => {
     const search = (grants: unknown, body: unknown) => door(grants)('/api/tool/search_knowledge', { method: 'POST', body: JSON.stringify(body) });
     const only = { muse: { search: 'read' } };
     for (const source of [undefined, 'plane', 'journal', 'digest']) expect((await search(only, { query: 'abc', source })).status).toBe(403);
     expect((await search(only, { query: 'abc', source: 'vault' })).status).toBe(200);
     const both = { muse: { search: 'read', plane: 'read' } };
-    expect((await search(both, { query: 'abc', source: 'plane' })).status).toBe(200);
+    expect((await search(both, { query: 'abc', source: 'plane' })).status).toBe(403);
     expect((await search(both, { query: 'abc', source: 'journal' })).status).toBe(403);
   });
 
@@ -103,7 +104,8 @@ describe('door', () => {
   });
 
   test('input that does not fit is a 400', async () => {
-    expect((await door()('/api/tool/list_queue', { method: 'POST', body: '{"extra":1}' })).status).toBe(400);
+    for (const name of ['list_queue', 'check_vpn']) expect((await door()(`/api/tool/${name}`, { method: 'POST', body: '{"extra":1}' })).status).toBe(400);
+    expect((await door()('/api/tool/check_vpn', { method: 'POST', body: '[1]' })).status).toBe(400);
   });
 
   test('refuses a large body and bad JSON', async () => {
