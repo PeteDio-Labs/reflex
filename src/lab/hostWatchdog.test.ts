@@ -105,7 +105,7 @@ function harness(notes: Record<string, string | number>, post: () => Response = 
     throw new Error(`unexpected ${url}`);
   }) as unknown as typeof fetch;
   let state: WatchdogState = {};
-  const deps = { fetch: f, now: () => T0, answers: noAnswers, loadState: () => state, saveState: (_p: string, s: WatchdogState) => void (state = s) };
+  const deps = { lookupOnly: new Set<string>(), fetch: f, now: () => T0, answers: noAnswers, loadState: () => state, saveState: (_p: string, s: WatchdogState) => void (state = s) };
   return { deps, posts, reads, getState: () => state, setState: (s: WatchdogState) => void (state = s) };
 }
 
@@ -120,6 +120,15 @@ describe('runHostWatchdog', () => {
     expect(h.posts[0]!.body).toMatchObject({ from: 'Claude via lab watchdog', severity: 'page', key: 'bella-silent', actions: [{ id: 'snooze-bella', label: "They'll be back" }] });
     expect(h.posts[0]!.body.message).toContain('130 minutes');
     expect(h.getState().bella!.alertId).toBe('AL-AAAAA');
+  });
+
+  it('records a silent lookup-only host at severity log, with no button and no ping', async () => {
+    const h = harness({ bella: `bella ${hb(130).toISOString()} tick ok`, otto: `otto ${hb(5).toISOString()} tick ok` }, () => new Response(JSON.stringify({ id: 'AL-BBBBB', outcome: 'recorded' }), { status: 200 }));
+    const o = await runHostWatchdog(cfg, { ...h.deps, lookupOnly: new Set(['bella']) });
+    expect(o.line).toBe('examined 3 hosts, 1 silent, 0 pinged, 1 no-heartbeat, 0 future-dated, 1 recorded for lookup');
+    expect(h.posts).toHaveLength(1);
+    expect(h.posts[0]!.body.severity).toBe('log');
+    expect(h.posts[0]!.body.actions).toBeUndefined();
   });
 
   it('does not ping twice across runs', async () => {

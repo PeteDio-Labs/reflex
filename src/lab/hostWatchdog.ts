@@ -14,6 +14,11 @@ import { fetchWithTimeout, LabToolError } from './tools/types.js';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 
 export const WATCHED_HOSTS = ['bella', 'otto', '247'] as const;
+/**
+ * Hosts whose silence is recorded for lookup and never pages (Pedro, 2026-12-23: pings only when he must act).
+ * Bella's Mac sleeps, and her loop ends when its session closes, so a stale heartbeat there is a fact to look up.
+ */
+export const LOOKUP_ONLY_HOSTS: ReadonlySet<string> = new Set(['bella']);
 export const SILENCE_MS = 2 * 3_600_000;
 export const REPEAT_MS = 12 * 3_600_000;
 export const WATCHDOG_MAX_PINGS_PER_HOUR = 6;
@@ -177,6 +182,8 @@ export interface WatchdogDeps {
   log?: (msg: string, fields?: Record<string, unknown>) => void;
   /** Pings sent by this process, newest last. Pass one array to share the cap across runs. */
   sentLog?: number[];
+  /** Hosts whose silence is recorded at severity `log` and never pages. Defaults to LOOKUP_ONLY_HOSTS. */
+  lookupOnly?: ReadonlySet<string>;
   loadState?: (path: string) => WatchdogState;
   saveState?: (path: string, state: WatchdogState) => void;
 }
@@ -207,6 +214,8 @@ export async function runHostWatchdog(cfg: WatchdogConfig, deps: WatchdogDeps): 
   const load = deps.loadState ?? loadState;
   const save = deps.saveState ?? saveState;
   const url = postUrlFrom(cfg.notifyUrl);
+  const lookupOnly = deps.lookupOnly ?? LOOKUP_ONLY_HOSTS;
+  let recorded = 0;
 
   // Every read first: one failed read throws before anything is decided or sent.
   const hosts: HostReading[] = [];
@@ -224,36 +233,40 @@ export async function runHostWatchdog(cfg: WatchdogConfig, deps: WatchdogDeps): 
   let failure: Error | null = null;
   let pinged = 0;
   for (const a of actions) {
+    const lookup = lookupOnly.has(a.host);
     const t = now.getTime();
-    while (sent.length && t - sent[0]! > 3_600_000) sent.shift();
-    if (sent.length >= WATCHDOG_MAX_PINGS_PER_HOUR) {
+    while (!lookup && sent.length && t - sent[0]! > 3_600_000) sent.shift();
+    if (!lookup && sent.length >= WATCHDOG_MAX_PINGS_PER_HOUR) {
       failure = new LabToolError(`the watchdog allows ${WATCHDOG_MAX_PINGS_PER_HOUR} pings an hour and that many went out`);
       delete nextState[a.host]; // not sent, so the next run decides again
       if (state[a.host]) nextState[a.host] = state[a.host]!;
       continue;
     }
     const message = redact(
-      `${a.host} has sent no heartbeat for ${a.minutesSilent} minutes (last one ${a.lastHeartbeat}). A closed laptop is fine: tap "They'll be back" and I stop asking until it reports again.`,
+      lookup
+        ? `${a.host} has sent no heartbeat for ${a.minutesSilent} minutes (last one ${a.lastHeartbeat}). Its machine may be asleep; this is recorded for lookup and pings no one.`
+        : `${a.host} has sent no heartbeat for ${a.minutesSilent} minutes (last one ${a.lastHeartbeat}). A closed laptop is fine: tap "They'll be back" and I stop asking until it reports again.`,
     ).text;
     try {
-      sent.push(t);
+      if (!lookup) sent.push(t);
       const res = await fetchWithTimeout(
         f,
         url,
         {
           method: 'POST',
           headers: { authorization: `Bearer ${cfg.notifyToken}`, 'content-type': 'application/json' },
-          body: JSON.stringify({ from: SENDER, message, severity: 'page', key: `${a.host}-silent`, actions: [{ id: snoozeId(a.host), label: "They'll be back" }] }),
+          body: JSON.stringify({ from: SENDER, message, severity: lookup ? 'log' : 'page', key: `${a.host}-silent`, ...(lookup ? {} : { actions: [{ id: snoozeId(a.host), label: "They'll be back" }] }) }),
         },
         15_000,
         'hub',
       );
       const body = (await res.json().catch(() => ({}))) as { id?: string; outcome?: string };
-      if (res.ok && body.id && body.outcome !== 'posted') throw new LabToolError(`the hub answered ${body.outcome ?? 'with no outcome'} (${body.id}), so no DM reached Pedro and the ${a.host} ping is not confirmed`);
+      if (res.ok && body.id && body.outcome !== (lookup ? 'recorded' : 'posted')) throw new LabToolError(`the hub answered ${body.outcome ?? 'with no outcome'} (${body.id}), so the ${a.host} ${lookup ? 'record' : 'ping'} is not confirmed`);
       if (!res.ok || !body.id) throw new LabToolError(`the hub answered HTTP ${res.status}${body.id ? '' : ' with no reference ID'}, so the ${a.host} ping is not confirmed`);
       nextState[a.host] = { ...nextState[a.host]!, alertId: body.id };
       log('host watchdog: pinged', { host: a.host, id: body.id, outcome: body.outcome, repeat: a.repeat });
-      pinged++;
+      if (lookup) recorded++;
+      else pinged++;
     } catch (err) {
       // Not recorded, so the next run tries again.
       if (state[a.host]) nextState[a.host] = state[a.host]!;
@@ -262,7 +275,7 @@ export async function runHostWatchdog(cfg: WatchdogConfig, deps: WatchdogDeps): 
     }
   }
   save(cfg.statePath, nextState);
-  const line = `examined ${summary.examined} hosts, ${summary.silent} silent, ${pinged} pinged, ${summary.noHeartbeat} no-heartbeat, ${summary.future} future-dated`;
+  const line = `examined ${summary.examined} hosts, ${summary.silent} silent, ${pinged} pinged, ${summary.noHeartbeat} no-heartbeat, ${summary.future} future-dated${recorded ? `, ${recorded} recorded for lookup` : ''}`;
   if (!failure && summary.future > 0) failure = new Error(`${summary.future} heartbeat(s) are stamped in the future, so those hosts cannot be judged silent; check their clocks`);
   if (failure) throw new Error(`${line}; ${failure.message}`);
   return { ...summary, pinged, line };
