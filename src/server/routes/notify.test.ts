@@ -69,6 +69,16 @@ describe('the tap on a report (PET-1092)', () => {
   });
 });
 
+describe('a refused button', () => {
+  it('sends the text alone', async () => {
+    let n = 0;
+    const a = fakeDiscord(async () => { if (n++ === 0) throw new Error('Invalid Form Body'); return { id: 'msg-2' }; });
+    const res = await post(a.client).send({ from: 'watch', message: 'run https://github.com/x/y' }).expect(200);
+    expect(res.body.messageId).toBe('msg-2');
+    expect((a.send.mock.calls as unknown[][])[1]?.[0]).not.toHaveProperty('components');
+  });
+});
+
 describe('payload', () => {
   it.each([
     ['no body', {}],

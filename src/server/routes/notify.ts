@@ -88,7 +88,14 @@ export function createNotifyHandler(client: Client, keep: KeepReport = () => fal
       const stamp = stampPost('notify', from, message);
       const url = tapUrl(message);
       const components = url ? [new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setLabel('Open').setStyle(ButtonStyle.Link).setURL(url))] : [];
-      const sent = await dm.send({ content: `**${from}**\n${message}\n${stamp.line}`, allowedMentions: { parse: [] }, ...(components.length ? { components } : {}) });
+      const body = { content: `**${from}**\n${message}\n${stamp.line}`, allowedMentions: { parse: [] } };
+      // The button is a convenience. A URL Discord refuses must not cost him the message.
+      const sent = await (components.length
+        ? dm.send({ ...body, components }).catch((err: unknown) => {
+            logger.warn(`/v1/notify: Discord refused the button (${err instanceof Error ? err.name : 'unknown'}), sending the text alone`);
+            return dm.send(body);
+          })
+        : dm.send(body));
       stamp.record();
       // Log who and which message, never the body: it is a private note to Pedro.
       logger.info(`/v1/notify delivered a message from ${from} as ${sent.id} (${stamp.id})`);
