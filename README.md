@@ -7,7 +7,7 @@ and it holds no tools of its own.
 message per incident, edited in place.
 
 **`POST /v1/notify`** puts one free-text message in the same DM, for a session that has
-something to tell the owner. It adds no incident state.
+something to tell the owner. It adds no incident state. When the message holds an https link to GitHub or pdlab.dev, the DM gets one "Open" button for the first one (PET-1092).
 
 **`POST /v1/post`** is the Discord hub's front door. It takes `from`, `message`, `severity`
 (`page`, `digest`, `info` or `log`) and an optional `key`. It gives every event an `AL-` ID and
