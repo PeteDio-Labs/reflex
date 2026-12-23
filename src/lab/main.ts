@@ -339,6 +339,7 @@ const handler = createLabHandler({
   model: cfg.model,
   mediaTools,
   machine: cfg.machine,
+  machinePropose: cfg.machinePropose,
   skillAlert: cfg.skillAlert,
   skillScene: cfg.skillScene,
   sceneTools: cfg.loki ? new Map([['what_changed', whatChangedTool(cfg.loki)]]) : undefined,

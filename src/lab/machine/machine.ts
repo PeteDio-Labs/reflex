@@ -19,6 +19,7 @@ import { currentRequestId } from '../../utils/requestId.js';
 import { classifyError, type StepRecord } from './check.js';
 import { READ_INTENTS, isReadIntent } from './intents.js';
 import { unsupportedNumbers } from './skills.js';
+import { cardArgs, writeCard } from './writeCard.js';
 import { explainPlanFailure, parsePlan, PLAN_JSON_SCHEMA, validatePlan, type Plan } from './plan.js';
 import { proposalFrom, searchIsNextStep } from './missingFix.js';
 
@@ -46,6 +47,8 @@ export interface StateEvent {
 export interface MachineOptions {
   history?: HistoryTurn[];
   onState?: (e: StateEvent) => void;
+  /** LAB_MACHINE_PROPOSE: a download or subtitle ask ends in its card here, not in the original loop. */
+  propose?: boolean;
 }
 export type MachineResult =
   | { kind: 'handoff'; reason: string; intent?: string }
@@ -197,6 +200,23 @@ async function runMachineInner(
       if (intent === 'unclear' && plan.ask_user) {
         proposals.push({ action: 'choose', label: plan.ask_user.question, options: plan.ask_user.options, confirm: false });
         return finish(plan.ask_user.question, false);
+      }
+      const search = opts.propose ? tools.get('request_action') : undefined;
+      const args = search ? cardArgs(intent, validatePlan(plan, question, available).plan, question) : null;
+      if (search && args) {
+        emit('propose', { title: args.title });
+        // The deadline covers this call too: a slow dry run must not return after the caller gave up.
+        const timedOut = new Promise<'aborted'>((res) => {
+          if (signal?.aborted) res('aborted');
+          signal?.addEventListener('abort', () => res('aborted'), { once: true });
+        });
+        const card = await Promise.race([writeCard(search, args), timedOut]);
+        if (card === 'aborted') return stopped(DEADLINE_ANSWER);
+        if (card) {
+          proposals.push(card.proposal);
+          toolCalls.push({ name: 'request_action', ok: true });
+          return finish(card.answer, false);
+        }
       }
       return { kind: 'handoff', reason: `intent ${intent} is not a read intent`, intent };
     }
