@@ -150,6 +150,11 @@ export interface AskCall extends JobHint {
  * none is `GatewayUnreachable`: this is itself a fallback call, so nothing falls back from it.
  */
 export async function gatewayAsk(s: GatewaySettings, call: AskCall, timeoutMs: number, fetchImpl: typeof fetch = fetch): Promise<string> {
+  return (await gatewayAskRecorded(s, call, timeoutMs, fetchImpl)).text;
+}
+
+/** `gatewayAsk` with the cost the gateway put on its record, or null when the record has none. */
+export async function gatewayAskRecorded(s: GatewaySettings, call: AskCall, timeoutMs: number, fetchImpl: typeof fetch = fetch): Promise<{ text: string; costUsd: number | null }> {
   let res: Response;
   try {
     res = await fetchImpl(`${s.url}/v1/ask`, {
@@ -163,10 +168,11 @@ export async function gatewayAsk(s: GatewaySettings, call: AskCall, timeoutMs: n
     throw new Error(`llm gateway ask failed: ${(err as Error).message}`);
   }
   const text = await res.text();
-  if (res.status === 400 && refusedJobField(call, text)) return gatewayAsk(s, { ...call, job: undefined, idempotent: undefined }, timeoutMs, fetchImpl);
+  if (res.status === 400 && refusedJobField(call, text)) return gatewayAskRecorded(s, { ...call, job: undefined, idempotent: undefined }, timeoutMs, fetchImpl);
   if (!res.ok) throw answered(res.status, text);
   try {
-    return String((JSON.parse(text) as { text?: unknown }).text ?? '');
+    const j = JSON.parse(text) as { text?: unknown; record?: { costUsd?: unknown } };
+    return { text: String(j.text ?? ''), costUsd: typeof j.record?.costUsd === 'number' ? j.record.costUsd : null };
   } catch {
     throw new Error('llm gateway answered with a body that is not JSON');
   }

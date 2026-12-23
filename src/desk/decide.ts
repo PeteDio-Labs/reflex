@@ -54,6 +54,8 @@ export interface PrMemory {
   qwen?: { sha: string; verdict: QwenVerdict | 'running'; at: string; tries?: number };
   /** The record-only Qwen pass (CHG-0027). `decide` never reads it, so it cannot hold or merge a PR. */
   qwenShadow?: { sha: string; tries: number; done?: boolean };
+  /** The hosted review of one head (CHG-0027). `decide` never reads it: only the posted line counts. */
+  hosted?: { sha: string; tries: number; done?: boolean };
 }
 
 /** A failed Codex queue call is retried after this long, up to QUEUE_MAX_TRIES calls per head. */
@@ -140,6 +142,9 @@ export function checkGate(f: Facts): { blocking: string[]; ignored: string[]; ex
   return { blocking, ignored, examined: required };
 }
 
+/** The wait the hosted review answers, so the two cannot drift apart. */
+export const WAITING_FOR_CLAUDE = 'waiting for a Claude review of the head';
+
 export function decide(f: Facts): Decision {
   const { pull } = f;
   const sha = pull.headSha;
@@ -169,7 +174,7 @@ export function decide(f: Facts): Decision {
   const secondOpinion = Boolean(f.memory.secondOpinionAt) || f.codex.length > 0;
   if (f.claudeMode && f.classification.tier < 2 && !secondOpinion) {
     const c = claudeOnHead(f.claude ?? [], sha, pull.author);
-    if (!c) return { kind: 'wait', reason: 'waiting for a Claude review of the head' };
+    if (!c) return { kind: 'wait', reason: WAITING_FOR_CLAUDE };
     if (c.verdict === 'changes-requested') return { kind: 'wait', reason: 'Claude requested changes on the head' };
     by = 'claude';
   } else if (!onHead) {

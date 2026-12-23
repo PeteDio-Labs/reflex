@@ -146,7 +146,7 @@ const runPython = async (argv: string[]) => {
   const list = await Bun.file(argv[argv.indexOf('--paths-from') + 1]!).text();
   const paths = list.split('\n').filter(Boolean);
   const two = (p: string) => p.endsWith('.tf') || (rulesGuardDesk && TIER2_CANARIES.includes(p));
-  const rows = paths.map((p) => ({ path: p, tier: two(p) ? 2 : 0, reason: 'fixture' }));
+  const rows = paths.map((p) => ({ path: p, tier: two(p) ? 2 : p.startsWith('scripts/') ? 1 : 0, reason: 'fixture' }));
   return { exitCode: 0, stdout: JSON.stringify({ tier: Math.max(...rows.map((r) => r.tier)), floor_note: null, paths: rows }), stderr: '' };
 };
 
@@ -773,5 +773,44 @@ describe('record-only Qwen pass (CHG-0027)', () => {
     await desk.poll();
     await settle(desk);
     expect(asked).toBe(0);
+  });
+});
+
+describe('hosted tier 1 review (CHG-0027)', () => {
+  const on = { hostedReview: { provider: 'haiku' as const, dailyMax: 5 }, claudeReviewers: new Set(['desk[bot]']) };
+  const answer = (verdict: 'clean' | 'block' | 'unreadable', findings = '') => ({ provider: 'haiku' as const, review: async () => ({ verdict, findings, costUsd: 0.0012 }) });
+  const tier1 = () => {
+    gh.files = [{ path: 'scripts/x.sh' }];
+    gh.reviews = [];
+  };
+
+  it('posts the line once with the cost, and quotes the findings safely', async () => {
+    tier1();
+    const desk = makeDesk(on, new DeskStore(':memory:'), undefined, { hosted: answer('block', '@petedillo ``` x.sh:1') });
+    await desk.evaluate(REPO, 5);
+    await settle(desk);
+    await desk.evaluate(REPO, 5);
+    await settle(desk);
+    const posted = gh.comments.filter((c) => c.startsWith('Claude review:'));
+    expect(posted).toHaveLength(1);
+    expect(posted[0]!.split('\n')[0]).toBe(`Claude review: Changes requested at ${HEAD.slice(0, 12)}`);
+    expect(posted[0]).toContain('$0.0012');
+    expect(posted[0]).not.toContain('@petedillo');
+    expect(gh.merges).toEqual([]);
+  });
+
+  it('posts nothing for an unreadable answer, a tier 2 PR, or when off', async () => {
+    tier1();
+    for (const [over, verdict, path] of [
+      [on, 'unreadable', 'scripts/x.sh'],
+      [on, 'clean', 'main.tf'],
+      [{}, 'clean', 'scripts/x.sh'],
+    ] as const) {
+      gh.files = [{ path }];
+      const desk = makeDesk(over, new DeskStore(':memory:'), undefined, { hosted: answer(verdict) });
+      await desk.evaluate(REPO, 5);
+      await settle(desk);
+    }
+    expect(gh.comments.filter((c) => c.startsWith('Claude review:'))).toEqual([]);
   });
 });

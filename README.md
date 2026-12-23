@@ -114,6 +114,12 @@ verdict to the review ledger and to its own table, where a later Codex review gr
 pass posts no comment, holds nothing and merges nothing. It needs `DESK_QWEN_URL`,
 `LLM_GATEWAY_URL` and `LLM_GATEWAY_TOKEN`, because this pass never asks Ollama direct.
 
+`DESK_HOSTED_REVIEW=haiku|sonnet|opus` asks a hosted model about each tier 1 head that waits
+for a Claude review, and posts the `Claude review:` line with the findings and the cost. The
+line counts only when the desk's App login is also on `DESK_CLAUDE_REVIEWERS`. Leave the login
+off to measure cost and quality first. `DESK_HOSTED_DAILY_MAX` (default 20) limits calls a day,
+and llm-gateway's monthly cap limits the spend.
+
 What the desk needs on the host is in `.env.example`: Reflex's own GitHub App key, an
 ssh key that codex-248 forces to `codex-review-gate`, a pinned `known_hosts` for 248, and
 `python3` with PyYAML for the classifier. The App needs **Contents** and **Pull requests**

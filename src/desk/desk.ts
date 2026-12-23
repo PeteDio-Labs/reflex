@@ -25,12 +25,13 @@ import type { ClassifierSource, RunPython } from './classify.js';
 import { classify } from './classify.js';
 import type { QwenReviewer } from './qwen.js';
 import type { CodexGradeStore, GradeSummary } from './codex-grades.js';
-import { checkGate, decide, blockingRounds, MAX_ROUNDS, QUEUE_MAX_TRIES, type Decision, type Facts, QWEN_MAX_TRIES, type QwenVerdict } from './decide.js';
+import { checkGate, decide, blockingRounds, MAX_ROUNDS, QUEUE_MAX_TRIES, type Decision, type Facts, QWEN_MAX_TRIES, type QwenVerdict, WAITING_FOR_CLAUDE } from './decide.js';
 import type { DeskSettings } from './config.js';
 import type { GitHubApp } from './github.js';
 import type { DeskStore, Outgoing } from './store.js';
 import { reviewTypeLabel, reviewTypeOf } from './review-type.js';
 import type { ReviewLedger } from './review-ledger.js';
+import { HOSTED_MAX_DIFF_CHARS, hostedComment, type HostedReviewer } from './hosted.js';
 
 export interface Button {
   customId: string;
@@ -64,6 +65,8 @@ export interface DeskDeps {
   /** Codex's grades of Qwen's verdicts (PET-899). Absent turns grading off. Never read into a Qwen prompt. */
   grades?: CodexGradeStore;
   notifier: Notifier;
+  /** The hosted tier 1 review (CHG-0027). Absent turns it off. */
+  hosted?: HostedReviewer;
   /** The review ledger (CHG-0024). The record-only Qwen pass writes to it. */
   ledger?: ReviewLedger;
   log: DeskLog;
@@ -470,6 +473,7 @@ export class MergeDesk {
       const d = decide(f);
       await this.act(repo, f, d);
       this.shadowQwen(repo, n, f, d);
+      this.askHosted(repo, n, f, d);
       return d;
     } finally {
       this.busy.delete(key);
@@ -679,6 +683,65 @@ export class MergeDesk {
       .catch((err) => log.warn(`merge desk: the record-only Qwen review of ${repo}#${n} failed: ${String(err).slice(0, 200)}`))
       .finally(() => {
         this.shadowBusy = false;
+        this.inflight.delete(run);
+      });
+    this.inflight.add(run);
+  }
+
+  /** One hosted review at a time, and at most `dailyMax` calls a UTC day since the last start. */
+  private hostedBusy = false;
+  private hostedDay = { day: '', calls: 0 };
+
+  /**
+   * CHG-0027: for a tier 1 head that waits for a Claude review, asks a hosted model and posts
+   * the line the desk reads. It merges nothing itself. The gateway's monthly cap bounds the spend.
+   */
+  private askHosted(repo: string, n: number, f: Facts, d: Decision): void {
+    const { settings, hosted, store, log } = this.deps;
+    const sha = f.pull.headSha;
+    const cfg = settings.hostedReview;
+    if (!cfg || !hosted || this.hostedBusy) return;
+    if (d.kind !== 'wait' || d.reason !== WAITING_FOR_CLAUDE || f.classification.tier !== 1) return;
+    const prior = f.memory.hosted?.sha === sha ? f.memory.hosted : undefined;
+    if (prior && (prior.done || prior.tries >= 2)) return;
+    const day = new Date().toISOString().slice(0, 10);
+    if (this.hostedDay.day !== day) this.hostedDay = { day, calls: 0 };
+    if (this.hostedDay.calls >= cfg.dailyMax) return;
+    this.hostedBusy = true;
+    const tries = (prior?.tries ?? 0) + 1;
+    const run = (async () => {
+      store.update(repo, n, { hosted: { sha, tries } });
+      const diff = await this.deps.github.diff(repo, n);
+      if (diff.length > HOSTED_MAX_DIFF_CHARS) {
+        store.update(repo, n, { hosted: { sha, tries, done: true } });
+        log.info(`merge desk: ${repo}#${n} is too large for the hosted review (${diff.length} characters)`);
+        return;
+      }
+      this.hostedDay.calls++;
+      const r = await hosted.review({ title: f.pull.title, diff });
+      log.info(`merge desk: hosted review of ${repo}#${n} at ${short(sha)} by ${hosted.provider}: ${r.verdict}, ${diff.length} characters, ${r.costUsd === null ? 'cost not reported' : `$${r.costUsd.toFixed(4)}`}`);
+      if (r.verdict === 'unreadable') return;
+      // A push, or another reviewer's line, while the model ran makes this answer the wrong one to post:
+      // the newest line wins, so ours must never land on top of a person's "Changes requested".
+      const now = await this.facts(repo, n);
+      store.update(repo, n, { hosted: { sha, tries, done: true } });
+      const after = decide(now);
+      if (now.pull.headSha !== sha || after.kind !== 'wait' || after.reason !== WAITING_FOR_CLAUDE) return;
+      await this.deps.github.comment(repo, n, hostedComment(sha, hosted.provider, { ...r, verdict: r.verdict }));
+      await this.deps.ledger?.record({
+        repo,
+        pr: n,
+        sha,
+        by: 'claude',
+        type: reviewTypeOf(1, 'claude').type,
+        state: 'done',
+        verdict: r.verdict === 'clean' ? 'no-blocking' : 'changes-requested',
+        requestedBy: 'desk-hosted',
+      });
+    })()
+      .catch((err) => log.warn(`merge desk: the hosted review of ${repo}#${n} failed: ${String(err).slice(0, 200)}`))
+      .finally(() => {
+        this.hostedBusy = false;
         this.inflight.delete(run);
       });
     this.inflight.add(run);
