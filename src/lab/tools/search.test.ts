@@ -30,4 +30,24 @@ describe('search_knowledge', () => {
     const out = await tool(async () => reply({ hits: [] })).run({ query: 'nothing here' });
     expect(out.source).toContain('0 chunks');
   });
+
+  it('asks for a rerank only when switched on, lets a call override it, and says which order it got', async () => {
+    const urls: string[] = [];
+    const answers = [{ ok: true }, { ok: false, reason: 'busy' }];
+    const make = (rerank?: boolean) =>
+      searchLabTool({
+        baseUrl: 'http://s:8526',
+        token: 'tok',
+        rerank,
+        fetch: (async (url: string) => {
+          urls.push(url);
+          return reply({ hits: [], ...(url.includes('rerank=1') ? { rerank: answers.shift() } : {}) });
+        }) as unknown as typeof fetch,
+      });
+    expect((await make(true).run({ query: 'abc' })).source).toEndWith(', reranked');
+    expect((await make(true).run({ query: 'abc' })).source).toContain('not reranked: busy');
+    expect((await make(true).run({ query: 'abc', rerank: false })).source).not.toContain('reranked');
+    await make().run({ query: 'abc' });
+    expect(urls.map((u) => u.includes('rerank=1'))).toEqual([true, true, false, false]);
+  });
 });
