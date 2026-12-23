@@ -143,6 +143,8 @@ export interface AskCall extends JobHint {
   lane?: string;
   /** Ollama only: the context window, 2048-32768. */
   numCtx?: number;
+  /** Ollama only: a JSON schema the reply is held to. */
+  jsonSchema?: Record<string, unknown>;
 }
 
 /**

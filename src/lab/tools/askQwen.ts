@@ -39,6 +39,17 @@ export interface AskQwenOptions {
   timeoutMs?: number;
 }
 
+function parseSchema(text: string): Record<string, unknown> {
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    throw new LabToolError('jsonSchema is not valid JSON');
+  }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new LabToolError('jsonSchema must be a JSON object');
+  return v as Record<string, unknown>;
+}
+
 export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {}): LabTool {
   const now = opts.now ?? Date.now;
   const calls: number[] = [];
@@ -52,6 +63,10 @@ export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {})
       // Benchmarks: run on one named lane (3060ti, laptop) with no failover, and set the context window.
       lane: z.string().regex(/^[\w.-]{1,40}$/).optional(),
       numCtx: z.number().int().min(2048).max(32768).optional(),
+      // A thalamus job class (PET-1074), and a JSON schema the reply is held to. The gateway caps the schema at 20 KB.
+      job: z.enum(['cortex/fast', 'cortex/think', 'cortex/tools']).optional(),
+      // Text, not an object: the MCP kit closes every object schema, which would advertise a schema that admits only {}.
+      jsonSchema: z.string().max(20_000).optional(),
     })
     .strict();
   return {
@@ -62,9 +77,13 @@ export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {})
       'Send one prompt to Qwen on the lab GPUs through the model gateway, and get its text back. Use it to hand a bounded, ' +
       `mechanical job to Qwen: draft, classify, summarize. The prompt may hold up to ${MAX_PROMPT_CHARS} characters. ` +
       `At most ${RATE_MAX} calls an hour (${BOOST_RATE_MAX} until ${new Date(BOOST_UNTIL).toISOString().slice(0, 16)}Z, when a call with no lane runs on ${BOOST_LANE}) and ${MAX_IN_FLIGHT} at a time; send them together to use every GPU. Qwen has no tools and no memory here, so put everything it needs in the prompt. ` +
+      'Pass job to use a gateway class, and jsonSchema (a JSON Schema as text) to hold the reply to a schema. ' +
       'Failed and timed-out calls count toward the limit. Review its answer before you act on it. Never send a secret.',
     input,
-    async run({ prompt, system, maxTokens, lane, numCtx }: z.infer<typeof input>) {
+    async run({ prompt, system, maxTokens, lane, numCtx, job, jsonSchema }: z.infer<typeof input>) {
+      const schema = jsonSchema === undefined ? undefined : parseSchema(jsonSchema);
+      // cortex/fast defaults to a 4096 context, and Ollama cuts an oversize prompt without an error.
+      const ctx = numCtx ?? (job === 'cortex/fast' && prompt.length + (system?.length ?? 0) > 6_000 ? 8192 : undefined);
       if (prompt.length > MAX_PROMPT_CHARS && !lane) throw new LabToolError(`the prompt is over ${MAX_PROMPT_CHARS} characters; pin a lane to send up to ${MAX_BENCH_PROMPT_CHARS}`);
       const t = now();
       while (calls.length && calls[0]! <= t - RATE_WINDOW_MS) calls.shift();
@@ -81,7 +100,7 @@ export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {})
       calls.push(t);
       try {
         const text = (
-          await gatewayAsk(gateway, { caller: CALLER, provider: 'ollama', ...(system ? { system } : {}), prompt, priority: PRIORITY, maxTokens: maxTokens ?? 512, ...(useLane ? { lane: useLane } : {}), ...(numCtx ? { numCtx } : {}) }, opts.timeoutMs ?? TIMEOUT_MS, opts.fetch ?? fetch)
+          await gatewayAsk(job ? { ...gateway, jobs: 'all' } : gateway, { caller: CALLER, provider: 'ollama', ...(system ? { system } : {}), prompt, priority: PRIORITY, maxTokens: maxTokens ?? 512, ...(useLane ? { lane: useLane } : {}), ...(ctx ? { numCtx: ctx } : {}), ...(job ? { job } : {}), ...(schema ? { jsonSchema: schema } : {}) }, opts.timeoutMs ?? TIMEOUT_MS, opts.fetch ?? fetch)
         ).trim();
         if (!text) throw new LabToolError('the gateway answered with no text');
         return { source: `llm gateway /v1/ask, provider ollama, caller ${CALLER} (${calls.length} of ${rateMax} calls this hour)`, data: { text } };
