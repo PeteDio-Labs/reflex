@@ -26,7 +26,6 @@ import { readKuma } from './tools/kuma.js';
 import { httpProbeTool } from './tools/http.js';
 import { previewChangeTool } from './tools/preview.js';
 import { machineStateTool } from './tools/machineState.js';
-import { repoVariablesTool } from './tools/repoVariables.js';
 import { blocklistViaTracerr, grabReleaseViaTracerr, refreshPlexViaTracerr, replaceMovieViaTracerr, searchMissingViaTracerr, seerrSyncViaTracerr, tracerrTools } from './tools/tracerr.js';
 import { bazarrFindTool, bazarrStatusTool, searchMissing } from './tools/bazarr.js';
 import { queryMetricsTool } from './tools/metrics.js';
@@ -418,8 +417,7 @@ if (cfg.mcp) {
   mcpTools.set(probe.name, probe);
   const preview = previewChangeTool();
   mcpTools.set(preview.name, preview);
-  // PET-1144 and PET-1146. MCP only, like the other session reads.
-  mcpTools.set('list_repo_variables', repoVariablesTool(cfg.github));
+  // PET-1144. MCP only, like the other session reads.
   if (cfg.prometheus) mcpTools.set('get_machine_state', machineStateTool({ vault: cfg.vault, prometheus: cfg.prometheus }));
   if (cfg.loki) for (const t of [queryLogsTool(cfg.loki), traceRequestTool(cfg.loki), countLogsTool(cfg.loki), whatChangedTool(cfg.loki)]) mcpTools.set(t.name, t);
   if (cfg.prometheus) mcpTools.set('query_metrics', queryMetricsTool(cfg.prometheus));
