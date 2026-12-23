@@ -212,6 +212,26 @@ the tools, any failed reads and the tokens. Reflex runs no model for it and give
 `lab-agent` none of its own credentials. With `LAB_ASK_TOKEN` empty, `/lab` answers "not
 configured". `lab-agent` refuses to start on a missing or malformed setting.
 
+## Barrier: one key for an agent
+
+Barrier (`src/lab/barrier.ts`, CHG-0032) is a door in `lab-agent` for an outside agent, such as Muse. The agent sends one bearer token, and Barrier offers only the read tools its permission list grants. The agent never holds a service key.
+
+| Setting | Meaning |
+|---|---|
+| `BARRIER_TOKENS` | `name=token`, comma separated, each token at least 32 characters. Unset: Barrier is off |
+| `BARRIER_GRANTS` | JSON, one object per caller: `{"muse":{"health":"read","media":"read","search":"off"}}` |
+| `BARRIER_PORT` | Default 3021, on 127.0.0.1 only |
+
+The services are `health`, `media`, `search` and `plane`. `BARRIER_SERVICES` in the module lists each one's tools. A level is `read` or `off`; anything else stops startup.
+
+| Route | Answer |
+|---|---|
+| `GET /health` | No token. Says the door is up, nothing else |
+| `GET /api/tools` | The tools this caller may run |
+| `POST /api/tool/<name>` | Runs one tool with a JSON body. An ungranted tool answers 403 |
+
+To put it on the tailnet, run `tailscale serve` in front of the port on the host. Each caller gets 30 calls a minute. The log carries the caller and tool names, never a token or an input.
+
 ## The media assistant's Pulse side (PET-869)
 
 `POST /v1/media/ask` on Pulse takes `{"question", "history"}` (at most 12 turns) with the ask bearer
