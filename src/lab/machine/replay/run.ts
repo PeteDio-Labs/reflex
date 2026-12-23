@@ -1,5 +1,5 @@
 /**
- * bun run replay: score the plan state, the alert skill and the brief skill against their replay sets on the live model.
+ * bun run replay: score the plan state, the alert, brief and scene skills against their replay sets on the live model.
  *   LAB_OLLAMA_URL (default http://192.168.50.246:11434), LAB_MODEL (default qwen3:8b), and LLM_GATEWAY_URL plus
  *   LLM_GATEWAY_TOKEN to go through the gateway. Exits 1 below any threshold, and prints how many cases it read.
  */
@@ -12,6 +12,8 @@ import { ALERT_CASES, ALERT_THRESHOLDS } from './alertCases.js';
 import { evaluateAlerts, runAlertReplay } from './alertScore.js';
 import { BRIEF_CASES, BRIEF_THRESHOLDS } from './briefCases.js';
 import { evaluateBriefs, runBriefReplay } from './briefScore.js';
+import { SCENE_CASES, SCENE_THRESHOLDS } from './sceneCases.js';
+import { evaluateScenes, runSceneReplay } from './sceneScore.js';
 
 const url = process.env.LAB_OLLAMA_URL ?? 'http://192.168.50.246:11434';
 const model = process.env.LAB_MODEL ?? 'qwen3:8b';
@@ -40,4 +42,11 @@ for (const r of briefResults) console.log(`${r.case.mustSay.every((w) => r.brief
 console.log(`examined ${b.examined} brief cases on ${model}`);
 console.log(JSON.stringify(b.metrics));
 for (const f of b.failures) console.log(`FAIL: ${f}`);
-process.exit(e.pass && a.pass && b.pass ? 0 : 1);
+// The scene skill, on a fixture for the change feed. It gates LAB_SKILL_SCENE.
+const sceneResults = await runSceneReplay(SCENE_CASES, caller, model);
+const sc = evaluateScenes(sceneResults, SCENE_THRESHOLDS);
+for (const r of sceneResults) console.log(`${r.right === r.of ? 'ok  ' : 'MISS'} ${String(r.ms).padStart(5)} ms  scene case ${sceneResults.indexOf(r) + 1} (${r.case.why})  -> by ${r.by}, ${r.right} of ${r.of} on an expected layer${r.notes.length ? `, ${r.notes.join('; ')}` : ''}`);
+console.log(`examined ${sc.examined} scene cases on ${model}`);
+console.log(JSON.stringify(sc.metrics));
+for (const f of sc.failures) console.log(`FAIL: ${f}`);
+process.exit(e.pass && a.pass && b.pass && sc.pass ? 0 : 1);

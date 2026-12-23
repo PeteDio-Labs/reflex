@@ -1,5 +1,7 @@
 import { describe, expect, it, mock } from 'bun:test';
+import { FEED_BYTES, FEED_LIMIT } from '../machine/sceneSkill.js';
 import { whatChangedTool } from './changes.js';
+import { callTool } from './types.js';
 
 const NOW = Date.parse('2026-12-20T06:00:00Z') ;
 const ns = (ms: number) => `${ms}000000`;
@@ -50,5 +52,18 @@ describe('what_changed', () => {
     await expect(t.run(t.input.parse({}))).rejects.toThrow('HTTP 500');
     const full = whatChangedTool(cfg(mock(async () => reply(Array.from({ length: 1000 }, (_, i) => ev({ event_id: `e${i}` }))))));
     await expect(full.run(full.input.parse({}))).rejects.toThrow('read limit');
+  });
+  it('fits the scene skill read under the output cap at its longest', async () => {
+    const lines = Array.from({ length: FEED_LIMIT }, (_, i) =>
+      ev({ event_id: `change.pr_merged:${'r'.repeat(90)}${i}`, title: 'é'.repeat(200), repo: 'r'.repeat(60), pr: 100_000, pets: Array.from({ length: 12 }, () => 'PET-10000'), url: `https://github.com/PeteDio-Labs/${'r'.repeat(60)}/pull/100000`, attributed: 'a'.repeat(20), idea_by: 'unknown' }),
+    );
+    const res = await callTool(whatChangedTool(cfg(mock(async () => reply(lines)))), { since_days: 30, limit: FEED_LIMIT }, FEED_BYTES);
+    expect((JSON.parse((res as { text: string }).text) as { data: { changes: unknown[] } }).data.changes).toHaveLength(FEED_LIMIT);
+  });
+  it('filters to tagged events before the limit, and counts the events it read', async () => {
+    const t = whatChangedTool(cfg(mock(async () => reply([ev({ event_id: 'a', at: '2026-12-19T00:00:00Z' }), ev({ event_id: 'b', change_id: 'solo' })]))));
+    const res = (await t.run(t.input.parse({ tagged: true, limit: 1 }))) as { data: { events_read: number; changes: { eventId: string }[] } };
+    expect(res.data.changes.map((c) => c.eventId)).toEqual(['a']);
+    expect(res.data.events_read).toBe(2);
   });
 });

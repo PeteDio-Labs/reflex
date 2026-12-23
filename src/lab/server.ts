@@ -3,6 +3,8 @@
  *
  *   POST /v1/ask   {"question": "..."} with the ask bearer. Reflex's /lab command is the
  *                  one caller. Answers {answer, turns, toolCalls, incomplete, usage}.
+ *   POST /v1/skill/scene  {"spec": {...}, "sinceDays": 3} with the ask bearer (PET-1137). Adds the
+ *                  lab's recent changes to a public 3D scene spec. 404 unless LAB_SKILL_SCENE is on.
  *   GET  /health   one flag per dependency: model, proxmox, vault clone, kuma. HTTP 503
  *                  unless every flag is up, so the deploy's assertion can fail on it.
  *   POST /v1/media/ask  {"question": "...", "history": [...]} with the ask bearer (PET-869).
@@ -24,6 +26,8 @@ import { z } from 'zod';
 import { runMachine, planOnly } from './machine/machine.js';
 import { alertSkill } from './machine/alertSkill.js';
 import { runSkill } from './machine/skills.js';
+import { assembleScene, sceneSkill } from './machine/sceneSkill.js';
+import { PublicSpec } from './machine/sceneSpec.js';
 import { PROPOSE_TOOL } from './tools/propose.js';
 import { currentRequestId } from '../utils/requestId.js';
 import { ask, ASK_DEADLINE_MS, MEDIA_SYSTEM_PROMPT, type AskResult, type CallModel } from './agent.js';
@@ -50,6 +54,10 @@ export interface LabServerDeps {
   mediaTools?: Map<string, LabTool>;
   /** LAB_SKILL_ALERT. Absent means off, and POST /v1/skill/alert answers 404. */
   skillAlert?: 'off' | 'on';
+  /** LAB_SKILL_SCENE. Absent means off, and POST /v1/skill/scene answers 404. */
+  skillScene?: 'off' | 'on';
+  /** The one read the scene skill makes: what_changed, which needs Loki. */
+  sceneTools?: Map<string, LabTool>;
   /** Tests shorten it; production uses ALERT_SKILL_DEADLINE_MS. */
   skillDeadlineMs?: number;
   /** LAB_MACHINE. Absent means off. */
@@ -81,6 +89,11 @@ export interface LabServerDeps {
 /** The reads take a few seconds and the model about one. Reflex waits a little longer than this. */
 export const ALERT_SKILL_DEADLINE_MS = 20_000;
 const AlertBody = z.object({ monitor: z.string().trim().min(1).max(200), detail: z.string().max(2000).default('') }).strict();
+/** One feed read and one model call over at most 30 changes. */
+export const SCENE_SKILL_DEADLINE_MS = 60_000;
+const SceneBody = z
+  .object({ spec: PublicSpec.refine((s) => s.events.length === 0 && s.nodes.length > 0, 'the base spec needs nodes and no events'), sinceDays: z.number().int().min(1).max(7).default(3) })
+  .strict();
 const AskBody = z.object({ question: z.string().trim().min(3).max(500) }).strict();
 const MediaBody = z
   .object({
@@ -130,6 +143,7 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
   const want = digest(deps.askToken);
   let busy = false;
   let skillBusy = false;
+  let sceneBusy = false;
   const authorized = (req: Request) => {
     const bearer = /^Bearer\s+(\S+)$/i.exec(req.headers.get('authorization') ?? '')?.[1] ?? '';
     return Boolean(bearer) && timingSafeEqual(digest(bearer), want);
@@ -256,6 +270,42 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
         return json({ error: message }, 502);
       } finally {
         skillBusy = false;
+      }
+    }
+
+    if (url.pathname === '/v1/skill/scene') {
+      if (deps.skillScene !== 'on' || !deps.sceneTools) return json({ error: 'the scene skill is off' }, 404);
+      if (req.method !== 'POST') return json({ error: 'use POST' }, 405);
+      if (!authorized(req)) return json({ error: 'unauthorized' }, 401);
+      let input: z.infer<typeof SceneBody>;
+      try {
+        const parsed = SceneBody.safeParse(await req.json());
+        // No detail from the parser: it would echo the caller's text.
+        if (!parsed.success) return json({ error: 'body must be {"spec": <a public scene spec with nodes and no events>, "sinceDays": <1 to 7, default 3>}' }, 400);
+        input = parsed.data;
+      } catch {
+        return json({ error: 'body is not JSON' }, 400);
+      }
+      if (sceneBusy) return json({ error: 'a scene is already being built' }, 429);
+      sceneBusy = true;
+      const started = Date.now();
+      try {
+        const signal = AbortSignal.any([req.signal, AbortSignal.timeout(SCENE_SKILL_DEADLINE_MS)]);
+        const r = await runSkill(sceneSkill, input, deps.sceneTools, deps.callModel, deps.model, signal, ({ state, ...rest }) => log('skill state', { state, ...rest }));
+        const scene = assembleScene(input, r.reads, r);
+        const fields = { ms: Date.now() - started, by: r.by, tools: r.toolCalls, toolErrors: r.toolErrors, modelCalls: r.modelCalls, notes: r.notes, requestId: currentRequestId() };
+        if (!scene) {
+          log('skill scene failed', { level: 'error', ...fields });
+          return json({ error: 'the change feed was not read, so no scene was built', evidence: r.evidence }, 502);
+        }
+        log('skill scene answered', { ...fields, events: scene.spec.events.length, placed: scene.placed, read: scene.read, skipped: scene.skipped, cut: scene.cut });
+        return json({ spec: scene.spec, by: r.by, placed: scene.placed, read: scene.read, skipped: scene.skipped, cut: scene.cut, evidence: r.evidence, examined: r.toolCalls.length, notes: r.notes });
+      } catch (err) {
+        const message = err instanceof ModelError ? err.message : `internal error (${(err as Error)?.name ?? 'unknown'})`;
+        log('skill scene failed', { level: 'error', ms: Date.now() - started, error: message });
+        return json({ error: message }, 502);
+      } finally {
+        sceneBusy = false;
       }
     }
 
