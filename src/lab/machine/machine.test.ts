@@ -200,6 +200,25 @@ describe('runMachine', () => {
     }
   });
 
+  it('replaces a report that writes a number the reads do not hold', async () => {
+    const m = scripted([plan({ intent: 'queue', steps: [{ tool: 'list_queue', args: {} }] }), text('47 downloads are stuck.')]);
+    const out = await runMachine('what is downloading', toolMap(ok('list_queue', { items: 2 })), m.call, 'qwen', ctrl());
+    expect(out.kind).toBe('done');
+    if (out.kind === 'done') {
+      expect(out.result.answer).not.toContain('47');
+      expect(out.result.answer).toContain('list_queue read 3 things');
+      expect(out.result.machine.notes.join(' ')).toContain('the reads do not hold');
+    }
+  });
+
+  it('keeps a report that writes the same numbers another way', async () => {
+    const said = '1. Season 02 has 1,234 files.';
+    const m = scripted([plan({ intent: 'queue', steps: [{ tool: 'list_queue', args: {} }] }), text(said)]);
+    const out = await runMachine('what is downloading', toolMap(ok('list_queue', { season: 2, files: 1234 })), m.call, 'qwen', ctrl());
+    expect(out.kind).toBe('done');
+    if (out.kind === 'done') expect(out.result.answer).toBe(said);
+  });
+
   it('replans after a failed step, caps replans, and caps model calls', async () => {
     const bad = plan({ intent: 'health', steps: [{ tool: 'check_vpn', args: {} }, { tool: 'check_indexers', args: {} }] });
     const m = scripted([bad, bad, bad, bad, bad, bad]);
