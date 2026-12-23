@@ -32,6 +32,11 @@ const baseEnv = {
 };
 
 describe('loadLabConfig', () => {
+  it('keeps the scene skill off by default, and refuses it on with no Loki', () => {
+    expect(loadLabConfig(baseEnv, read).skillScene).toBe('off');
+    expect(() => loadLabConfig({ ...baseEnv, LAB_SKILL_SCENE: 'on' }, read)).toThrow('LAB_LOKI_URL');
+    expect(loadLabConfig({ ...baseEnv, LAB_SKILL_SCENE: 'on', LAB_LOKI_URL: 'http://loki:3100' }, read).skillScene).toBe('on');
+  });
   it('fills the defaults and reads the CA', () => {
     const cfg = loadLabConfig(baseEnv, read);
     expect(cfg.port).toBe(3016);

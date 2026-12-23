@@ -40,6 +40,7 @@ export interface SkillRow {
 export const SKILLS: readonly SkillRow[] = [
   { name: 'media', trigger: 'chat', kind: 'planned', switch: 'LAB_MACHINE', what: 'Answers a media question: plan, validate, act, check, report (machine.ts).' },
   { name: 'alert', trigger: 'alert', kind: 'gathered', switch: 'LAB_SKILL_ALERT', what: 'Explains one Kuma DOWN from the monitors, the guest and the last changes (alertSkill.ts).' },
+  { name: 'scene', trigger: 'chat', kind: 'gathered', switch: 'LAB_SKILL_SCENE', what: 'Puts the lab\'s recent changes on the public 3D scene spec (sceneSkill.ts).' },
   { name: 'brief', trigger: 'schedule', kind: 'gathered', switch: 'LAB_SKILL_BRIEF', what: 'Sends a spoken-style morning DM, only on a morning when something needs Pedro (briefSkill.ts).' },
 ];
 
@@ -55,6 +56,8 @@ export interface GatheredSkill<I, O> {
   /** The only tools this skill may read. */
   allowed: readonly string[];
   maxTokens: number;
+  /** The most bytes one read returns, when the default cap would cut what the skill parses. */
+  resultBytes?: number;
   system: string;
   /** The JSON shape `parse` reads, sent as the model's `format`. Without it the model is only held to JSON. */
   schema?: Record<string, unknown>;
@@ -80,6 +83,8 @@ export interface GatheredSkill<I, O> {
 }
 
 export interface SkillResult<O> {
+  /** The reads as the loop kept them, for a caller that assembles its answer from them. Never sent to a client. */
+  reads: readonly Evidence[];
   /** Null when the model gave nothing usable and the template had nothing to say. */
   output: O | null;
   by: 'model' | 'template' | 'none';
@@ -140,7 +145,7 @@ export async function runSkill<I, O>(
       rec = { tool: name, ok: false, failed: 'other' };
       toolErrors.push({ name, error: skill.allowed.includes(name) ? 'the tool is not configured' : `the ${skill.name} skill may not read ${name}` });
     } else {
-      const r = await callTool(tool, args);
+      const r = await callTool(tool, args, skill.resultBytes);
       if (r.ok) {
         // The regex stops at an escaped quote, so it is only the fallback for a capped result that does not parse.
         let src = /"source":\s*"([^"]{0,200})/.exec(r.text)?.[1];
@@ -175,14 +180,14 @@ export async function runSkill<I, O>(
     notes.push(why);
     const output = skill.template(input, evidence);
     emit('check', { by: output ? 'template' : 'none', why });
-    return { output, by: output ? 'template' : 'none', evidence: lines(), toolCalls, toolErrors, modelCalls, notes, ...offerOf() };
+    return { output, by: output ? 'template' : 'none', reads: evidence, evidence: lines(), toolCalls, toolErrors, modelCalls, notes, ...offerOf() };
   };
 
   const quiet = skill.quiet?.(input, evidence) ?? null;
   if (quiet !== null) {
     notes.push(quiet);
     emit('check', { by: 'none', why: quiet });
-    return { output: null, by: 'none', evidence: lines(), toolCalls, toolErrors, modelCalls, notes };
+    return { output: null, by: 'none', reads: evidence, evidence: lines(), toolCalls, toolErrors, modelCalls, notes };
   }
 
   // No read at all is nothing to word. The model would only guess.
@@ -228,5 +233,5 @@ export async function runSkill<I, O>(
   if ([...tools.keys(), 'tool_call'].some((t) => [t.toLowerCase(), t.toLowerCase().replace(/_/g, '')].some((n) => new RegExp(`\\b${n}\\b`).test(lower)))) return fallback('the model named a tool');
 
   emit('check', { by: 'model' });
-  return { output, by: 'model', evidence: lines(), toolCalls, toolErrors, modelCalls, notes, ...offerOf() };
+  return { output, by: 'model', reads: evidence, evidence: lines(), toolCalls, toolErrors, modelCalls, notes, ...offerOf() };
 }
