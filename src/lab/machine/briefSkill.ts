@@ -95,6 +95,7 @@ export const briefSkill: GatheredSkill<BriefInput, BriefOutput> = {
   allowed: ['get_overview'],
   maxTokens: 300,
   system: SYSTEM,
+  schema: { type: 'object', properties: { brief: { type: 'string' } }, required: ['brief'] },
   gather: async (_input, read) => {
     await read('get_overview', {});
   },

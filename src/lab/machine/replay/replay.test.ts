@@ -88,6 +88,16 @@ describe('plan calls ask for JSON', () => {
     await ollamaCaller('http://o', 8192, f)({ model: 'm', max_tokens: 10, system: 's', messages: [{ role: 'user', content: 'q' }] });
     expect(sent.format).toBeUndefined();
   });
+  it('passes a JSON schema through as format', async () => {
+    let sent: Record<string, unknown> = {};
+    const f = (async (_u: string | URL | Request, init?: RequestInit) => {
+      sent = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({ message: { content: '{}' } }));
+    }) as unknown as typeof fetch;
+    const schema = { type: 'object', properties: { act: { type: 'boolean' } }, required: ['act'] };
+    await ollamaCaller('http://o', 8192, f)({ model: 'm', max_tokens: 10, system: 's', messages: [{ role: 'user', content: 'q' }], format: schema });
+    expect(sent.format).toEqual(schema);
+  });
   it('sends format json to the gateway too', async () => {
     let sent: Record<string, unknown> = {};
     const f = (async (_u: string, init: { body: string }) => { sent = JSON.parse(init.body); return new Response(JSON.stringify({ message: { content: '{}' }, done_reason: 'stop' })); }) as unknown as typeof fetch;

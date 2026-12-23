@@ -14,11 +14,14 @@
  * of the head is a failure here, as it is in the desk (the recurring green-over-nothing bug).
  * Quota refusals are reported as `rate_limited`, apart from other failures.
  *
- * Requests live in memory. A restart forgets them, and `status` then answers from GitHub alone.
+ * ⚠ A RESTART MUST NOT DROP A REQUEST (PET-1143). Each unfinished one is also saved in the desk's store, and
+ * `resume` queues it again after a restart. After MAX_AGE_MS it is dropped, and the log and ledger say so.
+ * The wait before `resume` (RESUME_AFTER_MS) lets a run that outlived the restart on 248 post its review first.
  */
 import { codexReviews, type CodexQueue, type CodexReview, type Effort } from './codex.js';
 import type { GitHubApp } from './github.js';
 import type { ReviewLedger, ReviewState } from './review-ledger.js';
+import type { DeskStore } from './store.js';
 
 export type RequestState = 'queued' | 'done' | 'failed' | 'rate_limited';
 
@@ -64,10 +67,14 @@ export interface RequestDeps {
   now?: () => Date;
   /** CHG-0024: every request and result is also a journal record. A failed write never changes the request. */
   ledger?: ReviewLedger;
+  /** PET-1143: where an unfinished request is saved. */
+  saved?: Pick<DeskStore, 'codexPending' | 'codexSave' | 'codexDone'>;
 }
 
 const QUOTA = /rate_limit_reached|codex-quota/;
 const KEEP = 200;
+const MAX_AGE_MS = 24 * 3600_000;
+export const RESUME_AFTER_MS = 15 * 60_000;
 
 export class CodexReviewRequests {
   private readonly requests = new Map<string, ReviewRequest>();
@@ -80,14 +87,14 @@ export class CodexReviewRequests {
     return `${repo}#${pr}`;
   }
 
-  async request(repo: string, pr: number, effort: Effort = 'medium'): Promise<RequestOutcome> {
+  async request(repo: string, pr: number, effort: Effort = 'medium', since?: string): Promise<RequestOutcome> {
     const key = this.key(repo, pr);
     const running = this.deciding.get(key);
     if (running) {
       const first = await running;
       return first.kind === 'queued' ? { kind: 'already-queued', request: first.request } : first;
     }
-    const decision = this.decide(repo, pr, effort);
+    const decision = this.decide(repo, pr, effort, since);
     this.deciding.set(key, decision);
     try {
       return await decision;
@@ -96,7 +103,36 @@ export class CodexReviewRequests {
     }
   }
 
-  private async decide(repo: string, pr: number, effort: Effort): Promise<RequestOutcome> {
+  /** Queues every saved request that never got a result. Returns what it read, so zero and unread differ. */
+  async resume(): Promise<{ read: number; queued: number; settled: number; dropped: number; failed: number }> {
+    const rows = this.deps.saved?.codexPending() ?? [];
+    const out = { read: rows.length, queued: 0, settled: 0, dropped: 0, failed: 0 };
+    const now = this.deps.now?.() ?? new Date();
+    for (const row of rows) {
+      const name = `${row.repo}#${row.n}`;
+      if (now.getTime() - Date.parse(row.since) > MAX_AGE_MS) {
+        this.deps.saved!.codexDone(row.repo, row.n);
+        this.deps.log.error(`codex second opinion: DROPPED ${name}, asked ${row.since}, with no result in a day. Request it again.`);
+        void this.deps.ledger?.record({ repo: row.repo, pr: row.n, sha: row.sha, by: 'codex', type: 'R3', state: 'failed', effort: row.effort, verdict: 'dropped', requestedBy: 'thread' });
+        out.dropped++;
+        continue;
+      }
+      try {
+        const r = await this.request(row.repo, row.n, row.effort, row.since);
+        if (r.kind === 'queued' || r.kind === 'already-queued') out.queued++;
+        else {
+          this.deps.saved!.codexDone(row.repo, row.n);
+          out.settled++;
+        }
+      } catch (err) {
+        this.deps.log.error(`codex second opinion: could not resume ${name}, it stays saved: ${String(err).slice(0, 200)}`);
+        out.failed++;
+      }
+    }
+    return out;
+  }
+
+  private async decide(repo: string, pr: number, effort: Effort, since: string | undefined): Promise<RequestOutcome> {
     if (!this.deps.repos.includes(repo)) return { kind: 'refused', reason: `${repo} is not on the desk's repository list (${this.deps.repos.join(', ')})` };
     const pull = await this.deps.github.getPull(repo, pr);
     if (pull.state !== 'open' || pull.merged) return { kind: 'refused', reason: `${repo}#${pr} is not open` };
@@ -111,6 +147,7 @@ export class CodexReviewRequests {
     const request: ReviewRequest = { repo, pr, sha, effort, state: 'queued', requestedAt: (this.deps.now?.() ?? new Date()).toISOString() };
     this.requests.set(this.key(repo, pr), request);
     this.prune();
+    this.deps.saved?.codexSave({ repo, n: pr, effort, sha, since: since ?? request.requestedAt });
     this.deps.onQueued?.(repo, pr, sha);
     void this.deps.ledger?.record({ repo, pr, sha, by: 'codex', type: 'R3', state: 'queued', effort, requestedBy: 'thread' });
     this.deps.log.info(`codex second opinion: queueing (${effort}) for ${repo}#${pr} at ${sha.slice(0, 7)}`);
@@ -124,6 +161,8 @@ export class CodexReviewRequests {
       request.state = state;
       request.detail = detail;
       request.finishedAt = (this.deps.now?.() ?? new Date()).toISOString();
+      // A newer head's request may have replaced this one; its saved row stays until it finishes.
+      if (this.requests.get(this.key(repo, pr)) === request) this.deps.saved?.codexDone(repo, pr);
       void this.deps.ledger?.record({
         repo, pr, sha, by: 'codex', type: 'R3', state: state as ReviewState, effort: request.effort,
         verdict: state === 'done' ? detail : undefined,
@@ -157,11 +196,18 @@ export class CodexReviewRequests {
   }
 
   /** What this process knows, plus the Codex reviews GitHub shows. Both are read each call. */
-  async status(repo: string, pr: number): Promise<{ head: string; request: ReviewRequest | null; reviews: Array<CodexReview & { onHead: boolean }> }> {
+  async status(repo: string, pr: number): Promise<{ note?: string; head: string; request: ReviewRequest | null; reviews: Array<CodexReview & { onHead: boolean }> }> {
     if (!this.deps.repos.includes(repo)) throw new RefusedError(`${repo} is not on the desk's repository list`);
     const pull = await this.deps.github.getPull(repo, pr);
     const reviews = codexReviews(await this.deps.github.listReviews(repo, pr)).map((r) => ({ ...r, onHead: r.commitId === pull.headSha }));
-    return { head: pull.headSha, request: this.requests.get(this.key(repo, pr)) ?? null, reviews };
+    const request = this.requests.get(this.key(repo, pr)) ?? null;
+    let note: string | undefined;
+    if (!request && !reviews.some((r) => r.onHead)) {
+      note = this.deps.saved?.codexPending().some((r) => r.repo === repo && r.n === pr)
+        ? 'A request is saved from before a restart. It queues again within 15 minutes.'
+        : 'No request is on record and the head has no Codex review. Nothing is queued: request it again.';
+    }
+    return { head: pull.headSha, request, reviews, ...(note ? { note } : {}) };
   }
 
   private prune(): void {

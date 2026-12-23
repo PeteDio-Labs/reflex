@@ -33,6 +33,7 @@ import { whatChangedTool } from './tools/changes.js';
 import { alertTool, listPostsTool } from './tools/alerts.js';
 import { notifyPedroTool } from './tools/notifyPedro.js';
 import { runHippocampusTidy } from './hippocampusTidy.js';
+import { alertLogAnswers, runHostWatchdog } from './hostWatchdog.js';
 import { runLogDigest } from './logDigest.js';
 import { askQwenTool } from './tools/askQwen.js';
 import { cortexStatusTool, embedTool, transcribeTool } from './tools/labModels.js';
@@ -221,6 +222,29 @@ if (cfg.hippocampusTidy && cfg.llmGateway) {
   scheduleTidy();
 } else if (cfg.hippocampusTidy) {
   log('hippocampus tidy off: no llm gateway is configured, and the tidy only runs where every call is audited');
+}
+
+// The host watchdog (Pedro, 2026-12-21). It reads each host's heartbeat note with the tidy token and pings through the
+// hub, so it runs only where both the tidy config and the notify config exist. Every 10 minutes, one run at a time.
+if (cfg.hippocampusTidy && cfg.drift.notifyUrl && cfg.drift.notifyToken) {
+  const tidyCfg = cfg.hippocampusTidy;
+  const wdCfg = {
+    baseUrl: tidyCfg.baseUrl,
+    tidyToken: tidyCfg.tidyToken,
+    notifyUrl: cfg.drift.notifyUrl,
+    notifyToken: cfg.drift.notifyToken,
+    statePath: process.env.LAB_WATCHDOG_STATE ?? 'host-watchdog-state.json',
+  };
+  const sentLog: number[] = [];
+  const answers = alertLogAnswers(cfg.alertLogPath ?? '');
+  const runWatchdog = singleFlight(() => runHostWatchdog(wdCfg, { answers, sentLog, log }));
+  const tick = (): void => {
+    runWatchdog()
+      .then((o) => log('host watchdog', { summary: o.line }))
+      .catch((err) => log('host watchdog failed', { level: 'error', error: (err as Error).message }));
+  };
+  setInterval(tick, 10 * 60_000);
+  log('host watchdog scheduled', { everyMinutes: 10, state: wdCfg.statePath });
 }
 
 // The overnight log digest (PET-1151). Needs Loki, the tidy token (it writes the proposals note) and the gateway.
