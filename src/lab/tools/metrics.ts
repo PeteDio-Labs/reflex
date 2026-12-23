@@ -29,6 +29,10 @@ export const QUERIES = {
   cpu_busy_percent: { help: 'CPU busy percent over 5 minutes per host', promql: '100 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"{{and}}}[5m])) * 100', label: 'instance' },
   memory_available_percent: { help: 'memory available percent per host', promql: '100 * node_memory_MemAvailable_bytes{{sel}} / node_memory_MemTotal_bytes{{sel}}', label: 'instance' },
   root_disk_used_percent: { help: 'root filesystem used percent per host', promql: '100 * (1 - node_filesystem_avail_bytes{mountpoint="/"{{and}}} / node_filesystem_size_bytes{mountpoint="/"{{and}}})', label: 'instance' },
+  gpu_memory_used_percent: { help: 'GPU memory in use percent per card', promql: '100 * nvidia_smi_memory_used_bytes{{sel}} / nvidia_smi_memory_total_bytes{{sel}}', label: 'instance', keep: ['uuid', 'name'] },
+  gpu_temperature_celsius: { help: 'GPU temperature per card', promql: 'nvidia_smi_temperature_gpu{{sel}}', label: 'instance', keep: ['uuid', 'name'] },
+  thalamus_lane_up: { help: 'Thalamus Ollama lanes: 1 up, 0 down', promql: 'thalamus_lane_up{{sel}}', label: 'instance', keep: ['lane', 'model'] },
+  thalamus_calls_last_hour: { help: 'Thalamus model calls in the last hour by caller, lane and result; the first call of a series after a gateway restart is not counted', promql: 'sum by (instance, caller, lane, result) (increase(thalamus_calls_total{{sel}}[1h])) > 0', label: 'instance', keep: ['caller', 'lane', 'result'] },
 } as const;
 
 type Name = keyof typeof QUERIES;
@@ -50,7 +54,7 @@ export function queryMetricsTool(cfg: PrometheusConfig): LabTool {
   return {
     name: 'query_metrics',
     description:
-      'Read one named Prometheus query from metrics-240: probe results, scrape targets, CPU, memory and root disk per host, now. ' +
+      'Read one named Prometheus query from metrics-240: probe results, scrape targets, CPU, memory and root disk per host, GPU memory and temperature per card, and Thalamus lanes and calls. ' +
       `At most ${METRICS_MAX_SERIES} series return. Read \`source\` for the query that ran and how many series it returned; a failed read is an error.`,
     input,
     async run(i: z.infer<typeof input>) {
@@ -69,7 +73,9 @@ export function queryMetricsTool(cfg: PrometheusConfig): LabTool {
       const series = body.data.result.map((r) => {
         const v = Number(r.value?.[1]);
         if (!Number.isFinite(v)) throw new LabToolError('Prometheus returned a value that is not a number');
-        return { instance: r.metric?.instance ?? '?', job: r.metric?.job, value: Math.round(v * 100) / 100 };
+        const q = QUERIES[i.name];
+        const extra = Object.fromEntries(('keep' in q ? q.keep : []).flatMap((k) => (r.metric?.[k] ? [[k, r.metric[k]]] : [])));
+        return { instance: r.metric?.instance ?? '?', job: r.metric?.job, ...extra, value: Math.round(v * 100) / 100 };
       });
       return {
         source: `Prometheus instant query ${i.name}: ${series.length} series${series.length > METRICS_MAX_SERIES ? `, ${METRICS_MAX_SERIES} shown` : ''}; ${promql}`,
