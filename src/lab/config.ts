@@ -71,6 +71,8 @@ const EnvSchema = z.object({
   // search_knowledge (PET-745). The tool is offered only when the token is set.
   LAB_SEARCH_URL: z.string().url().default('http://192.168.50.12:8526'),
   LAB_SEARCH_TOKEN: TOKEN.optional(),
+  // search_knowledge reranks by default (CHG-0031). `off` turns it back to the plain order.
+  LAB_SEARCH_RERANK: z.enum(['on', 'off']).default('on'),
   // journal_append, journal_read and catch_up (PET-1158, PET-1162). Offered only when the token is set; it is the
   // `claude` bearer of the Hippocampus service on LXC 253.
   LAB_HIPPOCAMPUS_URL: z.string().url().default('http://192.168.50.253:8530'),
@@ -149,7 +151,7 @@ export interface LabConfig {
   /** null while no Plane token is set. */
   plane: { baseUrl: string; workspace: string; identifiers: string[]; token: string } | null;
   /** null while no search token is set. */
-  search: { baseUrl: string; token: string } | null;
+  search: { baseUrl: string; token: string; rerank: boolean } | null;
   /** null while no Hippocampus token is set. */
   hippocampus: { baseUrl: string; token: string } | null;
   /** null while no doctor token is set. */
@@ -270,7 +272,7 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
     hippocampusTidy: e.LAB_HIPPOCAMPUS_TIDY_TOKEN ? { baseUrl: e.LAB_HIPPOCAMPUS_URL.replace(/\/$/, ''), tidyToken: e.LAB_HIPPOCAMPUS_TIDY_TOKEN, at: e.LAB_HIPPOCAMPUS_TIDY_AT } : null,
     hippocampus: e.LAB_HIPPOCAMPUS_TOKEN ? { baseUrl: e.LAB_HIPPOCAMPUS_URL.replace(/\/$/, ''), token: e.LAB_HIPPOCAMPUS_TOKEN } : null,
     doctor: e.LAB_DOCTOR_TOKEN ? { baseUrl: e.LAB_DOCTOR_URL.replace(/\/$/, ''), token: e.LAB_DOCTOR_TOKEN } : null,
-    search: e.LAB_SEARCH_TOKEN ? { baseUrl: e.LAB_SEARCH_URL.replace(/\/$/, ''), token: e.LAB_SEARCH_TOKEN } : null,
+    search: e.LAB_SEARCH_TOKEN ? { baseUrl: e.LAB_SEARCH_URL.replace(/\/$/, ''), token: e.LAB_SEARCH_TOKEN, rerank: e.LAB_SEARCH_RERANK === 'on' } : null,
     trackerUrl: e.LAB_TRACKER_URL,
     glanceJobsProject: e.LAB_GLANCE_JOBS_PROJECT,
     codexReview: e.LAB_CODEX_REVIEW_TOKEN ? { url: e.LAB_CODEX_REVIEW_URL, token: e.LAB_CODEX_REVIEW_TOKEN } : null,
