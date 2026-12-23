@@ -333,6 +333,8 @@ const handler = createLabHandler({
   mediaTools,
   machine: cfg.machine,
   skillAlert: cfg.skillAlert,
+  skillScene: cfg.skillScene,
+  sceneTools: cfg.loki ? new Map([['what_changed', whatChangedTool(cfg.loki)]]) : undefined,
   actDownload: cfg.tracerr ? (title, season, kind) => searchMissingViaTracerr(cfg.tracerr!, title, season, { kind }) : undefined,
   actReplace: cfg.tracerr ? (title, fileId, grabId, year) => replaceMovieViaTracerr(cfg.tracerr!, title, { fileId, grabId, ...(year !== undefined ? { year } : {}) }) : undefined,
   actBlocklist: cfg.tracerr ? (title, queueIds) => blocklistViaTracerr(cfg.tracerr!, title, queueIds) : undefined,

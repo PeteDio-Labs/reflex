@@ -104,6 +104,8 @@ const EnvSchema = z.object({
   LAB_MACHINE: z.enum(['off', 'shadow', 'on']).default('off'),
   // The alert skill (machine/alertSkill.ts): on serves POST /v1/skill/alert. off answers 404, and Reflex keeps its plain triage.
   LAB_SKILL_ALERT: z.enum(['off', 'on']).default('off'),
+  // The scene skill (machine/sceneSkill.ts): on serves POST /v1/skill/scene. It reads the change feed, so it needs LAB_LOKI_URL.
+  LAB_SKILL_SCENE: z.enum(['off', 'on']).default('off'),
   // The brief skill (machine/briefSkill.ts): on sends one DM at 07:00 Eastern, only on a morning when something needs Pedro.
   LAB_SKILL_BRIEF: z.enum(['off', 'on']).default('off'),
   // Guests whose stop is their normal state, as a comma list of VMIDs, such as the staging box. The brief leaves them out.
@@ -170,6 +172,8 @@ export interface LabConfig {
   machine: 'off' | 'shadow' | 'on';
   /** LAB_SKILL_ALERT: off or on. */
   skillAlert: 'off' | 'on';
+  /** LAB_SKILL_SCENE: off or on. */
+  skillScene: 'off' | 'on';
   /** LAB_SKILL_BRIEF and LAB_BRIEF_IGNORE_VMIDS. */
   skillBrief: { mode: 'off' | 'on'; ignoreVmids: number[] };
   /** null while LAB_METRICS_HOST is unset: /metrics then answers on loopback only. */
@@ -228,6 +232,7 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
     if (e.LAB_METRICS_PORT === e.LAB_PORT) throw new Error('lab-agent settings are invalid: LAB_METRICS_PORT must differ from LAB_PORT');
     if (mcp && e.LAB_METRICS_PORT === e.LAB_MCP_PORT) throw new Error('lab-agent settings are invalid: LAB_METRICS_PORT must differ from LAB_MCP_PORT');
   }
+  if (e.LAB_SKILL_SCENE === 'on' && !e.LAB_LOKI_URL) throw new Error('lab-agent settings are invalid: LAB_SKILL_SCENE is on, so LAB_LOKI_URL must be set');
   let privateKeyPem: string;
   try {
     privateKeyPem = readFile(e.LAB_GITHUB_APP_KEY_FILE);
@@ -276,6 +281,7 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
     mediaToolkits: parseToolkits(e.LAB_MEDIA_TOOLKITS),
     machine: e.LAB_MACHINE,
     skillAlert: e.LAB_SKILL_ALERT,
+    skillScene: e.LAB_SKILL_SCENE,
     skillBrief: { mode: e.LAB_SKILL_BRIEF, ignoreVmids: e.LAB_BRIEF_IGNORE_VMIDS ? e.LAB_BRIEF_IGNORE_VMIDS.split(',').map(Number) : [] },
     metrics: e.LAB_METRICS_HOST ? { host: e.LAB_METRICS_HOST, port: e.LAB_METRICS_PORT, peer: e.LAB_METRICS_PEER } : null,
     tracerr: e.LAB_MTRACE_TOKEN ? { baseUrl: e.LAB_MTRACE_URL.replace(/\/$/, ''), token: e.LAB_MTRACE_TOKEN } : null,

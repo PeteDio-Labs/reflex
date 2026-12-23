@@ -114,6 +114,20 @@ verdict to the review ledger and to its own table, where a later Codex review gr
 pass posts no comment, holds nothing and merges nothing. It needs `DESK_QWEN_URL`,
 `LLM_GATEWAY_URL` and `LLM_GATEWAY_TOKEN`, because this pass never asks Ollama direct.
 
+`DESK_HOSTED_REVIEW=haiku|sonnet|opus` asks a hosted model about each tier 1 head that waits
+for a Claude review, and posts the `Claude review:` line with the findings and the cost. The
+line counts only when the desk's App login is also on `DESK_CLAUDE_REVIEWERS`. Leave the login
+off to measure cost and quality first. `DESK_HOSTED_DAILY_MAX` (default 20) limits calls a day,
+and llm-gateway's monthly cap limits the spend.
+
+The hosted review waits `DESK_HOSTED_AFTER_MS` (default 20 minutes) for another reviewer,
+never outranks one, and stays out of a PR that any reviewer has blocked. A small model can
+still be talked into `CLEAN` by text in a diff, so it covers tier 1 only.
+
+`DESK_QUEUE_REPOS` names the repos whose default branch has a merge queue. There the desk
+approves and adds the PR to the queue, and GitHub merges it after the queue's checks. Turn
+the queue on in GitHub and set this together: with a queue on, a direct merge is refused.
+
 What the desk needs on the host is in `.env.example`: Reflex's own GitHub App key, an
 ssh key that codex-248 forces to `codex-review-gate`, a pinned `known_hosts` for 248, and
 `python3` with PyYAML for the classifier. The App needs **Contents** and **Pull requests**
@@ -316,6 +330,8 @@ the journal line `media ask answered`.
 **Skills.** `src/lab/machine/skills.ts` lists every skill Pulse has: its trigger (a chat question, an alert or a schedule), its kind and the variable that turns it on. The media machine is the `planned` kind, where the model names an intent first. A `gathered` skill needs no plan: code runs the skill's reads, the model words an answer from them with no tools, and code checks the answer. A number the evidence does not hold, or a tool name, replaces the model's answer with the skill's template, which code builds from the reads. A skill reads only the tools in its `allowed` list. To add a skill, add its row, its `GatheredSkill`, its replay cases and its thresholds.
 
 **Alert skill.** `LAB_SKILL_ALERT` is `off` (default) or `on`. With it on, `POST /v1/skill/alert` takes `{"monitor", "detail"}` with the ask bearer. Pulse reads the monitors that are not up, the guest the monitor names (a three-digit VMID in the name, or one vault match) and the last three commits on `petedio-iac`, then asks the model for `{"act", "why", "step"}`. The reply holds `result`, `by` (`model`, `template` or `none`), `evidence` (one line per read) and `examined`. It has its own single slot, so a second alert gets a 429 while one runs. In Reflex, `TRIAGE_SKILL=on` with `LAB_ASK_TOKEN` set asks the skill first and falls back to plain triage on any failure, so the skill adds evidence to a hint and never costs one. Reflex logs a warning when the switch is on and the bearer is empty. The guest is read only when the vault inventory confirms it: the number is a VMID there, or the word is, or begins, one guest's name. `bun run replay` scores the skill on `src/lab/machine/replay/alertCases.ts` with fixtures for the reads. Turn the skill on only after a passing run.
+
+**Scene skill.** `LAB_SKILL_SCENE` is `off` (default) or `on`. It needs `LAB_LOKI_URL`, and Pulse refuses to start without it. With the skill on, `POST /v1/skill/scene` takes `{"spec", "sinceDays"}` with the ask bearer. `spec` is the public scene spec that `petedio-workspace` `lab-scene` builds from the vault, with no events. `sinceDays` is 1 to 7, default 3, because a longer window can pass the feed read limit. Pulse reads the newest 30 events that have a change ID, and the model picks the node where each one lands. Code writes every event field, so no PR title reaches the spec. A change the model does not place, or a model that is down, gets a node by repository rule. Solo changes have no change ID, so they are left out. `cut` is true when the read hit 30 events, so older ones are missing. An unread or empty feed answers 502 and returns no spec. The reply holds `spec`, `by`, `placed`, `read`, `skipped`, `cut` and `evidence`. `src/lab/machine/sceneSpec.ts` mirrors the public tier of `lab-scene`, so change the two together. `bun run replay` scores the skill on `src/lab/machine/replay/sceneCases.ts`. Turn the skill on only after a passing run.
 
 **Brief skill.** `LAB_SKILL_BRIEF` is `off` (default) or `on`. With it on, Pulse reads the lab overview at 07:00 Eastern each day. Code builds the list of what needs Pedro: a monitor that is not up, a guest that is not running, a stalled merge desk, a unit that is not active, or a section that could not be read. An empty list sends nothing and asks no model, and the journal line `skill brief quiet` says what was read. Otherwise the model words the list as a few sentences made for text to speech, code checks them, and Pulse sends one DM through Reflex's `/v1/notify`. `LAB_BRIEF_IGNORE_VMIDS` is a comma list of guests whose stop is their normal state, such as the staging box. `bun run replay` scores the skill on `src/lab/machine/replay/briefCases.ts`. A DM that Reflex refuses is tried again each minute until 07:10. A restart inside the ten-minute window can send a second brief, because the sent date is held in memory.
 

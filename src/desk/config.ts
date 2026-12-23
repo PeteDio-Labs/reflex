@@ -52,6 +52,10 @@ export interface DeskSettings {
   fallback?: { afterMs: number; qwen: import('./qwen.js').QwenSettings } | null;
   /** CHG-0027: Qwen also reads every open head and only records its verdict. Needs `fallback` for the reviewer. */
   qwenShadow?: boolean;
+  /** CHG-0027: repos whose branch has a merge queue. The desk adds a PR to the queue there instead of merging. */
+  queueRepos?: Set<string>;
+  /** CHG-0027: the hosted model that reviews tier 1 heads through llm-gateway. Absent or null is off. */
+  hostedReview?: { provider: 'haiku' | 'sonnet' | 'opus'; dailyMax: number; afterMs: number } | null;
   codex: {
     target: string;
     keyPath: string;
@@ -99,6 +103,10 @@ export interface DeskEnv {
   DESK_QWEN_URL?: string;
   DESK_QWEN_MODEL?: string;
   DESK_QWEN_SHADOW?: string;
+  DESK_QUEUE_REPOS?: string;
+  DESK_HOSTED_REVIEW?: string;
+  DESK_HOSTED_DAILY_MAX?: string;
+  DESK_HOSTED_AFTER_MS?: string;
   DESK_FALLBACK_AFTER_MS?: string;
   /** The model gateway (PET-964). Both set sends the Qwen review through it. */
   LLM_GATEWAY_URL?: string;
@@ -212,6 +220,16 @@ export function loadDeskSettings(
   if (shadow !== '' && shadow !== 'on' && shadow !== 'off') return bad('DESK_QWEN_SHADOW must be on, off or empty');
   if (shadow === 'on' && !fallback) return bad('DESK_QWEN_SHADOW=on needs DESK_QWEN_URL');
 
+  const hosted = (env.DESK_HOSTED_REVIEW ?? '').trim();
+  if (!['', 'off', 'haiku', 'sonnet', 'opus'].includes(hosted)) return bad('DESK_HOSTED_REVIEW must be off, haiku, sonnet, opus or empty');
+  const hostedOn = hosted !== '' && hosted !== 'off';
+  // Read only when the review is on: a typo in an unused setting must not stop the desk.
+  const dailyMax = hostedOn ? int(env.DESK_HOSTED_DAILY_MAX, 20, 1) : 20;
+  if (typeof dailyMax === 'string') return bad(`DESK_HOSTED_DAILY_MAX ${dailyMax}`);
+  // A thread's own reviewer gets this long first.
+  const hostedAfterMs = hostedOn ? int(env.DESK_HOSTED_AFTER_MS, 20 * 60_000, 0) : 0;
+  if (typeof hostedAfterMs === 'string') return bad(`DESK_HOSTED_AFTER_MS ${hostedAfterMs}`);
+
   return {
     state: 'ready',
     settings: {
@@ -233,6 +251,8 @@ export function loadDeskSettings(
       python: (env.DESK_PYTHON ?? '').trim() || 'python3',
       fallback,
       qwenShadow: shadow === 'on',
+      queueRepos: new Set(list(env.DESK_QUEUE_REPOS)),
+      hostedReview: hostedOn ? { provider: hosted as 'haiku' | 'sonnet' | 'opus', dailyMax, afterMs: hostedAfterMs } : null,
       codex: { target: codexTarget, keyPath: codexKey, knownHostsPath: knownHosts, timeoutMs },
     },
   };

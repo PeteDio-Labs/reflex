@@ -386,6 +386,57 @@ export class GitHubApp {
     return text;
   }
 
+  /** The diff of one commit against its base, so a push during a review cannot swap what was read. */
+  async diffAt(repo: string, base: string, sha: string): Promise<string> {
+    const res = await this.request(`${this.repoPath(repo)}/compare/${encodeURIComponent(base)}...${sha}`, { accept: 'application/vnd.github.diff' });
+    if (!res.ok) throw new GitHubError(`reading the diff of ${repo} at ${sha.slice(0, 12)}`, res.status, await short(res));
+    const text = await res.text();
+    if (!text.trim()) throw new Error(`the diff of ${repo} at ${sha.slice(0, 12)} came back empty`);
+    return text;
+  }
+
+  /**
+   * Adds a PR to its branch's merge queue, pinned to `sha`. GitHub has this in GraphQL only.
+   * A refusal comes back as HTTP 200 with `errors`, so both count as a failure.
+   */
+  async enqueue(repo: string, n: number, sha: string): Promise<void> {
+    const what = `adding ${repo}#${n} to the merge queue`;
+    const id = await this.nodeId(what, repo, n);
+    const data = await this.graphql<{ enqueuePullRequest?: { mergeQueueEntry?: { id?: string } | null } | null }>(
+      what,
+      'mutation($id: ID!, $oid: GitObjectID!) { enqueuePullRequest(input: { pullRequestId: $id, expectedHeadOid: $oid }) { mergeQueueEntry { id } } }',
+      { id, oid: sha },
+    );
+    if (!data.enqueuePullRequest?.mergeQueueEntry?.id) throw new Error(`${what}: GitHub returned no queue entry`);
+  }
+
+  private async graphql<T>(what: string, query: string, variables: Record<string, string>): Promise<T> {
+    const res = await this.json<{ data?: T; errors?: { message?: string }[] }>(what, '/graphql', { method: 'POST', body: { query, variables } });
+    if (res.errors?.length || !res.data) throw new Error(`${what}: ${res.errors?.map((e) => e.message).join('; ').slice(0, 300) || 'GitHub returned no data'}`);
+    return res.data;
+  }
+
+  private async nodeId(what: string, repo: string, n: number): Promise<string> {
+    const pull = await this.json<{ node_id?: string }>(what, `${this.repoPath(repo)}/pulls/${n}`);
+    if (!pull.node_id) throw new Error(`${what}: the PR has no node id`);
+    return pull.node_id;
+  }
+
+  /** True while the PR sits in its branch's merge queue. */
+  async inMergeQueue(repo: string, n: number): Promise<boolean> {
+    const what = `reading the merge queue for ${repo}#${n}`;
+    const id = await this.nodeId(what, repo, n);
+    const data = await this.graphql<{ node?: { isInMergeQueue?: boolean } }>(what, 'query($id: ID!) { node(id: $id) { ... on PullRequest { isInMergeQueue } } }', { id });
+    if (typeof data.node?.isInMergeQueue !== 'boolean') throw new Error(`${what}: GitHub did not say`);
+    return data.node.isInMergeQueue;
+  }
+
+  async dequeue(repo: string, n: number): Promise<void> {
+    const what = `removing ${repo}#${n} from the merge queue`;
+    const id = await this.nodeId(what, repo, n);
+    await this.graphql(what, 'mutation($id: ID!) { dequeuePullRequest(input: { id: $id }) { mergeQueueEntry { id } } }', { id });
+  }
+
   /** First lines of the newest commits on a branch. A failed read throws; an empty list is a real answer only with no throw. */
   async recentCommitSubjects(repo: string, branch: string, count = 100): Promise<string[]> {
     const raw = await this.json<{ commit: { message: string } }[]>(

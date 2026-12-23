@@ -25,12 +25,13 @@ import type { ClassifierSource, RunPython } from './classify.js';
 import { classify } from './classify.js';
 import type { QwenReviewer } from './qwen.js';
 import type { CodexGradeStore, GradeSummary } from './codex-grades.js';
-import { checkGate, decide, blockingRounds, MAX_ROUNDS, QUEUE_MAX_TRIES, type Decision, type Facts, QWEN_MAX_TRIES, type QwenVerdict } from './decide.js';
+import { checkGate, decide, blockingRounds, MAX_ROUNDS, QUEUE_MAX_TRIES, type Decision, type Facts, QWEN_MAX_TRIES, type QwenVerdict, WAITING_FOR_CLAUDE, queueBlock } from './decide.js';
 import type { DeskSettings } from './config.js';
 import type { GitHubApp } from './github.js';
 import type { DeskStore, Outgoing } from './store.js';
 import { reviewTypeLabel, reviewTypeOf } from './review-type.js';
 import type { ReviewLedger } from './review-ledger.js';
+import { HOSTED_MAX_DIFF_CHARS, hostedComment, type HostedReviewer } from './hosted.js';
 
 export interface Button {
   customId: string;
@@ -64,6 +65,8 @@ export interface DeskDeps {
   /** Codex's grades of Qwen's verdicts (PET-899). Absent turns grading off. Never read into a Qwen prompt. */
   grades?: CodexGradeStore;
   notifier: Notifier;
+  /** The hosted tier 1 review (CHG-0027). Absent turns it off. */
+  hosted?: HostedReviewer;
   /** The review ledger (CHG-0024). The record-only Qwen pass writes to it. */
   ledger?: ReviewLedger;
   log: DeskLog;
@@ -382,6 +385,7 @@ export class MergeDesk {
     const errors: string[] = [];
     try {
       await this.deliverPending(errors);
+      await this.followQueue(errors);
       for (const repo of this.deps.settings.repos) {
         let pulls;
         try {
@@ -459,6 +463,51 @@ export class MergeDesk {
     };
   }
 
+  /**
+   * Follows each head the desk put in a merge queue: records the merge, takes a blocked one out,
+   * and says once when the queue dropped one.
+   */
+  private async followQueue(errors: string[]): Promise<void> {
+    const { store, github, settings } = this.deps;
+    for (const { repo, n, memory } of [...store.entries()]) {
+      const sha = memory.mergeQueuedSha;
+      const q = memory.mergeQueued;
+      if (!sha || !q) continue;
+      const clear = () => store.update(repo, n, { mergeQueuedSha: undefined, mergeQueued: undefined });
+      try {
+        const pull = await github.getPull(repo, n);
+        if (pull.merged && pull.mergeCommitSha) {
+          clear();
+          store.update(repo, n, { mergedSha: pull.mergeCommitSha });
+          if (q.by === 'qwen' || q.by === 'ci') store.ledgerMerged({ repo, pr: n, sha, tier: q.tier, by: q.by, mergedSha: pull.mergeCommitSha });
+          this.state.merged++;
+          await this.report(repo, n, { comment: `Merge desk: the queue merged \`${short(sha)}\` as \`${short(pull.mergeCommitSha)}\`.` });
+          continue;
+        }
+        // Closed, pushed, or the queue setting is gone: the next decision starts fresh.
+        const off = !settings.queueRepos?.has(repo);
+        if (pull.state !== 'open' || pull.headSha !== sha || off) {
+          if (off && pull.state === 'open' && (await github.inMergeQueue(repo, n))) await github.dequeue(repo, n);
+          clear();
+          continue;
+        }
+        const block = queueBlock(await this.facts(repo, n));
+        const queued = await github.inMergeQueue(repo, n);
+        if (block) {
+          if (queued) await github.dequeue(repo, n);
+          clear();
+          await this.report(repo, n, { comment: `Merge desk: took \`${short(sha)}\` out of the merge queue: ${block}.` });
+        } else if (!queued && !q.dropped) {
+          // The head stays marked, so the desk does not add it again in a loop.
+          store.update(repo, n, { mergeQueued: { ...q, dropped: true } });
+          await this.report(repo, n, { comment: `Merge desk: the queue dropped \`${short(sha)}\` without merging it. Push again to retry.` });
+        }
+      } catch (err) {
+        errors.push(`merge queue ${repo}#${n}: ${String(err)}`);
+      }
+    }
+  }
+
   /** Reads one PR, decides, and acts. Returns the decision so a tap can explain itself. */
   async evaluate(repo: string, n: number): Promise<Decision> {
     const key = `${repo}#${n}`;
@@ -470,6 +519,7 @@ export class MergeDesk {
       const d = decide(f);
       await this.act(repo, f, d);
       this.shadowQwen(repo, n, f, d);
+      this.askHosted(repo, n, f, d);
       return d;
     } finally {
       this.busy.delete(key);
@@ -684,6 +734,72 @@ export class MergeDesk {
     this.inflight.add(run);
   }
 
+  /** One hosted review at a time, and at most `dailyMax` calls a UTC day since the last start. */
+  private hostedBusy = false;
+  private hostedDay = { day: '', calls: 0 };
+
+  /**
+   * CHG-0027: for a tier 1 head that waits for a Claude review, asks a hosted model and posts
+   * the line the desk reads. It merges nothing itself. The gateway's monthly cap bounds the spend.
+   */
+  private askHosted(repo: string, n: number, f: Facts, d: Decision): void {
+    const { settings, hosted, store, log } = this.deps;
+    const sha = f.pull.headSha;
+    const cfg = settings.hostedReview;
+    if (!cfg || !hosted || this.hostedBusy) return;
+    if (d.kind !== 'wait' || d.reason !== WAITING_FOR_CLAUDE || f.classification.tier !== 1) return;
+    const prior = f.memory.hosted?.sha === sha ? f.memory.hosted : undefined;
+    if (prior && (prior.done || prior.tries >= 2)) return;
+    // A block on any head of this PR is for a person or a thread to answer, never for this model to clear.
+    if (f.claude?.some((c) => c.verdict === 'changes-requested')) return;
+    const seen = f.memory.hostedSeen?.sha === sha ? Date.parse(f.memory.hostedSeen.at) : null;
+    if (seen === null) store.update(repo, n, { hostedSeen: { sha, at: new Date().toISOString() } });
+    if (Date.now() - (seen ?? Date.now()) < cfg.afterMs) return;
+    const day = new Date().toISOString().slice(0, 10);
+    if (this.hostedDay.day !== day) this.hostedDay = { day, calls: 0 };
+    if (this.hostedDay.calls >= cfg.dailyMax) return;
+    this.hostedBusy = true;
+    const tries = (prior?.tries ?? 0) + 1;
+    const run = (async () => {
+      store.update(repo, n, { hosted: { sha, tries } });
+      const diff = await this.deps.github.diffAt(repo, f.pull.baseRef, sha);
+      // A binary file reads as "Binary files differ", which is no review of it.
+      if (diff.length > HOSTED_MAX_DIFF_CHARS || /^(Binary files |GIT binary patch)/m.test(diff)) {
+        store.update(repo, n, { hosted: { sha, tries, done: true } });
+        log.info(`merge desk: ${repo}#${n} gets no hosted review: ${diff.length} characters, or it holds a binary file`);
+        return;
+      }
+      this.hostedDay.calls++;
+      const r = await hosted.review({ title: f.pull.title, diff });
+      log.info(`merge desk: hosted review of ${repo}#${n} at ${short(sha)} by ${hosted.provider}: ${r.verdict}, ${diff.length} characters, ${r.costUsd === null ? 'cost not reported' : `$${r.costUsd.toFixed(4)}`}`);
+      if (r.verdict === 'unreadable') return;
+      // A push, or another reviewer's line, while the model ran makes this answer the wrong one to post:
+      // the newest line wins, so ours must never land on top of a person's "Changes requested".
+      const now = await this.facts(repo, n);
+      const after = decide(now);
+      const blocked = (await this.deps.github.listReviews(repo, n)).some((x) => x.state === 'CHANGES_REQUESTED');
+      if (blocked || now.pull.headSha !== sha || after.kind !== 'wait' || after.reason !== WAITING_FOR_CLAUDE) return;
+      await this.deps.github.comment(repo, n, hostedComment(sha, hosted.provider, { ...r, verdict: r.verdict }));
+      store.update(repo, n, { hosted: { sha, tries, done: true } });
+      await this.deps.ledger?.record({
+        repo,
+        pr: n,
+        sha,
+        by: 'claude',
+        type: reviewTypeOf(1, 'claude').type,
+        state: 'done',
+        verdict: r.verdict === 'clean' ? 'no-blocking' : 'changes-requested',
+        requestedBy: 'desk-hosted',
+      });
+    })()
+      .catch((err) => log.warn(`merge desk: the hosted review of ${repo}#${n} failed: ${String(err).slice(0, 200)}`))
+      .finally(() => {
+        this.hostedBusy = false;
+        this.inflight.delete(run);
+      });
+    this.inflight.add(run);
+  }
+
   /** Writes one Qwen verdict to the review ledger. False when the ledger is off or the write failed. */
   private async journalQwen(repo: string, n: number, sha: string, tier: number, verdict: QwenVerdict, requestedBy: string): Promise<boolean> {
     return (
@@ -799,6 +915,18 @@ export class MergeDesk {
       await github.approve(repo, n, sha, `Merge desk: ${evidence}.`);
     } catch (err) {
       return fail(`the approval was refused: ${String(err)}`);
+    }
+    if (this.deps.settings.queueRepos?.has(repo)) {
+      try {
+        await github.enqueue(repo, n, sha);
+      } catch (err) {
+        // A timed-out request may still have added it.
+        if (!(await github.inMergeQueue(repo, n).catch(() => false))) return fail(String(err));
+      }
+      // The queue merges later, on its own checks. The desk records the add, not a merge.
+      store.update(repo, n, { mergeQueuedSha: sha, mergeQueued: { tier: f.classification.tier, by } });
+      await this.report(repo, n, { comment: `Merge desk: added \`${short(sha)}\` to the merge queue (${how}; ${evidence}).` });
+      return { ok: true, message: `Added ${short(sha)} to the merge queue.` };
     }
     let result: Awaited<ReturnType<GitHubApp['merge']>>;
     try {
