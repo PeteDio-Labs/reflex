@@ -850,8 +850,19 @@ jobs:
               if field != "grants":
                   print(f"::add-mask::{value}")
               extra["barrier_" + field] = value
+          # Optional logins that seed-barrier.sh add-reads copies in. Absent leaves that service out.
+          found = 3
+          for field in ("pve_url", "pve_token_id", "pve_token_secret", "pve_ca_pem", "search_token", "plane_token", "journal_token"):
+              value = data.get(field, "")
+              if not value:
+                  print(f"barrier_{field}: absent")
+                  continue
+              if field.endswith(("_token", "_secret")):
+                  print(f"::add-mask::{value}")
+              extra["barrier_" + field] = value
+              found += 1
           json.dump(extra, open(os.environ["OUT"], "w"))
-          print(f"staged {len(extra)} extra vars, 3 of them from Vault")
+          print(f"staged {len(extra)} extra vars, {found} of them from Vault")
           PY
         env:
           OUT: ${{ runner.temp }}/extra.json
