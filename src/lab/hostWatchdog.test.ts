@@ -13,7 +13,7 @@ describe('evaluateHosts', () => {
   it('leaves a fresh host alone', () => {
     const r = evaluateHosts({ hosts: one(hb(119)), now: T0, state: {}, answers: {} });
     expect(r.actions).toEqual([]);
-    expect(r.summary).toEqual({ examined: 1, silent: 0, pinged: 0, noHeartbeat: 0 });
+    expect(r.summary).toEqual({ examined: 1, silent: 0, pinged: 0, noHeartbeat: 0, future: 0 });
   });
 
   it('pings once at 2h01 and records the outage', () => {
@@ -64,13 +64,14 @@ describe('evaluateHosts', () => {
   it('does not trust a heartbeat stamped in the future', () => {
     const r = evaluateHosts({ hosts: one(at(60)), now: T0, state: {}, answers: {} });
     expect(r.actions).toEqual([]);
-    expect(r.summary.noHeartbeat).toBe(1);
+    expect(r.summary.future).toBe(1);
+    expect(r.summary.noHeartbeat).toBe(0);
   });
 
   it('counts a missing heartbeat and does not ping', () => {
     const r = evaluateHosts({ hosts: one(null), now: T0, state: {}, answers: {} });
     expect(r.actions).toEqual([]);
-    expect(r.summary).toEqual({ examined: 1, silent: 0, pinged: 0, noHeartbeat: 1 });
+    expect(r.summary).toEqual({ examined: 1, silent: 0, pinged: 0, noHeartbeat: 1, future: 0 });
   });
 });
 
@@ -112,7 +113,7 @@ describe('runHostWatchdog', () => {
   it('pings a silent host over the hub with a snooze button and reports the counts', async () => {
     const h = harness({ bella: `bella ${hb(130).toISOString()} tick ok`, otto: `otto ${hb(5).toISOString()} tick ok` });
     const o = await runHostWatchdog(cfg, h.deps);
-    expect(o.line).toBe('examined 3 hosts, 1 silent, 1 pinged, 1 no-heartbeat');
+    expect(o.line).toBe('examined 3 hosts, 1 silent, 1 pinged, 1 no-heartbeat, 0 future-dated');
     expect(h.reads).toHaveLength(3);
     expect(h.posts).toHaveLength(1);
     expect(h.posts[0]!.auth).toBe('Bearer notifytok');
@@ -142,7 +143,7 @@ describe('runHostWatchdog', () => {
   it('treats a missing note and an unparsable time as no heartbeat, never a ping', async () => {
     const h = harness({ bella: 'garbage', otto: 404 });
     const o = await runHostWatchdog(cfg, h.deps);
-    expect(o.line).toBe('examined 3 hosts, 0 silent, 0 pinged, 3 no-heartbeat');
+    expect(o.line).toBe('examined 3 hosts, 0 silent, 0 pinged, 3 no-heartbeat, 0 future-dated');
     expect(h.posts).toHaveLength(0);
   });
 

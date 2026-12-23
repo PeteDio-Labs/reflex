@@ -47,6 +47,8 @@ export interface WatchdogSummary {
   silent: number;
   pinged: number;
   noHeartbeat: number;
+  /** Heartbeats stamped more than five minutes ahead of the clock. They are never trusted and the run fails on them. */
+  future: number;
 }
 
 export const snoozeId = (host: string): string => `snooze-${host}`;
@@ -61,7 +63,7 @@ export function evaluateHosts(input: {
 }): { actions: PingAction[]; nextState: WatchdogState; summary: WatchdogSummary } {
   const next: WatchdogState = { ...input.state };
   const actions: PingAction[] = [];
-  const summary: WatchdogSummary = { examined: input.hosts.length, silent: 0, pinged: 0, noHeartbeat: 0 };
+  const summary: WatchdogSummary = { examined: input.hosts.length, silent: 0, pinged: 0, noHeartbeat: 0, future: 0 };
   const nowMs = input.now.getTime();
 
   for (const { host, heartbeat } of input.hosts) {
@@ -71,7 +73,7 @@ export function evaluateHosts(input: {
     }
     // A stamp more than five minutes ahead of the clock is not a heartbeat: counted, never trusted.
     if (heartbeat.getTime() - nowMs > 300_000) {
-      summary.noHeartbeat++;
+      summary.future++;
       continue;
     }
     const hbIso = heartbeat.toISOString();
@@ -260,7 +262,8 @@ export async function runHostWatchdog(cfg: WatchdogConfig, deps: WatchdogDeps): 
     }
   }
   save(cfg.statePath, nextState);
-  const line = `examined ${summary.examined} hosts, ${summary.silent} silent, ${pinged} pinged, ${summary.noHeartbeat} no-heartbeat`;
+  const line = `examined ${summary.examined} hosts, ${summary.silent} silent, ${pinged} pinged, ${summary.noHeartbeat} no-heartbeat, ${summary.future} future-dated`;
+  if (!failure && summary.future > 0) failure = new Error(`${summary.future} heartbeat(s) are stamped in the future, so those hosts cannot be judged silent; check their clocks`);
   if (failure) throw new Error(`${line}; ${failure.message}`);
   return { ...summary, pinged, line };
 }
