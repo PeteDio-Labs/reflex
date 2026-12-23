@@ -63,6 +63,17 @@ describe('missing intent ends in a search card', () => {
     expect(seen).toEqual([{ action: 'download', title: 'Andor', season: 2 }]);
     expect(out.result.answer).toContain('Tap Confirm');
   });
+  it('searches for the title the doctor diagnosed, without the year the user never typed', async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const tools = new Map([
+      ['ask_doctor', tool('ask_doctor', async () => ({ source: 'doctor', data: { findings: [...healthy, f('trace_request', 'attention')] } }))],
+      ['request_action', { ...tool('request_action', async () => ({ source: 'library', data: { proposal: card } })), run: async (a: Record<string, unknown>) => { seen.push(a); return { source: 'library', data: { proposal: card } }; } } as LabTool],
+    ]);
+    const dated = text(JSON.stringify({ intent: 'missing', title: 'Andor 2022', steps: [] }));
+    await runMachine('why is Andor missing', tools, scripted([dated, text('No file.')]), 'qwen', new AbortController().signal);
+    expect(seen).toEqual([{ action: 'download', title: 'Andor' }]);
+  });
+
   it('adds no card and never calls request_action when an indexer is down', async () => {
     const seen: Array<Record<string, unknown>> = [];
     const out = await run([...healthy.slice(0, 3), f('check_indexers', 'attention'), healthy[4]!, f('trace_request', 'attention')], async () => ({ source: 'library', data: { proposal: card } }), seen);
