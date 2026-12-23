@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { inputJsonSchema } from 'petedio-mcp-kit';
-import { askQwenTool, MAX_BENCH_PROMPT_CHARS, MAX_IN_FLIGHT, MAX_PROMPT_CHARS, RATE_MAX } from './askQwen.js';
+import { askQwenTool, MAX_BENCH_PROMPT_CHARS, MAX_IN_FLIGHT, MAX_PROMPT_CHARS, RATE_MAX, BOOST_RATE_MAX, BOOST_UNTIL, BOOST_LANE } from './askQwen.js';
 
 const gw = { url: 'http://127.0.0.1:3100', token: 'tok' };
 const ok = (text = 'hi') => async () => new Response(JSON.stringify({ text }), { status: 200 });
@@ -8,7 +8,7 @@ const ok = (text = 'hi') => async () => new Response(JSON.stringify({ text }), {
 describe('ask_qwen', () => {
   it('asks the gateway as ollama with the caller and bearer, and returns the text', async () => {
     let seen: { url: string; init?: RequestInit } | undefined;
-    const t = askQwenTool(gw, { fetch: (async (url: string, init?: RequestInit) => ((seen = { url, init }), new Response(JSON.stringify({ text: ' draft ' })))) as unknown as typeof fetch });
+    const t = askQwenTool(gw, { now: () => BOOST_UNTIL, fetch: (async (url: string, init?: RequestInit) => ((seen = { url, init }), new Response(JSON.stringify({ text: ' draft ' })))) as unknown as typeof fetch });
     const out = await t.run({ prompt: 'p', system: 's' });
     expect(seen!.url).toBe('http://127.0.0.1:3100/v1/ask');
     expect((seen!.init!.headers as Record<string, string>).authorization).toBe('Bearer tok');
@@ -45,12 +45,29 @@ describe('ask_qwen', () => {
   });
 
   it('stops at the hourly limit, says when to retry, and frees up after the window', async () => {
-    let clock = 1_000_000;
+    let clock = BOOST_UNTIL + 1;
     const t = askQwenTool(gw, { now: () => clock, fetch: ok() as unknown as typeof fetch });
     for (let i = 0; i < RATE_MAX; i++) await t.run({ prompt: 'p' });
     await expect(t.run({ prompt: 'p' })).rejects.toThrow('limit of 60 calls an hour; try again in about 60 minutes');
     clock += 60 * 60 * 1000 + 1;
     await expect(t.run({ prompt: 'p' })).resolves.toBeDefined();
+  });
+
+  it('raises the limit and keeps unnamed calls off the laptop until the boost ends', async () => {
+    let clock = BOOST_UNTIL - 30 * 60 * 1000;
+    const lanes: unknown[] = [];
+    const t = askQwenTool(gw, { now: () => clock, fetch: (async (_u: string, init?: RequestInit) => (lanes.push(JSON.parse(String(init!.body)).lane), new Response(JSON.stringify({ text: 'a' })))) as unknown as typeof fetch });
+    for (let i = 0; i < BOOST_RATE_MAX - 1; i++) await t.run({ prompt: 'p' });
+    await t.run({ prompt: 'p', lane: 'laptop' });
+    await expect(t.run({ prompt: 'p' })).rejects.toThrow('limit of 300 calls an hour');
+    expect(lanes[0]).toBe(BOOST_LANE);
+    expect(lanes.at(-1)).toBe('laptop');
+    // After the boost the old limit is back at once, and the lane is left to the gateway.
+    clock = BOOST_UNTIL;
+    await expect(t.run({ prompt: 'p' })).rejects.toThrow('limit of 60 calls an hour; try again in about 30 minutes');
+    clock += 31 * 60 * 1000;
+    await t.run({ prompt: 'p' });
+    expect(lanes.at(-1)).toBeUndefined();
   });
 
   it('allows MAX_IN_FLIGHT calls at a time', async () => {
