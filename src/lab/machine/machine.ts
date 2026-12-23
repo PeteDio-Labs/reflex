@@ -18,6 +18,7 @@ import type { Proposal } from '../tools/propose.js';
 import { currentRequestId } from '../../utils/requestId.js';
 import { classifyError, type StepRecord } from './check.js';
 import { READ_INTENTS, isReadIntent } from './intents.js';
+import { unsupportedNumbers } from './skills.js';
 import { explainPlanFailure, parsePlan, PLAN_JSON_SCHEMA, validatePlan, type Plan } from './plan.js';
 import { proposalFrom, searchIsNextStep } from './missingFix.js';
 
@@ -257,8 +258,11 @@ async function runMachineInner(
       const lower = said.toLowerCase();
       // A plain word like "choose" is fine inside a longer word; a tool name or the card verb as a word is not.
       const names = BANNED_PHRASE.test(said) || banned.some((b) => new RegExp(`\\b${b.toLowerCase()}\\b`).test(lower));
-      answer = !said || names ? template() : said;
+      // FACT CHECK, as in the gathered skills: a number the model was not shown is one it made up.
+      const invented = unsupportedNumbers(said, `${JSON.stringify(history)} ${payload} ${records.map((r) => `${r.source ?? ''} ${r.data ?? ''}`).join(' ')}`);
+      answer = !said || names || invented.length ? template() : said;
       if (names) notes.push('report named a tool; used the template');
+      else if (invented.length) notes.push(`report wrote ${invented.length} number(s) the reads do not hold; used the template`);
     }
     // PROPOSE: only for "why is X missing", only when the doctor found the stack healthy and the title missing.
     // The card comes from request_action, so its dry run and library match apply. Nothing runs until a tap.
