@@ -31,9 +31,13 @@ describe('ask_qwen', () => {
     let body: Record<string, unknown> = {};
     const t = askQwenTool(gw, { fetch: (async (_u: string, init?: RequestInit) => ((body = JSON.parse(String(init!.body))), new Response(JSON.stringify({ text: '{}' })))) as unknown as typeof fetch });
     const schema = { type: 'object', properties: { ok: { type: 'boolean' } } };
-    await t.run({ prompt: 'p', job: 'cortex/fast', jsonSchema: schema });
+    await t.run({ prompt: 'p', job: 'cortex/fast', jsonSchema: JSON.stringify(schema) });
     expect(body).toMatchObject({ job: 'cortex/fast', jsonSchema: schema });
     expect(t.input.safeParse({ prompt: 'p', job: 'cortex/code' }).success).toBe(false);
+    await expect(t.run({ prompt: 'p', jsonSchema: '[1]' })).rejects.toThrow('JSON object');
+    expect((inputJsonSchema(t.input) as { properties: Record<string, { type: string }> }).properties.jsonSchema!.type).toBe('string');
+    await t.run({ prompt: 'x'.repeat(7_000), job: 'cortex/fast' });
+    expect(body.numCtx).toBe(8192);
   });
 
   it('has an input the MCP kit can turn into a JSON Schema (a refine here crashed lab-agent at startup)', () => {
