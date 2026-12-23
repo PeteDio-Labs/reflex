@@ -314,7 +314,12 @@ async function handleHubButton(interaction: ButtonInteraction): Promise<void> {
     await interaction.reply({ content: 'Already answered.', flags: MessageFlags.Ephemeral });
     return;
   }
-  recordAlert('answer', button.alertId, ['hub'], button.actionId, { action: button.actionId });
+  // A tap that did not reach the log is refused, so the DM never shows an answer that get_alert cannot read.
+  if (!recordAlert('answer', button.alertId, ['hub'], button.actionId, { action: button.actionId })) {
+    askTotal.inc({ surface: 'hub', status: 'failure' });
+    await interaction.reply({ content: 'I could not record that tap. Try it again.', flags: MessageFlags.Ephemeral });
+    return;
+  }
   askTotal.inc({ surface: 'hub', status: 'success' });
   const label = (interaction.component as { label?: string | null } | undefined)?.label ?? button.actionId;
   try {

@@ -61,6 +61,12 @@ describe('evaluateHosts', () => {
     expect(again.actions).toHaveLength(1);
   });
 
+  it('does not trust a heartbeat stamped in the future', () => {
+    const r = evaluateHosts({ hosts: one(at(60)), now: T0, state: {}, answers: {} });
+    expect(r.actions).toEqual([]);
+    expect(r.summary.noHeartbeat).toBe(1);
+  });
+
   it('counts a missing heartbeat and does not ping', () => {
     const r = evaluateHosts({ hosts: one(null), now: T0, state: {}, answers: {} });
     expect(r.actions).toEqual([]);
@@ -148,6 +154,12 @@ describe('runHostWatchdog', () => {
 
   it('throws when the hub refuses, and leaves no record so the next run retries', async () => {
     const h = harness({ bella: `bella ${hb(130).toISOString()} tick ok` }, () => new Response('{}', { status: 401 }));
+    await expect(runHostWatchdog(cfg, h.deps)).rejects.toThrow('not confirmed');
+    expect(h.getState()).toEqual({});
+  });
+
+  it('throws when the hub drops the post as a repeat, so no ping is claimed', async () => {
+    const h = harness({ bella: `bella ${hb(130).toISOString()} tick ok` }, () => new Response(JSON.stringify({ id: 'AL-AAAAA', outcome: 'repeat' }), { status: 200 }));
     await expect(runHostWatchdog(cfg, h.deps)).rejects.toThrow('not confirmed');
     expect(h.getState()).toEqual({});
   });

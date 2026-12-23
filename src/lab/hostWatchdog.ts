@@ -69,6 +69,11 @@ export function evaluateHosts(input: {
       summary.noHeartbeat++;
       continue;
     }
+    // A stamp more than five minutes ahead of the clock is not a heartbeat: counted, never trusted.
+    if (heartbeat.getTime() - nowMs > 300_000) {
+      summary.noHeartbeat++;
+      continue;
+    }
     const hbIso = heartbeat.toISOString();
     let rec = next[host];
     // A heartbeat newer than the one alerted for ends the outage, the snooze included.
@@ -242,6 +247,7 @@ export async function runHostWatchdog(cfg: WatchdogConfig, deps: WatchdogDeps): 
         'hub',
       );
       const body = (await res.json().catch(() => ({}))) as { id?: string; outcome?: string };
+      if (res.ok && body.id && body.outcome !== 'posted') throw new LabToolError(`the hub answered ${body.outcome ?? 'with no outcome'} (${body.id}), so no DM reached Pedro and the ${a.host} ping is not confirmed`);
       if (!res.ok || !body.id) throw new LabToolError(`the hub answered HTTP ${res.status}${body.id ? '' : ' with no reference ID'}, so the ${a.host} ping is not confirmed`);
       nextState[a.host] = { ...nextState[a.host]!, alertId: body.id };
       log('host watchdog: pinged', { host: a.host, id: body.id, outcome: body.outcome, repeat: a.repeat });

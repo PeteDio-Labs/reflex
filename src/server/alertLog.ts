@@ -80,7 +80,7 @@ export function standaloneAlertId(monitor: string): string {
 }
 
 /** Append one event under an ID that alertShortId made. Never throws, and never blocks the alert. */
-export function recordAlert(kind: AlertEvent['kind'], id: string, monitors: string[], detail: string, extra: Pick<AlertEvent, 'severity' | 'outcome' | 'via' | 'hint' | 'hintBy' | 'changes' | 'action'> = {}): void {
+export function recordAlert(kind: AlertEvent['kind'], id: string, monitors: string[], detail: string, extra: Pick<AlertEvent, 'severity' | 'outcome' | 'via' | 'hint' | 'hintBy' | 'changes' | 'action'> = {}): boolean {
   try {
     const names = monitors.slice(0, 40);
     const rid = currentRequestId();
@@ -97,7 +97,7 @@ export function recordAlert(kind: AlertEvent['kind'], id: string, monitors: stri
     // The probe detail stays out of it.
     logger.info(`[alert] id=${id} kind=${kind} monitors=${names.join(',')}${extra.outcome ? ` outcome=${extra.outcome}` : ''}`);
     const path = alertLogPath();
-    if (!path) return;
+    if (!path) return false;
     const dir = dirname(path);
     if (!madeDirs.has(dir)) {
       mkdirSync(dir, { recursive: true, mode: 0o750 });
@@ -117,8 +117,10 @@ export function recordAlert(kind: AlertEvent['kind'], id: string, monitors: stri
       }
     }
     appendFileSync(path, `${JSON.stringify(event)}\n`, { encoding: 'utf8', mode: 0o640 });
+    return true;
   } catch (err) {
     logger.warn(`[alertLog] cannot record ${id}: ${err instanceof Error ? err.message : String(err)}`);
+    return false;
   }
 }
 
