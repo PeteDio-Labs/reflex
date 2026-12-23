@@ -33,7 +33,9 @@ const SYSTEM =
   'what happened, what is open, what changed since the last digest. Use only what the entries say. ' +
   'Never invent a fact, and never repeat a credential. Under 400 words.';
 
-const MAX_PROMPT_CHARS = 18_000;
+// Thalamus refuses a prompt over 20,000 characters with a 400, so a batch and the digest it carries share that.
+const MAX_PROMPT_CHARS = 14_000;
+const MAX_CARRIED_CHARS = 5_000;
 const MAX_LINE_CHARS = 600;
 const MAX_BATCHES = 20;
 // The service answers with the NEWEST entries up to this limit, oldest first.
@@ -138,7 +140,7 @@ export async function runHippocampusTidy(
   const covered = batches.reduce((n, b) => n + b.length, 0);
   let text = '';
   for (const batch of batches) {
-    const soFar = text ? `Digest of the earlier entries, to update and keep under 400 words:\n${text}\n\n` : '';
+    const soFar = text ? `Digest of the earlier entries, to update and keep under 400 words:\n${text.slice(0, MAX_CARRIED_CHARS)}\n\n` : '';
     text = (await gatewayAsk(gateway, { caller: 'hippocampus-tidy', provider: 'ollama', system: SYSTEM, prompt: `${soFar}Journal entries:\n${batch.join('\n')}`, priority: 5, maxTokens: 1024 }, opts.timeoutMs ?? 120_000, f)).trim();
     if (!text) throw new Error('the gateway answered with no text, so no digest was written');
   }
