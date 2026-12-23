@@ -112,6 +112,10 @@ const EnvSchema = z.object({
   LAB_SKILL_BRIEF: z.enum(['off', 'on']).default('off'),
   // Guests whose stop is their normal state, as a comma list of VMIDs, such as the staging box. The brief leaves them out.
   LAB_BRIEF_IGNORE_VMIDS: z.string().regex(/^(\d{3,9}(,\d{3,9})*)?$/, 'must be a comma list of VMIDs').default(''),
+  // The render queue's LAN door (renderQueue.ts, PET-1174). Unset keeps the queue off. It answers LAB_RENDER_PEER alone, which is Pete-AI.
+  LAB_RENDER_HOST: z.ipv4().optional(),
+  LAB_RENDER_PORT: z.coerce.number().int().min(1024).max(65535).default(3020),
+  LAB_RENDER_PEER: z.ipv4().default('192.168.50.182'),
   LAB_METRICS_HOST: z.ipv4().optional(),
   LAB_METRICS_PORT: z.coerce.number().int().min(1024).max(65535).default(3019),
   LAB_METRICS_PEER: z.ipv4().default('192.168.50.240'),
@@ -176,6 +180,8 @@ export interface LabConfig {
   skillAlert: 'off' | 'on';
   /** LAB_SKILL_SCENE: off or on. */
   skillScene: 'off' | 'on';
+  /** null while the render queue is off. */
+  render: { host: string; port: number; peer: string } | null;
   /** LAB_SKILL_BRIEF and LAB_BRIEF_IGNORE_VMIDS. */
   skillBrief: { mode: 'off' | 'on'; ignoreVmids: number[] };
   /** null while LAB_METRICS_HOST is unset: /metrics then answers on loopback only. */
@@ -235,6 +241,10 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
     if (mcp && e.LAB_METRICS_PORT === e.LAB_MCP_PORT) throw new Error('lab-agent settings are invalid: LAB_METRICS_PORT must differ from LAB_MCP_PORT');
   }
   if (e.LAB_SKILL_SCENE === 'on' && !e.LAB_LOKI_URL) throw new Error('lab-agent settings are invalid: LAB_SKILL_SCENE is on, so LAB_LOKI_URL must be set');
+  if (e.LAB_RENDER_HOST) {
+    const taken = [e.LAB_PORT, ...(mcp ? [e.LAB_MCP_PORT] : []), ...(e.LAB_METRICS_HOST ? [e.LAB_METRICS_PORT] : [])];
+    if (taken.includes(e.LAB_RENDER_PORT)) throw new Error('lab-agent settings are invalid: LAB_RENDER_PORT must differ from the other lab-agent ports');
+  }
   let privateKeyPem: string;
   try {
     privateKeyPem = readFile(e.LAB_GITHUB_APP_KEY_FILE);
@@ -284,6 +294,7 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
     machine: e.LAB_MACHINE,
     skillAlert: e.LAB_SKILL_ALERT,
     skillScene: e.LAB_SKILL_SCENE,
+    render: e.LAB_RENDER_HOST ? { host: e.LAB_RENDER_HOST, port: e.LAB_RENDER_PORT, peer: e.LAB_RENDER_PEER } : null,
     skillBrief: { mode: e.LAB_SKILL_BRIEF, ignoreVmids: e.LAB_BRIEF_IGNORE_VMIDS ? e.LAB_BRIEF_IGNORE_VMIDS.split(',').map(Number) : [] },
     metrics: e.LAB_METRICS_HOST ? { host: e.LAB_METRICS_HOST, port: e.LAB_METRICS_PORT, peer: e.LAB_METRICS_PEER } : null,
     tracerr: e.LAB_MTRACE_TOKEN ? { baseUrl: e.LAB_MTRACE_URL.replace(/\/$/, ''), token: e.LAB_MTRACE_TOKEN } : null,

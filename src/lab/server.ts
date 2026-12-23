@@ -3,7 +3,7 @@
  *
  *   POST /v1/ask   {"question": "..."} with the ask bearer. Reflex's /lab command is the
  *                  one caller. Answers {answer, turns, toolCalls, incomplete, usage}.
- *   POST /v1/skill/scene  {"spec": {...}, "sinceDays": 3} with the ask bearer (PET-1137). Adds the
+ *   POST /v1/skill/scene  {"spec": {...}, "sinceDays": 3, "render": false} with the ask bearer (PET-1137). Adds the
  *                  lab's recent changes to a public 3D scene spec. 404 unless LAB_SKILL_SCENE is on.
  *   GET  /health   one flag per dependency: model, proxmox, vault clone, kuma. HTTP 503
  *                  unless every flag is up, so the deploy's assertion can fail on it.
@@ -28,6 +28,7 @@ import { alertSkill } from './machine/alertSkill.js';
 import { runSkill } from './machine/skills.js';
 import { assembleScene, sceneSkill } from './machine/sceneSkill.js';
 import { PublicSpec } from './machine/sceneSpec.js';
+import type { RenderQueue } from './renderQueue.js';
 import { PROPOSE_TOOL } from './tools/propose.js';
 import { currentRequestId } from '../utils/requestId.js';
 import { ask, ASK_DEADLINE_MS, MEDIA_SYSTEM_PROMPT, type AskResult, type CallModel } from './agent.js';
@@ -58,6 +59,8 @@ export interface LabServerDeps {
   skillScene?: 'off' | 'on';
   /** The one read the scene skill makes: what_changed, which needs Loki. */
   sceneTools?: Map<string, LabTool>;
+  /** The render queue (PET-1174). Absent means off, and a scene asked with render answers 409. */
+  renderQueue?: RenderQueue;
   /** Tests shorten it; production uses ALERT_SKILL_DEADLINE_MS. */
   skillDeadlineMs?: number;
   /** LAB_MACHINE. Absent means off. */
@@ -92,7 +95,7 @@ const AlertBody = z.object({ monitor: z.string().trim().min(1).max(200), detail:
 /** One feed read and one model call over at most 30 changes. */
 export const SCENE_SKILL_DEADLINE_MS = 60_000;
 const SceneBody = z
-  .object({ spec: PublicSpec.refine((s) => s.events.length === 0 && s.nodes.length > 0, 'the base spec needs nodes and no events'), sinceDays: z.number().int().min(1).max(7).default(3) })
+  .object({ spec: PublicSpec.refine((s) => s.events.length === 0 && s.nodes.length > 0, 'the base spec needs nodes and no events'), sinceDays: z.number().int().min(1).max(7).default(3), render: z.boolean().default(false) })
   .strict();
 const AskBody = z.object({ question: z.string().trim().min(3).max(500) }).strict();
 const MediaBody = z
@@ -281,11 +284,14 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
       try {
         const parsed = SceneBody.safeParse(await req.json());
         // No detail from the parser: it would echo the caller's text.
-        if (!parsed.success) return json({ error: 'body must be {"spec": <a public scene spec with nodes and no events>, "sinceDays": <1 to 7, default 3>}' }, 400);
+        if (!parsed.success) return json({ error: 'body must be {"spec": <a public scene spec with nodes and no events>, "sinceDays": <1 to 7, default 3>, "render": <default false>}' }, 400);
         input = parsed.data;
       } catch {
         return json({ error: 'body is not JSON' }, 400);
       }
+      // Both are known before any read, so a render that cannot be queued costs no model call.
+      if (input.render && !deps.renderQueue) return json({ error: 'the render queue is off' }, 409);
+      if (input.render && deps.renderQueue!.full) return json({ error: 'the render queue is full' }, 429);
       if (sceneBusy) return json({ error: 'a scene is already being built' }, 429);
       sceneBusy = true;
       const started = Date.now();
@@ -298,8 +304,10 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
           log('skill scene failed', { level: 'error', ...fields });
           return json({ error: 'the change feed was not read, so no scene was built', evidence: r.evidence }, 502);
         }
-        log('skill scene answered', { ...fields, events: scene.spec.events.length, placed: scene.placed, read: scene.read, skipped: scene.skipped, cut: scene.cut });
-        return json({ spec: scene.spec, by: r.by, placed: scene.placed, read: scene.read, skipped: scene.skipped, cut: scene.cut, evidence: r.evidence, examined: r.toolCalls.length, notes: r.notes });
+        // Null when the queue filled during the read. The spec still comes back.
+        const job = input.render ? deps.renderQueue!.add(scene.spec) : undefined;
+        log('skill scene answered', { ...fields, job, events: scene.spec.events.length, placed: scene.placed, read: scene.read, skipped: scene.skipped, cut: scene.cut });
+        return json({ spec: scene.spec, ...(job !== undefined ? { job } : {}), by: r.by, placed: scene.placed, read: scene.read, skipped: scene.skipped, cut: scene.cut, evidence: r.evidence, examined: r.toolCalls.length, notes: r.notes });
       } catch (err) {
         const message = err instanceof ModelError ? err.message : `internal error (${(err as Error)?.name ?? 'unknown'})`;
         log('skill scene failed', { level: 'error', ms: Date.now() - started, error: message });

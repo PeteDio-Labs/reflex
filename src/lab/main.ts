@@ -30,6 +30,8 @@ import { bazarrFindTool, bazarrStatusTool, searchMissing } from './tools/bazarr.
 import { queryMetricsTool } from './tools/metrics.js';
 import { countLogsTool, queryLogsTool, traceRequestTool } from './tools/loki.js';
 import { whatChangedTool } from './tools/changes.js';
+import { createRenderHandler, RenderQueue } from './renderQueue.js';
+import { renderSceneTool } from './tools/renderScene.js';
 import { alertTool, listPostsTool } from './tools/alerts.js';
 import { notifyPedroTool } from './tools/notifyPedro.js';
 import { runHippocampusTidy } from './hippocampusTidy.js';
@@ -325,7 +327,10 @@ async function backupsReport(): Promise<unknown> {
 const metrics = createLabMetrics(cfg.mediaToolkits.length === ALL_TOOLKITS.length ? 'all' : cfg.mediaToolkits.join('+'));
 metrics.setToolsOffered(mediaTools?.size ?? 0);
 
+const renderQueue = cfg.render ? new RenderQueue() : undefined;
+
 const handler = createLabHandler({
+  renderQueue,
   askToken: cfg.askToken,
   tools,
   callModel,
@@ -363,6 +368,15 @@ if (cfg.metrics) {
   log('lab metrics listening', { address: `${cfg.metrics.host}:${metricsServer.port}`, peer: cfg.metrics.peer });
 } else {
   log('lab metrics door off: LAB_METRICS_HOST is not set');
+}
+
+// The render door (PET-1174): the worker on Pete-AI pulls queued scene specs from it.
+if (cfg.render && renderQueue) {
+  const renderHandler = createRenderHandler({ queue: renderQueue, allowedPeer: cfg.render.peer, log });
+  const renderServer = Bun.serve({ hostname: cfg.render.host, port: cfg.render.port, maxRequestBodySize: 1024, fetch: (req, srv) => renderHandler(req, srv.requestIP(req)?.address) });
+  log('lab render door listening', { address: `${cfg.render.host}:${renderServer.port}`, peer: cfg.render.peer });
+} else {
+  log('lab render door off: LAB_RENDER_HOST is not set');
 }
 
 // The MCP door (PET-667): on the LAN address, for the tunnel host only, behind Access.
@@ -409,6 +423,7 @@ if (cfg.mcp) {
   }
   // Pedro 2026-12-21: a session can ping him through the hub. Same bearer the drift check holds; it opens /v1/notify and /v1/post only.
   mcpTools.set('notify_pedro', notifyPedroTool(cfg.drift.notifyUrl, cfg.drift.notifyToken));
+  if (renderQueue) mcpTools.set('render_scene', renderSceneTool(renderQueue));
   const mcpHandler = createMcpHandler({ tools: mcpTools, allowedPeer: mcpCfg.peer, verify: (jwt) => access.verify(jwt), log });
   const mcpServer = Bun.serve({
     hostname: mcpCfg.host,
