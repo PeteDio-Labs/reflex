@@ -53,6 +53,16 @@ export function notifyPedroTool(notifyUrl: string, token: string, fetchImpl: typ
       .max(200)
       .optional()
       .describe('Same key, same problem: a repeat inside six hours is recorded and not sent again. Leave it out and the tool keys on the message text.'),
+    actions: z
+      .array(
+        z.object({
+          id: z.string().regex(/^[a-z0-9-]{1,24}$/).describe('Lowercase letters, digits and hyphens, up to 24 characters'),
+          label: z.string().min(1).max(30).describe('The button text, up to 30 characters'),
+        }),
+      )
+      .max(4)
+      .optional()
+      .describe('Up to four quick-action buttons for Pedro to tap. Read his tap with get_alert on the returned ID.'),
   });
   return {
     name: 'notify_pedro',
@@ -60,14 +70,17 @@ export function notifyPedroTool(notifyUrl: string, token: string, fetchImpl: typ
     description:
       'Send Pedro one Discord DM through the Reflex hub, with a reference ID (AL-XXXXX) that get_alert reads back. ' +
       'It pings a person: use it only when something needs him (a decision, a tap, a failure he must act on), never for status. ' +
-      'Name the one thing he does in `pedro_does`; a status line, or a step that belongs to Otto, Bella or a thread, is refused. A repeat of the same message, or of the same `key`, inside six hours is recorded and not sent again. Never put a secret in the message.',
+      'Name the one thing he does in `pedro_does`; a status line, or a step that belongs to Otto, Bella or a thread, is refused. A repeat of the same message, or of the same `key`, inside six hours is recorded and not sent again. Never put a secret in the message. ' +
+      'Pass `actions` (up to four { id, label } buttons) to ask Pedro a question; to read which one he tapped, call get_alert with the returned ID: it shows the answer or `no answer yet`.',
     input,
-    async run({ message: raw, pedro_does, key }: z.infer<typeof input>) {
+    async run({ message: raw, pedro_does, key, actions: rawActions }: z.infer<typeof input>) {
       if (NOTHING.test(pedro_does)) throw new LabToolError('notify_pedro is for something Pedro does. Post a status line in the thread, or a host step on the journal bus, instead');
       // Anything that looks like a secret is masked before it reaches Discord and the alert log.
       const text = redact(raw).text;
       const action = redact(pedro_does).text;
       const message = `${text}\n-# You: ${action}`;
+      const actions = rawActions?.map((a) => ({ id: a.id, label: redact(a.label).text.slice(0, 30) }));
+      if (actions && new Set(actions.map((a) => a.id)).size !== actions.length) throw new LabToolError('the action ids must be unique, so nothing was sent');
       // Same text and same ask, same ping: the hub drops a repeated key for six hours. The key hashes the
       // masked text, so a secret in the message never reaches the alert log, even as a fingerprint.
       const norm = (v: string) => v.replace(/\s+/g, ' ').trim().toLowerCase();
@@ -81,7 +94,8 @@ export function notifyPedroTool(notifyUrl: string, token: string, fetchImpl: typ
         res = await fetchImpl(url, {
           method: 'POST',
           headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-          body: JSON.stringify({ from: SENDER, message, severity: 'page', bot: 'synapse', key: postKey }),
+          // Buttons need Reflex's own bot, which receives the tap; the Synapse bot sends plain text only.
+          body: JSON.stringify({ from: SENDER, message, severity: 'page', key: postKey, ...(actions && actions.length ? { actions } : { bot: 'synapse' }) }),
           signal: AbortSignal.timeout(15_000),
         });
       } catch (err) {
