@@ -193,8 +193,9 @@ export class ApplyQueueRunner {
   /** The oldest unfinished run that applies, or waits to apply, through the lab-write group. */
   private async otherApply(): Promise<Run | null> {
     const found: Run[] = [];
-    // Reading in the order a run moves means one cannot slip from a later list into an earlier one unseen.
-    for (const status of ['queued', 'pending', 'waiting', 'in_progress']) {
+    // A run cycles through these: in_progress (its check), waiting (the tap), queued or pending, in_progress. The other
+    // three are read again after in_progress, so a run that moves between two reads is still seen.
+    for (const status of ['queued', 'pending', 'waiting', 'in_progress', 'waiting', 'queued', 'pending']) {
       const res = await this.gh(`/actions/runs?status=${status}&per_page=100`);
       if (!res.ok) throw new Error(`reading ${status} runs answered HTTP ${res.status}`);
       const runs = ((await res.json()) as { workflow_runs?: Run[] }).workflow_runs;

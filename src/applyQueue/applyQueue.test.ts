@@ -28,6 +28,7 @@ function world(queues: unknown[] = one) {
     creates: true,
     notifyFails: false,
     now: 0,
+    afterList: (_status: string): void => {},
     others: [] as Array<{ id: number; html_url: string; status: string; path: string; display_title: string }>,
     sent: [] as string[],
     dispatched: [] as Array<Record<string, string>>,
@@ -47,7 +48,11 @@ function world(queues: unknown[] = one) {
       return new Response(null, { status: w.dispatchStatus });
     }
     const status = /\/actions\/runs\?status=(\w+)/.exec(url)?.[1];
-    if (status) return Response.json({ workflow_runs: w.others.filter((o) => o.status === status) });
+    if (status) {
+      const runs = w.others.filter((o) => o.status === status);
+      w.afterList(status);
+      return Response.json({ workflow_runs: runs });
+    }
     const id = /\/actions\/runs\/(\d+)$/.exec(url)?.[1];
     if (id && !w.runs[Number(id) - 1]) return new Response(null, { status: 404 });
     return Response.json(id ? w.runs[Number(id) - 1] : { workflow_runs: w.runs });
@@ -235,6 +240,17 @@ describe('apply queue runner', () => {
       expect(w.dispatched.length).toBe(1);
     });
   }
+
+  test('a run that reaches its tap between two reads is still seen', async () => {
+    const { w, make } = world();
+    w.others = [other('in_progress')];
+    // Its check finishes just after the first waiting list, so in_progress no longer holds it.
+    w.afterList = (status) => {
+      if (status === 'waiting') w.others = [other('waiting')];
+    };
+    await make().tick();
+    expect(w.dispatched).toEqual([]);
+  });
 
   test('a check, or a workflow outside lab-write, does not hold the queue', async () => {
     const { w, make } = world();
