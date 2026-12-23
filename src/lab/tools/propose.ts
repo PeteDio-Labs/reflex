@@ -30,6 +30,7 @@ export type Proposal =
   | { action: 'blocklist'; title: string; queueIds: number[]; preview: string; label: string; confirm: true }
   | { action: 'grab_release'; title: string; guid: string; indexerId: number; release: string; seeders: number; label: string; confirm: true }
   | { action: 'plex_refresh'; section: PlexSection; title: string; preview?: string; label: string; confirm: true }
+  | { action: 'guest_restart'; vmid: number; label: string; confirm: true }
   | { action: 'seerr_sync'; preview?: string; label: string; confirm: true }
   | { action: 'choose'; label: string; options: Array<{ label: string; reply: string }>; confirm: false }
   | { action: 'update_check'; target: (typeof PROPOSE_TARGETS)[number]; label: string; confirm: false }

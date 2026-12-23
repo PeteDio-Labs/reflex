@@ -26,6 +26,8 @@ export interface TriageResult {
   by?: 'hosted' | 'reads';
   /** What Pulse read before the hint was written, one line per read. Set only by the alert skill. */
   evidence?: string[];
+  /** The one guest Pulse's reads say is running while its monitor is down. Set only by the alert skill, from reads and never from the model's words. */
+  restartVmid?: number;
 }
 
 export type Triager = (input: TriageInput) => Promise<TriageResult | null>;
@@ -203,12 +205,14 @@ export function skillTriager(s: SkillSettings, fallback: Triager, fetchImpl: typ
         redirect: 'error',
       });
       if (!res.ok) throw new Error(`Pulse answered HTTP ${res.status}`);
-      const body = (await res.json()) as { result?: unknown; by?: unknown; evidence?: unknown };
+      const body = (await res.json()) as { result?: unknown; by?: unknown; evidence?: unknown; offer?: { restartVmid?: unknown } };
       // The same parse as a model reply: three fields, capped and stripped. `by: none` carries no result.
       const r = body.result ? parseTriage(JSON.stringify(body.result)) : null;
       if (!r) throw new Error(`Pulse had no hint (by ${typeof body.by === 'string' ? body.by.slice(0, 12) : 'unknown'})`);
       const evidence = Array.isArray(body.evidence) ? body.evidence.filter((e): e is string => typeof e === 'string') : [];
-      return { ...r, evidence, ...(body.by === 'template' ? { by: 'reads' as const } : {}) };
+      const vmid = body.offer?.restartVmid;
+      const restartVmid = typeof vmid === 'number' && Number.isInteger(vmid) && vmid >= 100 && vmid <= 999 ? vmid : undefined;
+      return { ...r, evidence, ...(body.by === 'template' ? { by: 'reads' as const } : {}), ...(restartVmid !== undefined ? { restartVmid } : {}) };
     } catch (err) {
       warn(`triage: the alert skill gave no hint (${err instanceof Error ? err.message : String(err)}); using the triage behind it`);
       return fallback({ monitor, detail });

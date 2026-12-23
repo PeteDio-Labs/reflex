@@ -70,6 +70,11 @@ export interface GatheredSkill<I, O> {
   words(output: O): string;
   /** Built by code from the evidence. Null when the evidence supports no answer. */
   template(input: I, evidence: readonly Evidence[]): O | null;
+  /**
+   * Facts code worked out from the reads, for the caller to act on, such as the one guest a restart card may name.
+   * ⚠ THE MODEL NEVER WRITES THIS. It comes from evidence only, and the caller decides what it may do with it.
+   */
+  offer?(input: I, evidence: readonly Evidence[]): unknown;
 }
 
 export interface SkillResult<O> {
@@ -82,6 +87,8 @@ export interface SkillResult<O> {
   toolErrors: Array<{ name: string; error: string }>;
   modelCalls: number;
   notes: string[];
+  /** What the skill's `offer` hook read out of the evidence. Absent when the skill has none or the reads gave nothing. */
+  offer?: unknown;
 }
 
 export interface SkillEvent {
@@ -158,11 +165,15 @@ export async function runSkill<I, O>(
   emit('gather', { ran: evidence.length, failed: evidence.filter((e) => !e.ok).map((e) => ({ tool: e.tool, class: e.failed })) });
 
   const lines = (): string[] => evidenceLines(evidence);
+  const offerOf = (): { offer?: unknown } => {
+    const o = skill.offer?.(input, evidence);
+    return o === undefined || o === null ? {} : { offer: o };
+  };
   const fallback = (why: string): SkillResult<O> => {
     notes.push(why);
     const output = skill.template(input, evidence);
     emit('check', { by: output ? 'template' : 'none', why });
-    return { output, by: output ? 'template' : 'none', evidence: lines(), toolCalls, toolErrors, modelCalls, notes };
+    return { output, by: output ? 'template' : 'none', evidence: lines(), toolCalls, toolErrors, modelCalls, notes, ...offerOf() };
   };
 
   const quiet = skill.quiet?.(input, evidence) ?? null;
@@ -215,5 +226,5 @@ export async function runSkill<I, O>(
   if ([...tools.keys(), 'tool_call'].some((t) => [t.toLowerCase(), t.toLowerCase().replace(/_/g, '')].some((n) => new RegExp(`\\b${n}\\b`).test(lower)))) return fallback('the model named a tool');
 
   emit('check', { by: 'model' });
-  return { output, by: 'model', evidence: lines(), toolCalls, toolErrors, modelCalls, notes };
+  return { output, by: 'model', evidence: lines(), toolCalls, toolErrors, modelCalls, notes, ...offerOf() };
 }

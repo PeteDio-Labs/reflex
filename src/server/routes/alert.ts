@@ -47,6 +47,9 @@ import { addSample, deadlineMs, stats } from '../baseline.js';
 import { alertShortId, recordAlert, standaloneAlertId } from '../alertLog.js';
 import { TRIAGE_BUSY, hintBy, triageNote, type Triager } from '../triage.js';
 import type { RecentChanges } from '../../changes/recent.js';
+import { mediaPending, proposalRow } from '../../media/actions.js';
+import { restartCardConfigured } from '../../clients/labAction.js';
+import type { Proposal } from '../../lab/tools/propose.js';
 
 /** Discord refuses an embed description over 4096 characters. Leave room for the code block of a single monitor. */
 const DESCRIPTION_BUDGET = 3800;
@@ -160,10 +163,11 @@ function stampStandalone(embed: Embed, kind: 'down' | 'up' | 'info', monitor: st
   return () => recordAlert(kind, id, [monitor], detail);
 }
 
-async function editInPlace(dm: DMChannel, messageId: string, embed: Embed): Promise<boolean> {
+async function editInPlace(dm: DMChannel, messageId: string, embed: Embed, components: ReturnType<typeof proposalRow>[] = []): Promise<boolean> {
   try {
     const message = await dm.messages.fetch(messageId);
-    await message.edit({ embeds: [embed] });
+    // Every edit says which buttons the message keeps. An empty list removes them, so a recovered incident has none.
+    await message.edit({ embeds: [embed], components });
     return true;
   } catch (err) {
     // The message was deleted, or Discord refused. Falling back to a fresh send keeps
@@ -212,12 +216,57 @@ export function createAlertHandler(
     });
     return run;
   }
+  /**
+   * The restart card (PET-1069): one Confirm and Cancel row per incident message, kept while a monitor is still down and
+   * the pending proposal is alive. The button names a random id, so a forged button cannot name another guest.
+   */
+  const restartCards = new Map<string, { id: string; monitor: string; hint: string; vmid: number }>();
+  /**
+   * Drops a card: its pending proposal goes too, so an old button that stays on a message says it expired. The monitor's
+   * note goes back to the hint without "Tap Confirm", so a later card for another guest is never shown beside a stale invitation.
+   */
+  const dropCard = (batchId: string): void => {
+    const card = restartCards.get(batchId);
+    if (card) {
+      mediaPending.take(card.id);
+      setNote(batchId, card.monitor, card.hint);
+    }
+    restartCards.delete(batchId);
+  };
+  /**
+   * Removes every "Tap Confirm" invitation from a batch's notes. The invitation is saved with the note, and a restart of
+   * Reflex loses the card it pointed to, so a restored invitation has no button behind it and must not sit beside a new one.
+   */
+  const INVITE = /\nTap Confirm to start a restart of guest \d+\..*$/s;
+  const stripInvites = (batch: AlertBatch): void => {
+    for (const [monitor, st] of Object.entries(batch.monitors)) {
+      if (st.note && INVITE.test(st.note)) setNote(batch.id, monitor, st.note.replace(INVITE, ''));
+    }
+  };
+  const rowsFor = (batch: AlertBatch): ReturnType<typeof proposalRow>[] => {
+    const card = restartCards.get(batch.id);
+    if (!card) {
+      stripInvites(batch);
+      return [];
+    }
+    // The row belongs to the monitor that earned it. Once that one recovers, or the proposal expired or was used, it goes.
+    if (!mediaPending.peek(card.id) || batch.monitors[card.monitor]?.recoveredAt !== undefined) {
+      dropCard(batch.id);
+      return [];
+    }
+    // The button names its guest. A long incident drops every hint, and the Confirm must still say what it starts.
+    return [proposalRow(card.id, `Confirm: restart guest ${card.vmid}`)];
+  };
   const editBatch = (dm: DMChannel, batch: AlertBatch, detail: string): Promise<boolean> =>
     serial(batch.id, async () => {
+      // The rows first: retiring a card rewrites the note the render below shows.
+      const rows = rowsFor(batch);
       const text = changes?.get() ?? '';
       const embed = renderBatch(batch, detail, Date.now(), text);
       const log = snapshotBatch(batch, detail, embed);
-      const ok = await editInPlace(dm, batch.messageId!, embed);
+      const ok = await editInPlace(dm, batch.messageId!, embed, rows);
+      // A failed edit sends a fresh message with no row, so the old message keeps its button. Expire the card so that button says so.
+      if (!ok) dropCard(batch.id);
       if (ok) log();
       return ok;
     });
@@ -248,18 +297,34 @@ export function createAlertHandler(
         }
         const hint = triageNote(result);
         if (!hint) return;
+        // Offered only when Pulse's reads name a running guest, this host has a token and lists the guest, and the
+        // alert says to act. The tap starts a request that still waits on Pedro's lab-write approval.
+        const vmid = result?.act ? result.restartVmid : undefined;
+        const offer = vmid !== undefined && restartCardConfigured() && config.labAction.restartVmids.includes(vmid) ? vmid : undefined;
         await serial(batchId, async () => {
           const batch = activeBatches().find((b) => b.id === batchId);
           const state = batch?.monitors[monitor];
           if (!batch?.messageId || !state || state.recoveredAt !== undefined || state.note) return;
-          setNote(batchId, monitor, hint);
+          // ⚠ ONE CONFIRM BUTTON, ONE GUEST. A coalesced incident can hold two listed guests, and the row's proposal names the
+          // first. Only the hint whose guest the row holds invites the tap; a later one says nothing, so no text asks Pedro to
+          // confirm a guest the button does not start.
+          let invited = false;
+          if (offer !== undefined && !restartCards.has(batchId)) {
+            stripInvites(batch);
+            const proposal: Proposal = { action: 'guest_restart', vmid: offer, label: `Start a restart of guest ${offer}`, confirm: true };
+            restartCards.set(batchId, { id: mediaPending.add(proposal), monitor, hint, vmid: offer });
+            invited = true;
+          }
+          setNote(batchId, monitor, invited ? `${hint}\nTap Confirm to start a restart of guest ${offer}. You then approve it on GitHub (lab-write), and it runs only while this monitor stays down.` : hint);
+          const rows = rowsFor(batch);
           const text = changes?.get() ?? '';
           const embed = renderBatch(batch, detail, Date.now(), text);
           const log = snapshotBatch(batch, detail, embed);
-          if (await editInPlace(dm, batch.messageId, embed)) {
+          if (await editInPlace(dm, batch.messageId, embed, rows)) {
             // The hint arrives after the DM, so the log line that says it was shown is written here.
             log();
           } else {
+            dropCard(batchId);
             setNote(batchId, monitor, '');
             hinting.delete(key);
           }

@@ -249,7 +249,7 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
         const r = await runSkill(alertSkill, input, deps.tools, deps.callModel, deps.model, signal, ({ state, ...rest }) => log('skill state', { state, ...rest }));
         // Lengths and names only: the monitor name and the model's words stay out of the journal.
         log('skill alert answered', { ms: Date.now() - started, by: r.by, act: r.output?.act ?? null, tools: r.toolCalls, toolErrors: r.toolErrors, modelCalls: r.modelCalls, notes: r.notes, monitorLength: input.monitor.length, requestId: currentRequestId() });
-        return json({ result: r.output, by: r.by, evidence: r.evidence, examined: r.toolCalls.length, notes: r.notes });
+        return json({ result: r.output, by: r.by, evidence: r.evidence, examined: r.toolCalls.length, notes: r.notes, ...(r.offer !== undefined ? { offer: r.offer } : {}) });
       } catch (err) {
         const message = err instanceof ModelError ? err.message : `internal error (${(err as Error)?.name ?? 'unknown'})`;
         log('skill alert failed', { ms: Date.now() - started, error: message });

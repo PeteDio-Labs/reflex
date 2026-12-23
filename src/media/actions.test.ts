@@ -98,6 +98,22 @@ describe('actMedia', () => {
   });
 });
 
+describe('runProposal guest_restart (PET-1069)', () => {
+  const restart: Proposal = { action: 'guest_restart', vmid: 222, label: 'Start a restart of guest 222', confirm: true };
+  it('starts the request and says nothing has restarted yet', async () => {
+    const start = vi.fn(async () => ({ url: 'https://github.com/x/actions/runs/1', found: true }));
+    const r = await runProposal(restart, { restart: start, media: CFG });
+    expect(start).toHaveBeenCalledWith(222);
+    expect(r.kind === 'text' && r.ok && r.text).toContain('Nothing has restarted yet');
+    expect(r.kind === 'text' && r.text).toContain('https://github.com/x/actions/runs/1');
+  });
+  it('says so when the run was not found, and lets a refusal throw', async () => {
+    const r = await runProposal(restart, { restart: async () => ({ url: 'https://github.com/x/actions/workflows/lab-action.yml', found: false }), media: CFG });
+    expect(r.kind === 'text' && r.text).toContain('could not find the run');
+    await expect(runProposal(restart, { restart: async () => { throw new Error('guest 222 is not on this host\'s restart list'); }, media: CFG })).rejects.toThrow('restart list');
+  });
+});
+
 describe('runProposal', () => {
   it('runs a subtitle search through Pulse and names the title', async () => {
     const act = vi.fn().mockResolvedValue({ kind: 'done', message: 'accepted' });

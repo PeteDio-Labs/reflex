@@ -103,6 +103,17 @@ function template(input: AlertInput, evidence: readonly Evidence[]): TriageResul
   return null;
 }
 
+/**
+ * The one guest a restart card may name: the guest the inventory confirmed and Proxmox reads as running, with its
+ * monitor down. A stopped guest gets none, because a start is a different repair. Code reads this from the evidence;
+ * the model's words never reach it. The caller still checks its own list of guests it may restart.
+ */
+export function restartOffer(_input: AlertInput, evidence: readonly Evidence[]): { restartVmid: number } | null {
+  const g = asRecord(evidence.find((e) => e.tool === 'get_guest' && e.ok)?.json);
+  const vmid = g.vmid;
+  return typeof vmid === 'number' && Number.isInteger(vmid) && vmid >= 100 && vmid <= 999 && g.status === 'running' ? { restartVmid: vmid } : null;
+}
+
 export const alertSkill: GatheredSkill<AlertInput, TriageResult> = {
   name: 'alert',
   allowed: ['check_monitors', 'get_git_history', 'find_host', 'get_guest'],
@@ -113,4 +124,5 @@ export const alertSkill: GatheredSkill<AlertInput, TriageResult> = {
   parse: parseTriage,
   words: (o) => `${o.why} ${o.step}`,
   template,
+  offer: restartOffer,
 };
