@@ -31,7 +31,15 @@ export interface LedgerRead {
 }
 
 const WORD = /^[\w.-]{1,64}$/;
-const VERDICTS = new Set(['clean', 'findings', 'escalate', 'approve', 'flag', 'block', 'changes_requested']);
+// `no-blocking`, `changes-requested` and `escalate` are what the desk writes (`Verdict` in `../desk/codex.ts`).
+const VERDICTS = new Set(['no-blocking', 'changes-requested', 'clean', 'findings', 'escalate', 'approve', 'flag', 'block', 'changes_requested']);
+
+/** The writer records `p` as `p0/p1/p2/p3` counts. The case keeps the total; a single number is taken as it is. */
+function count(v: string | undefined): number | null {
+  if (!v || v === '-') return null;
+  const n = v.split('/').map(Number).reduce((a, b) => a + b, 0);
+  return Number.isFinite(n) ? n : null;
+}
 
 export function parseLine(text: string): Record<string, string> | null {
   if (!text.startsWith('REVIEW v=1 ')) return null;
@@ -63,10 +71,9 @@ export function readLedger(entries: LedgerEntry[]): LedgerRead {
       skip('a label is not in the allowed set');
       continue;
     }
-    const p = f.p && f.p !== '-' ? Number(f.p) : null;
     const next: LedgerCase = {
       repo: f.repo, pr, head: f.sha, by: f.by ?? '?', effort: f.effort ?? '?', verdict: f.verdict,
-      p: p !== null && Number.isFinite(p) ? p : null, at: e.at ?? null,
+      p: count(f.p), at: e.at ?? null,
     };
     const key = `${f.repo}#${pr}@${f.sha}@${next.by}`;
     const prev = byHead.get(key);
