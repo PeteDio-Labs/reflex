@@ -8,7 +8,7 @@
  * ⚠ NO HEARTBEAT ON RECORD IS NOT SILENCE. A host that never started is not an outage: a missing note or an
  * unparsable time is counted and logged, and nobody is pinged. A failed read is never quiet: it throws.
  */
-import { redact } from '../mcp-kit/index.js';
+import { redact } from 'petedio-mcp-kit';
 import { postUrlFrom } from './tools/notifyPedro.js';
 import { fetchWithTimeout, LabToolError } from './tools/types.js';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
