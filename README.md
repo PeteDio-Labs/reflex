@@ -582,6 +582,7 @@ holds an Anthropic key. `LAB_PROVIDER=gateway` is refused at Pulse's startup.
 | `UPDATES_WORKFLOW` | No | `media-updates.yml` | The workflow `/update` dispatches |
 | `GITHUB_KEYS_TOKEN` | No | — | Token the dashboard's Secrets API dispatches `keys.yml` with. Fine-grained, limited to `PeteDio-Labs/petedio-iac`, Actions read and write. With `KEYS_ADMIN_EMAILS`, it turns `/api/keys` on; either one empty leaves it answering 404 |
 | `WINDOWS_DISPATCH`, `WINDOWS_TOKEN`, `WINDOWS_REPO`, `WINDOWS_WORKFLOW`, `WINDOWS_STATE_PATH` | No | token falls back to `GITHUB_KEYS_TOKEN` | The patch window dispatcher (PET-1032). At 4:30 and 5:00 AM ET Saturday and 4:30 AM ET Monday it dispatches `lab-window.yml` in `petedio-iac` with the slot name, because GitHub starts that workflow's schedule hours late. It runs when a token is present; `WINDOWS_DISPATCH=off` stops it. `WINDOWS_STATE_PATH` is required and keeps which slots fired, so a restart never repeats one; without it the dispatcher refuses to run. The host env file sets it to `/var/lib/pete-bot/windows.json`. The token is `windows_token` in `kv/services/pete-bot`. A failed dispatch is retried for 10 minutes, then it DMs the owner once |
+| `APPLY_QUEUE`, `APPLY_QUEUE_STATE_PATH` | No | on; `apply-queue.json` beside `WINDOWS_STATE_PATH` | The apply queue (PET-1248, see [Apply queue](#apply-queue)). `APPLY_QUEUE=off` stops it. It needs the `LAB_ACTION_APP_*` values the restart card uses |
 | `LAB_ACTION_APP_ID`, `LAB_ACTION_INSTALLATION_ID`, `LAB_ACTION_APP_KEY_PATH` | No | — | The GitHub App the DOWN alert's restart card dispatches `lab-action.yml` with (PET-1069). The App holds Actions write on `PeteDio-Labs/petedio-iac` only, and Reflex mints a one-hour installation token from its key for each tap. All three must be set, or the card is off. The restart still waits on your tap on the `lab-write` environment |
 | `LAB_RESTART_VMIDS` | No | `222` | Guests the restart card may name, comma-separated three-digit VMIDs. The workflow's own table (`scripts/lab-guest-restart.py`) must also hold the guest |
 | `KEYS_ADMIN_EMAILS` | No | — | Comma-separated emails allowed to use `/api/keys`. They must also pass the dashboard's Access check |
@@ -690,3 +691,19 @@ characters. Only the owner can tap one. The first tap records an `answer` event 
 edits the DM to add `Answered: <label>` and removes the buttons. To read the answer, call `get_alert`
 with the returned `AL-` ID: it shows the action and time, or `no answer yet`. Code can call
 `readAnswers(alertId?)` from `src/server/alertLog.ts`.
+
+## Apply queue
+
+When one lab apply finishes, Reflex starts the next (CHG-0028, PET-1248). To queue applies, add `apply-queue.json` to the root of `petedio-iac` in a pull request:
+
+```json
+{ "queues": [ { "id": "ddd-1", "change": "CHG-0028",
+    "steps": [ { "target": "services/configure-warehouse.yml", "pet": "PET-1246" } ] } ] }
+```
+
+- `target` is a playbook from `scripts/lab-playbooks.txt`. `args` is optional: `batch=apps`, `batch=platform`, `batch=plex` or `batch=rest`; `base/patch-guests.yml` needs one. An `id` starts with a letter.
+- Reflex dispatches `playbook_apply` of `lab-action.yml` with the restart card's GitHub App. Every run still waits for Pedro's tap on `lab-write`.
+- Pedro gets one message when a run waits at that tap, and one when a queue halts.
+- Queues run in file order, one step at a time, and never while a run it started is still in flight. It also waits while any run of `petedio-iac` is `pending`, because a newer apply cancels a pending one in the `lab-write` group. A run started by hand just after that check can still cancel one, and a cancelled step halts its queue. A pass that keeps failing for 10 minutes sends one message. A run that does not succeed, a rejected tap included, halts its queue. The next queue still runs.
+- To retry, add the remaining steps under a new `id`. Remove finished queues: a lost state file would start them again.
+- Reflex reads the file every minute. GitHub can serve the previous copy for a few minutes after a merge.
