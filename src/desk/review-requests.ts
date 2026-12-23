@@ -40,6 +40,8 @@ export interface ReviewRequest {
   blockedBy?: string;
   /** For rate_limited: codex-quota's per-window lines (used %, reset in ET), so a thread reports the real limit. */
   limits?: string[];
+  /** For rate_limited: the request stays saved, and runs again at this time (ISO). */
+  heldUntil?: string;
 }
 
 /** Reads codex-quota's `BLOCKED BY:` line and its per-window lines out of the gate's output. */
@@ -73,7 +75,8 @@ export interface RequestDeps {
 
 const QUOTA = /rate_limit_reached|codex-quota/;
 const KEEP = 200;
-const MAX_AGE_MS = 24 * 3600_000;
+/** A day, or longer when the weekly quota holds a request: that window resets within a week. */
+const MAX_AGE_MS = 8 * 24 * 3600_000;
 export const RESUME_AFTER_MS = 15 * 60_000;
 
 export class CodexReviewRequests {
@@ -112,7 +115,7 @@ export class CodexReviewRequests {
       const name = `${row.repo}#${row.n}`;
       if (now.getTime() - Date.parse(row.since) > MAX_AGE_MS) {
         this.deps.saved!.codexDone(row.repo, row.n);
-        this.deps.log.error(`codex second opinion: DROPPED ${name}, asked ${row.since}, with no result in a day. Request it again.`);
+        this.deps.log.error(`codex second opinion: DROPPED ${name}, asked ${row.since}, with no result in eight days. Request it again.`);
         void this.deps.ledger?.record({ repo: row.repo, pr: row.n, sha: row.sha, by: 'codex', type: 'R3', state: 'failed', effort: row.effort, verdict: 'dropped', requestedBy: 'thread' });
         out.dropped++;
         continue;
@@ -142,7 +145,7 @@ export class CodexReviewRequests {
     if (onHead.length > 0) return { kind: 'already-reviewed', sha, review: onHead[onHead.length - 1]! };
 
     const prior = this.requests.get(this.key(repo, pr));
-    if (prior && prior.sha === sha && prior.state === 'queued') return { kind: 'already-queued', request: prior };
+    if (prior && prior.sha === sha && (prior.state === 'queued' || Date.parse(prior.heldUntil ?? '') > (this.deps.now?.() ?? new Date()).getTime())) return { kind: 'already-queued', request: prior };
 
     const request: ReviewRequest = { repo, pr, sha, effort, state: 'queued', requestedAt: (this.deps.now?.() ?? new Date()).toISOString() };
     this.requests.set(this.key(repo, pr), request);
@@ -171,6 +174,10 @@ export class CodexReviewRequests {
     };
     try {
       const r = await this.deps.queue.enqueue(repo, pr, request.effort);
+      if (!r.ok && r.heldUntil) {
+        this.holdUntil(request, r.heldUntil);
+        return;
+      }
       if (!r.ok) {
         const quota = QUOTA.test(r.tail);
         const q = quota ? parseQuota(r.tail) : undefined;
@@ -193,6 +200,23 @@ export class CodexReviewRequests {
       finish('failed', `the request failed while it checked the result: ${err instanceof Error ? err.message : String(err)}`.slice(0, 400));
       this.deps.log.error(`codex second opinion: ${repo}#${pr}: ${String(err)}`);
     }
+  }
+
+  /** Keeps the saved row and runs the request again at the reset time, unless a newer head replaced it. */
+  private holdUntil(request: ReviewRequest, until: string): void {
+    const { repo, pr, sha } = request;
+    request.state = 'rate_limited';
+    request.heldUntil = until;
+    request.detail = `Codex is out of quota. The desk runs this request after ${until}, so do not ask again or wait for it.`;
+    this.deps.log.info(`codex second opinion: ${repo}#${pr} at ${sha.slice(0, 7)} held until ${until}`);
+    const wait = Math.max(0, Date.parse(until) - (this.deps.now?.() ?? new Date()).getTime());
+    setTimeout(() => {
+      if (this.requests.get(this.key(repo, pr)) !== request) return;
+      request.state = 'queued';
+      request.heldUntil = undefined;
+      request.detail = undefined;
+      void this.run(request);
+    }, wait).unref?.();
   }
 
   /** What this process knows, plus the Codex reviews GitHub shows. Both are read each call. */

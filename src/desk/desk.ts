@@ -56,6 +56,8 @@ const AUTO_ASK_BACKOFF_MS = 3 * 60 * 60 * 1000;
 export interface DeskDeps {
   settings: DeskSettings;
   github: GitHubApp;
+  /** Review again asks Codex even before the reset time, in case a free reset was spent. */
+  releaseCodexHold?: () => void;
   codex: CodexQueue;
   /** The Codex-out fallback reviewer (PET-751). Absent keeps the Codex-only gate. */
   qwen?: QwenReviewer;
@@ -542,8 +544,9 @@ export class MergeDesk {
         return;
 
       case 'queue': {
-        const tries = mem.queuedSha === d.sha ? (mem.queueTries ?? 1) + 1 : 1;
-        store.update(repo, n, { queuedSha: d.sha, queuedAt: new Date().toISOString(), queueTries: tries, queueRunning: true, queueFailedSha: undefined, queueFailedAt: undefined });
+        // A call the quota held back is not a failed try.
+        const tries = mem.queuedSha === d.sha && !mem.queueHeldUntil ? (mem.queueTries ?? 1) + 1 : 1;
+        store.update(repo, n, { queuedSha: d.sha, queuedAt: new Date().toISOString(), queueTries: tries, queueRunning: true, queueFailedSha: undefined, queueFailedAt: undefined, queueHeldUntil: undefined });
         log.info(`merge desk: queueing Codex (${d.effort}) for ${repo}#${n} at ${short(d.sha)}`);
         const run = this.deps.codex
           .enqueue(repo, n, d.effort)
@@ -887,6 +890,12 @@ export class MergeDesk {
       }
       r = { ok: false, exitCode: 0, tail: `codex-review exited 0, but no Codex review of ${short(sha)} appeared` };
     }
+    if (r.heldUntil) {
+      // No comment and no DM: every open PR waits for the same reset, and the desk queues each one then.
+      store.update(repo, n, { queueFailedSha: sha, queueFailedAt: new Date().toISOString(), queueHeldUntil: r.heldUntil });
+      log.info(`merge desk: ${repo}#${n} at ${short(sha)} waits for Codex quota until ${r.heldUntil}`);
+      return;
+    }
     log.warn(`merge desk: Codex queue for ${repo}#${n} at ${short(sha)} failed: exit ${r.exitCode}`);
     await this.reportQueueFailure(repo, n, sha, `exit ${r.exitCode ?? 'killed'}`, r.tail);
   }
@@ -1011,10 +1020,12 @@ export class MergeDesk {
         stopReportedSha: undefined,
         queuedSha: undefined,
         queueFailedSha: undefined,
+        queueHeldUntil: undefined,
         qwen: undefined,
         requeueSha: p.sha,
         requeuedAt: new Date().toISOString(),
       });
+      this.deps.releaseCodexHold?.();
       const d = await this.evaluate(p.repo, p.n);
       return d.kind === 'queue' ? 'Queued one more Codex round.' : `Granted one more round; the desk says: ${describe(d)}.`;
     }

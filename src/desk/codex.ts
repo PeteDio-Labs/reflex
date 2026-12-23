@@ -61,6 +61,8 @@ export interface QueueResult {
   exitCode: number | null;
   /** The last lines of output, for the failure report. Never posted when ok. */
   tail: string;
+  /** Set when Codex is out of quota: the queue runs nothing before this time (ISO). */
+  heldUntil?: string;
 }
 
 export interface CodexQueueOptions {
@@ -72,6 +74,8 @@ export interface CodexQueueOptions {
   spawn?: (argv: string[], timeoutMs: number) => Promise<{ exitCode: number | null; output: string }>;
   /** Called once per finished run, success or not (PET-1214). It must not throw, and a throw is ignored. */
   onRun?: (run: import('./codex-usage.js').CodexRun) => void;
+  /** The reset time while Codex is out of quota. A held call opens no ssh and reports no run. */
+  hold?: () => string | null;
 }
 
 export function sshArgv(opts: CodexQueueOptions, repo: string, n: number, effort: Effort): string[] {
@@ -128,6 +132,8 @@ export class CodexQueue {
   enqueue(repo: string, n: number, effort: Effort): Promise<QueueResult> {
     const argv = sshArgv(this.opts, repo, n, effort);
     const run = this.chain.then(async (): Promise<QueueResult> => {
+      const held = this.opts.hold?.();
+      if (held) return { ok: false, exitCode: null, tail: `held: Codex is out of quota until ${held}`, heldUntil: held };
       const startedAt = Date.now();
       const report = (exitCode: number | null, tail: string) => {
         try {
@@ -140,7 +146,8 @@ export class CodexQueue {
         const { exitCode, output } = await this.spawn(argv, this.opts.timeoutMs);
         const tail = output.trim().split('\n').slice(-12).join('\n').slice(-1200);
         report(exitCode, tail);
-        return { ok: exitCode === 0, exitCode, tail };
+        const heldUntil = exitCode === 0 ? null : this.opts.hold?.();
+        return { ok: exitCode === 0, exitCode, tail, ...(heldUntil ? { heldUntil } : {}) };
       } catch (err) {
         const tail = err instanceof Error ? err.message : String(err);
         report(null, tail);

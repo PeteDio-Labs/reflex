@@ -77,6 +77,7 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
   const report = codexUsageReporter(gatewayFromEnv(env.LLM_GATEWAY_URL, env.LLM_GATEWAY_TOKEN), logger);
   const codex = new CodexQueue({
     ...s.codex,
+    hold: () => codexQuota.heldUntil(),
     onRun: (run) => {
       codexQuota.note(run);
       report?.(run);
@@ -113,6 +114,7 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
     settings: s,
     github,
     codex,
+    releaseCodexHold: () => codexQuota.release(),
     qwen: s.fallback ? qwenReviewer(s.fallback.qwen, env) : undefined,
     hosted: s.hostedReview ? hostedFromEnv(s.hostedReview.provider, env) : undefined,
     shadowReviewer: s.qwenShadow && s.fallback ? shadowQwenReviewer(s.fallback.qwen, env) : undefined,
@@ -120,7 +122,7 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
     grades,
     ledger,
     // CHG-0024: tier 2 PRs in review-only repos get Codex without a thread asking. DESK_AUTO_QUEUE=off turns it off.
-    reviewOnly: s.reviewOnlyRepos.length > 0 && (env.DESK_AUTO_QUEUE ?? '').trim() !== 'off' ? { repos: s.reviewOnlyRepos, request: (repo, pr, effort) => reviewRequests!.request(repo, pr, effort), budget: () => codexQuota.autoQueueBudget() } : undefined,
+    reviewOnly: s.reviewOnlyRepos.length > 0 && (env.DESK_AUTO_QUEUE ?? '').trim() !== 'off' ? { repos: s.reviewOnlyRepos, request: (repo, pr, effort) => reviewRequests!.request(repo, pr, effort), budget: () => (codexQuota.heldUntil() ? 0 : codexQuota.autoQueueBudget()) } : undefined,
     notifier: (env.DESK_DM ?? '').trim() === 'on' ? discordNotifier(client, ownerUserId) : logNotifier(),
     log: logger,
   });
