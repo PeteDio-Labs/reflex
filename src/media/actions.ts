@@ -14,6 +14,7 @@ import { randomBytes } from 'node:crypto';
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { actBlocklist, actDownload, actGrabRelease, actMedia, actPlexRefresh, actReplace, actSeerrSync, type MediaClientConfig } from '../clients/mediaAgent.js';
 import { runUpdate } from '../clients/githubActions.js';
+import { startGuestRestart } from '../clients/labAction.js';
 import type { UpdateOutcome } from '../clients/githubActions.js';
 import type { Proposal } from '../lab/tools/propose.js';
 
@@ -62,9 +63,10 @@ export class PendingStore {
 
 export const mediaPending = new PendingStore();
 
-export function proposalRow(id: string): ActionRowBuilder<ButtonBuilder> {
+/** `confirmLabel` names what the tap does (the restart card puts its guest here), so the target stays on the button when a long message drops its hints. */
+export function proposalRow(id: string, confirmLabel = 'Confirm'): ActionRowBuilder<ButtonBuilder> {
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(`${MEDIA_BUTTON_PREFIX}:ok:${id}`).setLabel('Confirm').setStyle(ButtonStyle.Success),
+    new ButtonBuilder().setCustomId(`${MEDIA_BUTTON_PREFIX}:ok:${id}`).setLabel(confirmLabel).setStyle(ButtonStyle.Success),
     new ButtonBuilder().setCustomId(`${MEDIA_BUTTON_PREFIX}:no:${id}`).setLabel('Cancel').setStyle(ButtonStyle.Secondary),
   );
 }
@@ -95,6 +97,7 @@ export interface RunDeps {
   seerrSync?: typeof actSeerrSync;
   grabRelease?: typeof actGrabRelease;
   blocklist?: typeof actBlocklist;
+  restart?: typeof startGuestRestart;
   update?: typeof runUpdate;
   media: MediaClientConfig;
   onStarted?: (url: string) => Promise<void>;
@@ -109,6 +112,11 @@ export async function runProposal(p: Proposal, deps: RunDeps): Promise<ProposalR
     return { kind: 'text', ok: false, text: `The subtitle search did not run: ${out.reason.slice(0, 300)}` };
   }
   if (p.action === 'choose') return { kind: 'text', ok: false, text: 'A clarification card has no action to run.' };
+  if (p.action === 'guest_restart') {
+    const run = await (deps.restart ?? startGuestRestart)(p.vmid);
+    // Say what happened, not what is hoped: the restart has NOT run. It waits for the lab-write tap.
+    return { kind: 'text', ok: true, text: `Restart request for guest ${p.vmid} started. Nothing has restarted yet: approve it on the lab-write page to run it. ${run.found ? '' : 'I could not find the run, so this is the workflow page. '}${run.url}` };
+  }
   if (p.action === 'blocklist') {
     const out = await (deps.blocklist ?? actBlocklist)(p.title, { queueIds: p.queueIds }, deps.media);
     if (out.kind === 'done') return { kind: 'text', ok: true, text: `${p.title}: ${out.message}` };

@@ -680,6 +680,143 @@ describe('triage hint (PET-964)', () => {
     expect(embed.data.description).toContain('restart the unit');
   });
 
+  describe('restart card (PET-1069)', () => {
+    const SAVED = { ...config.labAction };
+    afterEach(() => Object.assign(config.labAction, SAVED));
+    const rowsOf = (call: unknown[]) => (call[0] as { components?: unknown[] }).components;
+    const offered = async () => ({ ...(await act()), restartVmid: 222 });
+
+    it('adds one Confirm row when the reads name a running guest on the restart list, and says what Confirm does', async () => {
+      Object.assign(config.labAction, { appId: '1', installationId: '2', keyPath: '/k', restartVmids: [222] });
+      const d = fakeDiscord();
+      const app = await appWithTriager(d.client, offered);
+      await post(app, downPayload('bazarr')).expect(200);
+      await nap(30);
+      expect(d.edit).toHaveBeenCalledTimes(1);
+      expect(rowsOf(d.edit.mock.calls[0]!)).toHaveLength(1);
+      const embed = (d.edit.mock.calls[0]![0] as { embeds: { data: { description: string } }[] }).embeds[0]!;
+      expect(embed.data.description).toContain('restart of guest 222');
+      expect(embed.data.description).toContain('lab-write');
+    });
+    it('adds no row with no token, for a guest off the list, or when the alert says no action', async () => {
+      const cases: Array<[string, Partial<typeof config.labAction>, () => Promise<{ act: boolean; why: string; step: string; restartVmid: number }>]> = [
+        ['no token', { appId: '', restartVmids: [222] }, offered],
+        ['off the list', { appId: '1', installationId: '2', keyPath: '/k', restartVmids: [236] }, offered],
+        ['no action', { appId: '1', installationId: '2', keyPath: '/k', restartVmids: [222] }, async () => ({ act: false, why: 'blip', step: '', restartVmid: 222 })],
+      ];
+      for (const [, cfg, t] of cases) {
+        reset();
+        Object.assign(config.labAction, SAVED, cfg);
+        const d = fakeDiscord();
+        const app = await appWithTriager(d.client, t);
+        await post(app, downPayload('bazarr')).expect(200);
+        await nap(30);
+        for (const c of d.edit.mock.calls) expect(rowsOf(c)).toEqual([]);
+        expect(d.send.mock.calls.every((c) => !((c as unknown[])[0] as { components?: unknown[] }).components?.length)).toBe(true);
+      }
+    });
+    it('invites Confirm only for the guest the row holds when two listed guests are down together', async () => {
+      Object.assign(config.labAction, { appId: '1', installationId: '2', keyPath: '/k', restartVmids: [222, 236] });
+      const d = fakeDiscord();
+      const app = await appWithTriager(d.client, async ({ monitor }: { monitor: string }) => ({ ...(await act()), restartVmid: monitor === 'bazarr' ? 222 : 236 }));
+      await post(app, downPayload('bazarr')).expect(200);
+      await nap(30);
+      await post(app, downPayload('plex')).expect(200);
+      await nap(30);
+      const text = (call: unknown[]) => (call[0] as { embeds: { data: { description: string } }[] }).embeds[0]!.data.description;
+      const last = text(d.edit.mock.calls.at(-1)!);
+      expect(last).toContain('restart of guest 222');
+      expect(last).not.toContain('restart of guest 236');
+      expect(rowsOf(d.edit.mock.calls.at(-1)!)).toHaveLength(1);
+    });
+    it('removes the first guest\'s invitation when its card is used, before a second guest gets a card', async () => {
+      Object.assign(config.labAction, { appId: '1', installationId: '2', keyPath: '/k', restartVmids: [222, 236] });
+      const { mediaPending } = await import('../../media/actions.js');
+      const d = fakeDiscord();
+      const app = await appWithTriager(d.client, async ({ monitor }: { monitor: string }) => ({ ...(await act()), restartVmid: monitor === 'bazarr' ? 222 : 236 }));
+      await post(app, downPayload('bazarr')).expect(200);
+      await nap(30);
+      const text = (call: unknown[]) => (call[0] as { embeds: { data: { description: string } }[] }).embeds[0]!.data.description;
+      expect(text(d.edit.mock.calls.at(-1)!)).toContain('restart of guest 222');
+      // The first card is used or cancelled: its proposal leaves the store while the monitor stays down.
+      const row = (d.edit.mock.calls.at(-1)![0] as { components: { toJSON(): { components: { custom_id: string }[] } }[] }).components[0]!.toJSON();
+      expect(mediaPending.take(row.components[0]!.custom_id.split(':')[2]!)).toBeDefined();
+      await post(app, downPayload('plex')).expect(200);
+      await nap(30);
+      const last = text(d.edit.mock.calls.at(-1)!);
+      expect(last).toContain('restart of guest 236');
+      expect(last).not.toContain('restart of guest 222');
+    });
+    it('names the guest on the Confirm button, so the target survives a message that drops its hints', async () => {
+      Object.assign(config.labAction, { appId: '1', installationId: '2', keyPath: '/k', restartVmids: [222] });
+      const d = fakeDiscord();
+      const app = await appWithTriager(d.client, offered);
+      await post(app, downPayload('bazarr')).expect(200);
+      await nap(30);
+      const row = (d.edit.mock.calls.at(-1)![0] as { components: { toJSON(): { components: { label: string }[] } }[] }).components[0]!.toJSON();
+      expect(row.components.map((c) => c.label)).toEqual(['Confirm: restart guest 222', 'Cancel']);
+    });
+    it('removes an invitation restored from disk after a restart, before it offers another guest', async () => {
+      Object.assign(config.labAction, { appId: '1', installationId: '2', keyPath: '/k', restartVmids: [222, 236] });
+      const { mediaPending } = await import('../../media/actions.js');
+      const { setNote } = await import('../alertStore.js');
+      const d = fakeDiscord();
+      const app = await appWithTriager(d.client, async ({ monitor }: { monitor: string }) => ({ ...(await act()), restartVmid: monitor === 'bazarr' ? 222 : 236 }));
+      await post(app, downPayload('bazarr')).expect(200);
+      await nap(30);
+      const text = (call: unknown[]) => (call[0] as { embeds: { data: { description: string } }[] }).embeds[0]!.data.description;
+      const row = (d.edit.mock.calls.at(-1)![0] as { components: { toJSON(): { components: { custom_id: string }[] } }[] }).components[0]!.toJSON();
+      // A restart of Reflex: the card and its proposal are gone, and the note with its invitation came back from disk.
+      mediaPending.take(row.components[0]!.custom_id.split(':')[2]!);
+      const batch = activeBatches()[0]!;
+      setNote(batch.id, 'bazarr', `${batch.monitors.bazarr!.note ?? ''}\nTap Confirm to start a restart of guest 222. You then approve it on GitHub (lab-write), and it runs only while this monitor stays down.`);
+      await post(app, downPayload('plex')).expect(200);
+      await nap(30);
+      const last = text(d.edit.mock.calls.at(-1)!);
+      expect(last).toContain('restart of guest 236');
+      expect(last).not.toContain('restart of guest 222');
+    });
+    it('drops the row when the monitor that earned it recovers while another is still down', async () => {
+      Object.assign(config.labAction, { appId: '1', installationId: '2', keyPath: '/k', restartVmids: [222] });
+      const d = fakeDiscord();
+      const app = await appWithTriager(d.client, async ({ monitor }: { monitor: string }) => (monitor === 'bazarr' ? offered() : act()));
+      await post(app, downPayload('bazarr')).expect(200);
+      await nap(30);
+      expect(rowsOf(d.edit.mock.calls[0]!)).toHaveLength(1);
+      await post(app, downPayload('vault')).expect(200);
+      await nap(30);
+      await post(app, upPayload('bazarr')).expect(200);
+      await nap(30);
+      expect(rowsOf(d.edit.mock.calls.at(-1)!)).toEqual([]);
+    });
+    it('expires the card when its message could not be edited, so an old button cannot run it', async () => {
+      Object.assign(config.labAction, { appId: '1', installationId: '2', keyPath: '/k', restartVmids: [222] });
+      const { mediaPending } = await import('../../media/actions.js');
+      const before = mediaPending.size;
+      const d = fakeDiscord();
+      const app = await appWithTriager(d.client, offered);
+      await post(app, downPayload('bazarr')).expect(200);
+      await nap(30);
+      expect(mediaPending.size).toBe(before + 1);
+      d.messages.fetch.mockRejectedValue(new Error('Unknown Message'));
+      await post(app, downPayload('vault')).expect(200);
+      await nap(30);
+      expect(mediaPending.size).toBe(before);
+    });
+    it('removes the row when the incident recovers', async () => {
+      Object.assign(config.labAction, { appId: '1', installationId: '2', keyPath: '/k', restartVmids: [222] });
+      const d = fakeDiscord();
+      const app = await appWithTriager(d.client, offered);
+      await post(app, downPayload('bazarr')).expect(200);
+      await nap(30);
+      await post(app, upPayload('bazarr')).expect(200);
+      await nap(30);
+      const last = d.edit.mock.calls.at(-1)!;
+      expect(d.edit.mock.calls.length).toBeGreaterThan(1);
+      expect(rowsOf(last)).toEqual([]);
+    });
+  });
+
   it('adds no hint when the model says no action, or fails', async () => {
     const d = fakeDiscord();
     const app = await appWithTriager(d.client, async () => ({ act: false, why: 'blip', step: '' }));

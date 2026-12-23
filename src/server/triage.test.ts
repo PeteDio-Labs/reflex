@@ -187,6 +187,21 @@ describe('gatewayTriager hosted fallback', () => {
   });
 });
 
+describe('skillTriager restart offer (PET-1069)', () => {
+  const settings = { url: 'http://127.0.0.1:3016', token: 't', timeoutMs: 1000 };
+  const ans = (offer: unknown): typeof fetch => (async () => new Response(JSON.stringify({ result: { act: true, why: 'port closed', step: 'check it' }, by: 'model', evidence: [], ...(offer === undefined ? {} : { offer }) }), { status: 200 })) as unknown as typeof fetch;
+  const run = (offer: unknown) => skillTriager(settings, async () => null, ans(offer), () => {})({ monitor: 'bazarr', detail: '' });
+  test('carries a three-digit restartVmid from Pulse', async () => {
+    expect((await run({ restartVmid: 222 }))?.restartVmid).toBe(222);
+  });
+  test('drops a value that is not a three-digit integer, and carries none when Pulse sends no offer', async () => {
+    for (const bad of [{ restartVmid: '222' }, { restartVmid: 22 }, { restartVmid: 2222 }, { restartVmid: 2.5 }, { restartVmid: null }, 'x', {}]) {
+      expect((await run(bad))?.restartVmid).toBeUndefined();
+    }
+    expect((await run(undefined))?.restartVmid).toBeUndefined();
+  });
+});
+
 describe('skillTriager', () => {
   const settings = { url: 'http://127.0.0.1:3016', token: 't'.repeat(40), timeoutMs: 1000 };
   const fallback = async () => ({ act: true, why: 'plain why', step: 'plain step' });
