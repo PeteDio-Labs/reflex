@@ -131,12 +131,12 @@ describe('notify_pedro', () => {
   test('forwards actions, redacts their labels, and rejects duplicates and a fifth button', async () => {
     const { f, calls } = fake(200, { ok: true, id: 'AL-7K3F9', outcome: 'posted' });
     const tool = notifyPedroTool(URL, TOKEN, f);
-    await tool.run({ message: 'Deploy?', actions: [{ id: 'go', label: 'Go' }, { id: 'stop', label: `Stop ${TOKEN}` }] });
+    await tool.run({ pedro_does: 'tap Go or Stop', message: 'Deploy?', actions: [{ id: 'go', label: 'Go' }, { id: 'stop', label: `Stop ${TOKEN}` }] });
     const sent = JSON.parse(calls[0]!.init.body as string) as { actions: { id: string; label: string }[] };
     expect(sent.actions.map((a) => a.id)).toEqual(['go', 'stop']);
     expect(JSON.stringify(sent)).not.toContain(TOKEN);
-    await expect(tool.run({ message: 'x', actions: [{ id: 'a', label: 'A' }, { id: 'a', label: 'B' }] })).rejects.toThrow(/unique/);
-    expect(tool.input.safeParse({ message: 'x', actions: Array.from({ length: 5 }, (_, i) => ({ id: `a${i}`, label: 'L' })) }).success).toBe(false);
+    await expect(tool.run({ pedro_does: 'tap one', message: 'x', actions: [{ id: 'a', label: 'A' }, { id: 'a', label: 'B' }] })).rejects.toThrow(/unique/);
+    expect(tool.input.safeParse({ pedro_does: 'tap one', message: 'x', actions: Array.from({ length: 5 }, (_, i) => ({ id: `a${i}`, label: 'L' })) }).success).toBe(false);
     expect(tool.description).toMatch(/get_alert/);
   });
 });

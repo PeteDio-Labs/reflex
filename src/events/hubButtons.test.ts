@@ -99,7 +99,7 @@ describe('POST /v1/post actions', () => {
   it('passes valid actions and the alert id to the poster', async () => {
     const poster = { post: vi.fn(async () => ({ messageId: 'm' })) };
     const res = await send(poster, { ...base, actions: [{ id: 'a-1', label: 'One' }] }).expect(200);
-    expect(poster.post).toHaveBeenCalledWith(expect.stringContaining('ref'), [{ id: 'a-1', label: 'One' }], res.body.id);
+    expect(poster.post).toHaveBeenCalledWith(expect.stringContaining('ref'), { actions: [{ id: 'a-1', label: 'One' }], alertId: res.body.id });
   });
   it('rejects duplicate ids, a fifth button, a bad id and a long label', async () => {
     const poster = { post: vi.fn(async () => ({ messageId: 'm' })) };
