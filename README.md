@@ -7,7 +7,7 @@ and it holds no tools of its own.
 message per incident, edited in place.
 
 **`POST /v1/notify`** puts one free-text message in the same DM, for a session that has
-something to tell the owner. It adds no incident state.
+something to tell the owner. It adds no incident state. When the message holds an https link to GitHub or pdlab.dev, the DM gets one "Open" button for the first one (PET-1092).
 
 **`POST /v1/post`** is the Discord hub's front door. It takes `from`, `message`, `severity`
 (`page`, `digest`, `info` or `log`) and an optional `key`. It gives every event an `AL-` ID and
@@ -117,6 +117,10 @@ pass posts no comment, holds nothing and merges nothing. It needs `DESK_QWEN_URL
 This pass reads a diff over 12,000 characters in parts of 9,000, split at file and hunk
 boundaries. One `block` blocks the diff. A diff that needs more than 16 parts is `too-large`.
 The fallback pass that runs while Codex is out does not split, so a long diff still holds there.
+
+The desk also writes each `Claude review:` line it reads on a head to the ledger. `lab_reviews`
+returns a `score`: Qwen against Codex, or Claude, on the same head, beside what always
+blocking would have agreed on.
 
 `DESK_HOSTED_REVIEW=haiku|sonnet|opus` asks a hosted model about each tier 1 head that waits
 for a Claude review, and posts the `Claude review:` line with the findings and the cost. The
