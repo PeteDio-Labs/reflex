@@ -17,6 +17,7 @@ import { discordNotifier } from './discord.js';
 import { GitHubApp } from './github.js';
 import { DeskStore } from './store.js';
 import { CodexGradeStore } from './codex-grades.js';
+import { hostedReviewer, type HostedProvider, type HostedReviewer } from './hosted.js';
 import { logger } from '../utils/index.js';
 import type { Notifier } from './desk.js';
 
@@ -112,6 +113,7 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
     github,
     codex,
     qwen: s.fallback ? qwenReviewer(s.fallback.qwen, env) : undefined,
+    hosted: s.hostedReview ? hostedFromEnv(s.hostedReview.provider, env) : undefined,
     shadowReviewer: s.qwenShadow && s.fallback ? shadowQwenReviewer(s.fallback.qwen, env) : undefined,
     store,
     grades,
@@ -167,6 +169,16 @@ export function deskHealth(): { state: string; reason?: string; codex?: CodexQuo
   if (deskState.state === 'misconfigured') return { state: 'misconfigured', reason: deskState.reason };
   if (!desk) return { state: deskState.state === 'ready' ? 'starting' : 'off' };
   return { state: 'running', ...desk.status(), codex: codexQuota.snapshot() };
+}
+
+/** The hosted tier 1 review goes through llm-gateway only: it holds the key, the cap and the record. */
+export function hostedFromEnv(provider: HostedProvider, env: { LLM_GATEWAY_URL?: string; LLM_GATEWAY_TOKEN?: string; LLM_GATEWAY_JOBS?: string }): HostedReviewer | undefined {
+  const gateway = gatewayFromEnv(env.LLM_GATEWAY_URL, env.LLM_GATEWAY_TOKEN, env.LLM_GATEWAY_JOBS);
+  if (!gateway) {
+    logger.error('[Desk] DESK_HOSTED_REVIEW is set but the llm gateway is not, so the hosted review is off');
+    return undefined;
+  }
+  return hostedReviewer(gateway, provider);
 }
 
 /** The record-only pass (CHG-0027): through llm-gateway only, so every call is on its record. */
