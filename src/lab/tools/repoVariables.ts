@@ -8,6 +8,7 @@
  * variable is named, so a reader knows it exists, and its value stays unread by the caller.
  */
 import { z } from 'zod';
+import { GITHUB_API, githubHeaders } from '../../vendors/github.js';
 import { repoReadToken, type RepoTokenOptions } from './githubToken.js';
 import { fetchWithTimeout, LabToolError, type LabTool } from './types.js';
 
@@ -38,8 +39,8 @@ export function repoVariablesTool(cfg: Omit<RepoTokenOptions, 'repo' | 'permissi
       }
       const res = await fetchWithTimeout(
         cfg.fetchImpl ?? fetch,
-        `https://api.github.com/repos/PeteDio-Labs/${repo}/actions/variables?per_page=30`,
-        { headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'user-agent': 'lab-agent' }, redirect: 'error' },
+        `${GITHUB_API}/repos/PeteDio-Labs/${repo}/actions/variables?per_page=30`,
+        { headers: githubHeaders('lab-agent', token), redirect: 'error' },
         15_000,
         'GitHub variables',
       );
