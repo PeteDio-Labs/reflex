@@ -461,7 +461,6 @@ The lab MCP serves three more reads that the `/lab` loop does not:
 | `check_http` | One GET or HEAD request to `pdlab.dev`, a subdomain or `192.168.50.x`: status, timing and a few headers. It returns no body and follows no redirect |
 | `get_now_playing` | tracerr's Plex read: who is watching. It gates Plex patching (`PET-815`). It needs the tracerr token |
 | `preview_change` | The `pr-touch` and plan comments CI posts on a `petedio-iac` or `petedio-media-iac` PR: what it touches, with flags. It reads comments from `github-actions[bot]` only and reports a missing comment as missing |
-| `list_repo_variables` | The Actions variables of `petedio-iac` or `petedio-media-iac`. Values show for the allowlisted switches only; others are named. MCP only. Needs the GitHub App permission "Variables: read" (PET-1146) |
 | `get_machine_state` | Scrape targets and failed units on guests 223, 233 and 247 from Prometheus, and Vault's seal state and version from `sys/health`. MCP only (PET-1144) |
 | `get_glance` | One small summary for a phone widget: a headline with the worst thing first, what is down, the `lab-write` taps and PRs that wait on Pedro, the PRs merged today, open and closed threads, the staging box, and how many items the job board gained today. Each section says whether it was read |
 
