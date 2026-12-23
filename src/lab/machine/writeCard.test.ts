@@ -14,7 +14,7 @@ const card: Proposal = { action: 'download', kind: 'movie', title: 'Dune', label
 function run(plan: object, question: string, opts: { propose: boolean }, give: () => unknown = () => card) {
   const seen: unknown[] = [];
   const search = {
-    name: 'request_action', description: 'r', input: z.object({ action: z.string(), title: z.string().optional(), season: z.number().optional() }),
+    name: 'request_action', description: 'r', input: z.object({ action: z.string(), title: z.string().optional(), season: z.number().optional(), kind: z.string().optional() }),
     run: async (a: unknown) => { seen.push(a); return { source: 'library', data: { proposal: give() } }; },
   } as LabTool;
   return runMachine(question, new Map([['request_action', search]]), scripted([text(JSON.stringify(plan))]), 'qwen', new AbortController().signal, opts).then((out) => ({ out, seen }));
@@ -29,6 +29,24 @@ describe('cardArgs', () => {
     expect(cardArgs('download', { intent: 'download', title: 'Runner', year: 2019, steps: [] }, 'get Runner 2019')).toBeNull();
     expect(cardArgs('replace', { intent: 'replace', title: 'Dune', steps: [] }, 'Dune is the wrong movie')).toBeNull();
     expect(cardArgs('download', { intent: 'download', steps: [] }, 'get it')).toBeNull();
+  });
+});
+
+describe('cardArgs, what the user typed', () => {
+  const dl = (title: string) => ({ intent: 'download' as const, title, steps: [] });
+  it('takes the kind from the question, so a tapped choose card resolves', () => {
+    expect(cardArgs('download', dl('Fargo'), 'Download the series Fargo')).toEqual({ action: 'download', title: 'Fargo', kind: 'series' });
+    expect(cardArgs('download', dl('Fargo'), 'get the movie Fargo')).toEqual({ action: 'download', title: 'Fargo', kind: 'movie' });
+    expect(cardArgs('download', dl('The Truman Show'), 'get The Truman Show')).toEqual({ action: 'download', title: 'The Truman Show' });
+  });
+  it('hands back an unsaid title, a typed year and an episode, and keeps a title with a year in it', () => {
+    expect(cardArgs('download', dl('Arrival'), 'get me that alien one')).toBeNull();
+    expect(cardArgs('download', dl('Arrival'), 'get it', 'is Arrival in the library')).toEqual({ action: 'download', title: 'Arrival' });
+    expect(cardArgs('download', dl('Runner'), 'get Runner 2019')).toBeNull();
+    expect(cardArgs('download', { ...dl('Andor'), season: 2 }, 'get Andor s2e5')).toBeNull();
+    expect(cardArgs('download', dl('Andor'), 'get Andor episode 5')).toBeNull();
+    expect(cardArgs('download', dl('Blade Runner 2049'), 'get Blade Runner 2049')).toEqual({ action: 'download', title: 'Blade Runner 2049' });
+    expect(cardArgs('download', { ...dl('Andor'), season: 2 }, 'get Andor S02')).toEqual({ action: 'download', title: 'Andor', season: 2 });
   });
 });
 

@@ -202,7 +202,7 @@ async function runMachineInner(
         return finish(plan.ask_user.question, false);
       }
       const search = opts.propose ? tools.get('request_action') : undefined;
-      const args = search ? cardArgs(intent, validatePlan(plan, question, available).plan, question) : null;
+      const args = search ? cardArgs(intent, validatePlan(plan, question, available).plan, question, history.filter((h) => h.role === 'user').map((h) => h.content).join(' ')) : null;
       if (search && args) {
         emit('propose', { title: args.title });
         // The deadline covers this call too: a slow dry run must not return after the caller gave up.

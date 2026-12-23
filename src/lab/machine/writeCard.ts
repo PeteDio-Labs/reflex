@@ -12,18 +12,36 @@ import type { Plan } from './plan.js';
 
 export const CARD_INTENTS: readonly string[] = ['download', 'subtitles'];
 
-/** The arguments for request_action, or null when the original loop should take the question. */
-export function cardArgs(intent: string, plan: Plan, question: string): { action: string; title: string; season?: number } | null {
+export interface CardArgs { action: string; title: string; season?: number; kind?: 'series' | 'movie' }
+
+/** Lower case, with every run of punctuation as one space, so "Andor:" and "andor" read as one. */
+const plain = (s: string): string => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+
+/**
+ * The arguments for request_action, or null when the original loop should take the question.
+ * `earlier` is what the user said before, so a title from the last turn still counts.
+ */
+export function cardArgs(intent: string, plan: Plan, question: string, earlier = ''): CardArgs | null {
   if (!CARD_INTENTS.includes(intent) || !plan.title || plan.year !== undefined) return null;
-  if (intent !== 'download') return { action: intent, title: plan.title };
+  // The model can copy a title from its prompt or make one up. Only words the user typed become a card.
+  if (!plain(`${earlier} ${question}`).includes(plain(plan.title))) return null;
+  // The rest is read without the title, so "Blade Runner 2049" or "The Truman Show" says nothing about a year or a kind.
+  const rest = plain(question).replace(plain(plan.title), ' ');
+  // A year picks between two films, and an episode is narrower than a season. The original loop handles both.
+  if (/ (1[89]|2[01])\d\d | episodes? | s\d+ ?e\d+ | e\d+ /.test(rest)) return null;
+  const movie = / (movie|film) /.test(rest);
+  const series = / (series|show) /.test(rest);
+  // A choose card's reply names the kind ("Download the series Fargo"), and it must reach the library.
+  const kind = movie === series ? {} : { kind: movie ? ('movie' as const) : ('series' as const) };
+  if (intent !== 'download') return { action: intent, title: plan.title, ...kind };
   // A season counts only when the question says that very one. A model that invents one would narrow the search.
-  const said = plan.season !== undefined && new RegExp(`(?:\\bseason\\s*|\\bs)0*${plan.season}(?!\\d)`, 'i').test(question);
-  if (!said && /\bseasons?\b|\bs\d/i.test(question)) return null;
-  return { action: intent, title: plan.title, ...(said ? { season: plan.season } : {}) };
+  const said = plan.season !== undefined && new RegExp(` (season |s)0*${plan.season} `).test(rest);
+  if (!said && / seasons? | s\d/.test(rest)) return null;
+  return { action: intent, title: plan.title, ...(said ? { season: plan.season } : {}), ...kind };
 }
 
 /** The card for those arguments, or null when request_action gave none. A "choose" card asks which title. */
-export async function writeCard(search: LabTool, args: { action: string; title: string; season?: number }): Promise<{ proposal: Proposal; answer: string } | null> {
+export async function writeCard(search: LabTool, args: CardArgs): Promise<{ proposal: Proposal; answer: string } | null> {
   const r = await callTool(search, args);
   if (!r.ok) return null;
   try {
