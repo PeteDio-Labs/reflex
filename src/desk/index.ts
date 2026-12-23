@@ -111,6 +111,7 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
     github,
     codex,
     qwen: s.fallback ? qwenReviewer(s.fallback.qwen, env) : undefined,
+    shadowReviewer: s.qwenShadow && s.fallback ? shadowQwenReviewer(s.fallback.qwen, env) : undefined,
     store,
     grades,
     ledger,
@@ -152,6 +153,20 @@ export function deskHealth(): { state: string; reason?: string; codex?: CodexQuo
   if (deskState.state === 'misconfigured') return { state: 'misconfigured', reason: deskState.reason };
   if (!desk) return { state: deskState.state === 'ready' ? 'starting' : 'off' };
   return { state: 'running', ...desk.status(), codex: codexQuota.snapshot() };
+}
+
+/** The record-only pass (CHG-0027): through llm-gateway only, so every call is on its record. */
+export function shadowQwenReviewer(q: QwenSettings, env: { LLM_GATEWAY_URL?: string; LLM_GATEWAY_TOKEN?: string; LLM_GATEWAY_JOBS?: string }): QwenReviewer | undefined {
+  const gateway = gatewayFromEnv(env.LLM_GATEWAY_URL, env.LLM_GATEWAY_TOKEN, env.LLM_GATEWAY_JOBS);
+  if (!gateway) {
+    logger.error('[Desk] DESK_QWEN_SHADOW is on but the llm gateway is not set, so the record-only pass is off');
+    return undefined;
+  }
+  return gatewayReviewer(gateway, { ...q, priority: 9 }, {
+    review: async () => {
+      throw new Error('the llm gateway is unreachable, and the record-only pass does not ask Ollama direct');
+    },
+  });
 }
 
 /** Through llm-gateway when LLM_GATEWAY_URL and LLM_GATEWAY_TOKEN are both set, and Ollama direct otherwise. */

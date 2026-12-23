@@ -750,7 +750,7 @@ describe('record-only Qwen pass (CHG-0027)', () => {
     let asked = 0;
     gh.reviews = [];
     const desk = makeDesk({ qwenShadow: true }, store, undefined, {
-      qwen: { review: async () => (asked++, 'block') },
+      shadowReviewer: { review: async () => (asked++, 'block') },
       ledger: { record: async (r) => (records.push(r), true) },
     });
     const first = await desk.evaluate(REPO, 5);
@@ -762,13 +762,14 @@ describe('record-only Qwen pass (CHG-0027)', () => {
     expect(records).toEqual([expect.objectContaining({ by: 'qwen', sha: HEAD, verdict: 'changes-requested', requestedBy: 'desk-shadow' })]);
     expect(store.get(REPO, 5).qwen).toBeUndefined();
     expect(store.ledgerForPr(REPO, 5)).toHaveLength(1);
+    expect(desk.qwenLedger().judged).toBe(0);
     expect(gh.merges).toEqual([]);
     expect(gh.comments.filter((c) => c.includes('Qwen'))).toEqual([]);
   });
 
   it('is off unless asked for', async () => {
     let asked = 0;
-    const desk = makeDesk({}, new DeskStore(':memory:'), undefined, { qwen: { review: async () => (asked++, 'clean') } });
+    const desk = makeDesk({}, new DeskStore(':memory:'), undefined, { shadowReviewer: { review: async () => (asked++, 'clean') } });
     await desk.poll();
     await settle(desk);
     expect(asked).toBe(0);

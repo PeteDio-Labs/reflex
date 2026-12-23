@@ -25,7 +25,7 @@ import type { ClassifierSource, RunPython } from './classify.js';
 import { classify } from './classify.js';
 import type { QwenReviewer } from './qwen.js';
 import type { CodexGradeStore, GradeSummary } from './codex-grades.js';
-import { checkGate, decide, blockingRounds, MAX_ROUNDS, QUEUE_MAX_TRIES, type Decision, type Facts, QWEN_MAX_TRIES } from './decide.js';
+import { checkGate, decide, blockingRounds, MAX_ROUNDS, QUEUE_MAX_TRIES, type Decision, type Facts, QWEN_MAX_TRIES, type QwenVerdict } from './decide.js';
 import type { DeskSettings } from './config.js';
 import type { GitHubApp } from './github.js';
 import type { DeskStore, Outgoing } from './store.js';
@@ -58,6 +58,8 @@ export interface DeskDeps {
   codex: CodexQueue;
   /** The Codex-out fallback reviewer (PET-751). Absent keeps the Codex-only gate. */
   qwen?: QwenReviewer;
+  /** The record-only pass's own reviewer: lower priority, gateway only, and no shared breaker with the fallback. */
+  shadowReviewer?: QwenReviewer;
   store: DeskStore;
   /** Codex's grades of Qwen's verdicts (PET-899). Absent turns grading off. Never read into a Qwen prompt. */
   grades?: CodexGradeStore;
@@ -624,7 +626,8 @@ export class MergeDesk {
 
   /** What the Insight tab shows about the fallback: every count says what it covers. */
   qwenLedger(): QwenLedger {
-    const rows = this.deps.store.ledger();
+    // The record-only rows are not fallback verdicts, so these counts leave them out.
+    const rows = this.deps.store.ledger().filter((r) => r.by !== 'shadow');
     const qwen = rows.filter((r) => r.by === 'qwen');
     const count = (v: string) => qwen.filter((r) => r.verdict === v).length;
     const merged = rows.filter((r) => r.mergedAt);
@@ -650,7 +653,7 @@ export class MergeDesk {
    * against the other reviewers. It sets no memory `decide` reads, posts no comment and merges nothing.
    */
   private shadowQwen(repo: string, n: number, f: Facts, d: Decision): void {
-    const { settings, qwen, store, log } = this.deps;
+    const { settings, shadowReviewer: qwen, store, log } = this.deps;
     const { pull } = f;
     const sha = pull.headSha;
     if (!settings.qwenShadow || !qwen || this.shadowBusy) return;
@@ -669,18 +672,9 @@ export class MergeDesk {
       if (verdict === 'unreadable' && tries < QWEN_MAX_TRIES) return;
       store.update(repo, n, { qwenShadow: { sha, tries, done: true } });
       // A fallback verdict that arrived meanwhile owns the row.
-      if (store.get(repo, n).qwen?.sha !== sha) store.ledgerJudge({ repo, pr: n, sha, tier: f.classification.tier, by: 'qwen', verdict });
-      await this.deps.ledger?.record({
-        repo,
-        pr: n,
-        sha,
-        by: 'qwen',
-        type: reviewTypeOf(f.classification.tier, 'qwen').type,
-        state: 'done',
-        verdict: verdict === 'clean' ? 'no-blocking' : verdict === 'block' ? 'changes-requested' : verdict,
-        requestedBy: 'desk-shadow',
-      });
-      log.info(`merge desk: recorded a Qwen verdict on ${repo}#${n} at ${short(sha)}; it decides nothing`);
+      if (store.get(repo, n).qwen?.sha !== sha) store.ledgerJudge({ repo, pr: n, sha, tier: f.classification.tier, by: 'shadow', verdict });
+      const journalled = await this.journalQwen(repo, n, sha, f.classification.tier, verdict, 'desk-shadow');
+      log.info(`merge desk: recorded a Qwen verdict on ${repo}#${n} at ${short(sha)}${journalled ? '' : ' in the desk table only'}; it decides nothing`);
     })()
       .catch((err) => log.warn(`merge desk: the record-only Qwen review of ${repo}#${n} failed: ${String(err).slice(0, 200)}`))
       .finally(() => {
@@ -690,11 +684,27 @@ export class MergeDesk {
     this.inflight.add(run);
   }
 
+  /** Writes one Qwen verdict to the review ledger. False when the ledger is off or the write failed. */
+  private async journalQwen(repo: string, n: number, sha: string, tier: number, verdict: QwenVerdict, requestedBy: string): Promise<boolean> {
+    return (
+      (await this.deps.ledger?.record({
+        repo,
+        pr: n,
+        sha,
+        by: 'qwen',
+        type: reviewTypeOf(tier, 'qwen').type,
+        state: 'done',
+        verdict: verdict === 'clean' ? 'no-blocking' : verdict === 'block' ? 'changes-requested' : verdict,
+        requestedBy,
+      })) ?? false
+    );
+  }
+
   /** Runs the Qwen pass on one head, records the word, comments, and decides again. */
   private async runQwen(repo: string, n: number, sha: string, title: string): Promise<void> {
     const { store, github, qwen } = this.deps;
     if (!qwen) return;
-    let verdict: import('./decide.js').QwenVerdict = 'unreadable';
+    let verdict: QwenVerdict = 'unreadable';
     try {
       verdict = await qwen.review({ title, diff: await github.diff(repo, n) });
     } catch (err) {
@@ -704,6 +714,7 @@ export class MergeDesk {
     const tries = (store.get(repo, n).qwen?.sha === sha ? store.get(repo, n).qwen?.tries ?? 0 : 0) + 1;
     store.update(repo, n, { qwen: { sha, verdict, at: new Date().toISOString(), tries } });
     store.ledgerJudge({ repo, pr: n, sha, tier: 1, by: 'qwen', verdict });
+    await this.journalQwen(repo, n, sha, 1, verdict, 'desk-fallback');
     // The verdict is saved first: a failed comment must not lose it or skip the decision.
     await this.report(repo, n, {
       comment: `Merge desk: Codex is out, so a local Qwen review read \`${short(sha)}\` and answered **${verdict}**. ${verdict === 'clean' ? 'Checks and the other gates still decide the merge.' : verdict === 'unreadable' && tries < 3 ? 'The desk tries again in about ten minutes.' : 'The PR waits for a push or a person.'}`,

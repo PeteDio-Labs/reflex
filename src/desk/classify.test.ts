@@ -68,3 +68,12 @@ describe('classify', () => {
     await expect(classify('r', [], source(), 'python3')).rejects.toThrow('changes no files');
   });
 });
+
+it('names the repo to the classifier, so it can pick a tier profile', async () => {
+  let seen: string[] = [];
+  await classify('petedio-search', [{ path: 'a.md' }], source({}), 'python3', async (argv) => {
+    seen = argv;
+    return { exitCode: 0, stdout: JSON.stringify({ tier: 0, floor_note: null, paths: [{ path: 'a.md', tier: 0, reason: 'docs' }] }), stderr: '' };
+  });
+  expect(seen[seen.indexOf('--repo') + 1]).toBe('petedio-search');
+});
