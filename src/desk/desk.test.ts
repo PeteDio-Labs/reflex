@@ -146,7 +146,7 @@ const runPython = async (argv: string[]) => {
   const list = await Bun.file(argv[argv.indexOf('--paths-from') + 1]!).text();
   const paths = list.split('\n').filter(Boolean);
   const two = (p: string) => p.endsWith('.tf') || (rulesGuardDesk && TIER2_CANARIES.includes(p));
-  const rows = paths.map((p) => ({ path: p, tier: two(p) ? 2 : p.startsWith('scripts/') ? 1 : 0, reason: 'fixture' }));
+  const rows = paths.map((p) => ({ path: p, tier: two(p) ? 2 : 0, reason: 'fixture' }));
   return { exitCode: 0, stdout: JSON.stringify({ tier: Math.max(...rows.map((r) => r.tier)), floor_note: null, paths: rows }), stderr: '' };
 };
 
@@ -777,6 +777,11 @@ describe('record-only Qwen pass (CHG-0027)', () => {
 });
 
 describe('hosted tier 1 review (CHG-0027)', () => {
+  const scriptsAreTier1: DeskDeps['runPython'] = async (argv) => {
+    const paths = (await Bun.file(argv[argv.indexOf('--paths-from') + 1]!).text()).split('\n').filter(Boolean);
+    const rows = paths.map((p) => ({ path: p, tier: p.endsWith('.tf') || TIER2_CANARIES.includes(p) ? 2 : p.startsWith('scripts/') ? 1 : 0, reason: 'fixture' }));
+    return { exitCode: 0, stdout: JSON.stringify({ tier: Math.max(...rows.map((r) => r.tier)), floor_note: null, paths: rows }), stderr: '' };
+  };
   const on = { hostedReview: { provider: 'haiku' as const, dailyMax: 5 }, claudeReviewers: new Set(['desk[bot]']) };
   const answer = (verdict: 'clean' | 'block' | 'unreadable', findings = '') => ({ provider: 'haiku' as const, review: async () => ({ verdict, findings, costUsd: 0.0012 }) });
   const tier1 = () => {
@@ -786,7 +791,7 @@ describe('hosted tier 1 review (CHG-0027)', () => {
 
   it('posts the line once with the cost, and quotes the findings safely', async () => {
     tier1();
-    const desk = makeDesk(on, new DeskStore(':memory:'), undefined, { hosted: answer('block', '@petedillo ``` x.sh:1') });
+    const desk = makeDesk(on, new DeskStore(':memory:'), undefined, { hosted: answer('block', '@petedillo ``` x.sh:1'), runPython: scriptsAreTier1 });
     await desk.evaluate(REPO, 5);
     await settle(desk);
     await desk.evaluate(REPO, 5);
@@ -807,7 +812,7 @@ describe('hosted tier 1 review (CHG-0027)', () => {
       [{}, 'clean', 'scripts/x.sh'],
     ] as const) {
       gh.files = [{ path }];
-      const desk = makeDesk(over, new DeskStore(':memory:'), undefined, { hosted: answer(verdict) });
+      const desk = makeDesk(over, new DeskStore(':memory:'), undefined, { hosted: answer(verdict), runPython: scriptsAreTier1 });
       await desk.evaluate(REPO, 5);
       await settle(desk);
     }
