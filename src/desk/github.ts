@@ -10,8 +10,8 @@
  */
 import { createSign } from 'node:crypto';
 import type { PullComment } from './claude-review.js';
+import { GITHUB_API as API, githubHeaders } from '../vendors/github.js';
 
-const API = 'https://api.github.com';
 const REQUEST_TIMEOUT_MS = 20_000;
 
 export interface PullSummary {
@@ -124,12 +124,7 @@ export class GitHubApp {
   }
 
   private headers(bearer: string): Record<string, string> {
-    return {
-      Accept: 'application/vnd.github+json',
-      Authorization: `Bearer ${bearer}`,
-      'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': 'pete-bot-merge-desk',
-    };
+    return githubHeaders('pete-bot-merge-desk', bearer);
   }
 
   async request(path: string, init: { method?: string; body?: unknown; accept?: string } = {}): Promise<Response> {

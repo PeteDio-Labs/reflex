@@ -10,6 +10,8 @@
  * ⚠ THE DISPATCH API RETURNS NO RUN ID. The caller mints a request id, keys.yml echoes it into its run name, and
  * findRun() matches on it. A run that never appears comes back as exactly that.
  */
+import { GITHUB_API as API, githubHeaders } from '../vendors/github.js';
+
 export const KEY_ACTIONS = ['list', 'sync', 'rotate', 'renew', 'reissue'] as const;
 export type KeyAction = (typeof KEY_ACTIONS)[number];
 /** Actions that name one agent. Keep in step with keys.yml. */
@@ -30,7 +32,6 @@ export interface RunRef {
   conclusion: string | null;
 }
 
-const API = 'https://api.github.com';
 const TIMEOUT_MS = 15_000;
 
 export function newRequestId(now = Date.now()): string {
@@ -43,10 +44,7 @@ export function createKeysClient(cfg: KeysConfig, fetchImpl: typeof fetch = fetc
     fetchImpl(`${API}${path}`, {
       ...init,
       headers: {
-        Accept: 'application/vnd.github+json',
-        Authorization: `Bearer ${cfg.token}`,
-        'X-GitHub-Api-Version': '2022-11-28',
-        'User-Agent': 'pete-bot',
+        ...githubHeaders('pete-bot', cfg.token),
         ...(init.headers as Record<string, string> | undefined),
       },
       signal: AbortSignal.timeout(TIMEOUT_MS),
