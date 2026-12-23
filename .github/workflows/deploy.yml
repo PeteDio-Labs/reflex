@@ -14,6 +14,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      barrier:
+        description: "Deploy Barrier (LXC 225) only, and leave pete-bot alone"
+        type: boolean
+        default: false
 
 concurrency:
   group: deploy-pete-bot # serialize deploys against LXC 237
@@ -25,6 +30,7 @@ permissions:
 
 jobs:
   deploy:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.barrier) }}
     # ⚠ PIN x64. [self-hosted, homelab] also matches pete-pi-1, which is arm64. A run
     # there fails on the docker socket — and that is the lucky outcome, because this job
     # COMPILES the binary on the runner and 237 is amd64, so an arm64 build would install
@@ -760,5 +766,143 @@ jobs:
       # a revoked app breaks while /health stays perfectly green.
 
       - name: Remove the staged key, certificate and secrets
+        if: always()
+        run: rm -f "$RUNNER_TEMP/lxc_ssh_key" "$RUNNER_TEMP/lxc_ssh_key.pub" "$RUNNER_TEMP/lxc_ssh_key-cert.pub" "$RUNNER_TEMP/extra.json" "$RUNNER_TEMP/vault.hdr" "$RUNNER_TEMP/sign.json" "$RUNNER_TEMP/signed.json"
+
+  # Barrier (PET-1280, CHG-0032): the read-only door for an agent's key, on LXC 225. It lives in this
+  # workflow because the Vault role deploy-barrier pins deploy.yml on main. A push deploys it only
+  # when the repository variable BARRIER_DEPLOY is `on`, because the host and the role have to exist
+  # first (petedio-iac docs/runbooks/barrier.md). Before that, dispatch with barrier set to true.
+  barrier:
+    if: >-
+      ${{ github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.barrier) ||
+      (github.event_name == 'push' && vars.BARRIER_DEPLOY == 'on')) }}
+    runs-on: [self-hosted, linux, x64, homelab]
+    env:
+      SERVICE: barrier
+      PLAYBOOK: services/configure-barrier.yml
+      BINARY: dist/barrier
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          path: app
+          persist-credentials: false
+
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+          repository: PeteDio-Labs/petedio-iac
+          path: iac
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      # --ignore-scripts for the same reason as the deploy job above (PET-1257).
+      - name: Test, then compile the standalone binary
+        working-directory: app
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun test src/barrier
+          bun run build:barrier-binary
+          test -x "$BINARY"
+          file -b "$BINARY" | grep -q '^ELF 64-bit.*x86-64' \
+            || { echo "::error title=deploy::$BINARY is not a Linux x86-64 binary"; exit 1; }
+
+      - name: Encode the Vault CA
+        id: vault_ca
+        run: echo "b64=$(base64 -w0 iac/environments/homelab/vault-ca.crt)" >> "$GITHUB_OUTPUT"
+
+      - name: Mint a Vault token from the GitHub OIDC identity
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github
+          role: deploy-barrier
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          tlsSkipVerify: false
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: true
+
+      - name: Stage the extra vars as a file, never as arguments
+        run: |
+          umask 077
+          python3 - <<'PY'
+          import json, os, ssl, sys, urllib.request
+
+          ctx = ssl.create_default_context(cafile=os.environ["VAULT_CA"])
+          req = urllib.request.Request(
+              "https://192.168.50.223:8200/v1/kv/data/services/barrier",
+              headers={"X-Vault-Token": os.environ["VAULT_TOKEN"]},
+          )
+          data = json.load(urllib.request.urlopen(req, context=ctx, timeout=30))["data"]["data"]
+          extra = {"barrier_binary_src": "/src/" + os.environ["BINARY"], "ansible_ssh_private_key_file": "/key"}
+          for field in ("muse_token", "mtrace_token", "grants"):
+              value = data.get(field, "")
+              if not value:
+                  print(f"::error title=deploy::kv/services/barrier has no {field}. Run scripts/seed-barrier.sh.")
+                  sys.exit(1)
+              if field != "grants":
+                  print(f"::add-mask::{value}")
+              extra["barrier_" + field] = value
+          json.dump(extra, open(os.environ["OUT"], "w"))
+          print(f"staged {len(extra)} extra vars, 3 of them from Vault")
+          PY
+        env:
+          OUT: ${{ runner.temp }}/extra.json
+          VAULT_CA: ${{ github.workspace }}/iac/environments/homelab/vault-ca.crt
+
+      - name: Sign a deploy SSH certificate
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/lxc_ssh_key"
+          principal="deploy-$SERVICE"
+          ssh-keygen -q -t ed25519 -N '' -C "$principal" -f "$key"
+          python3 -c 'import json,sys; print(json.dumps({"public_key": open(sys.argv[1]).read().strip()}))' "$key.pub" > "$RUNNER_TEMP/sign.json"
+          printf 'X-Vault-Token: %s\n' "$VAULT_TOKEN" > "$RUNNER_TEMP/vault.hdr"
+          if ! curl -sS --fail-with-body --cacert "$VAULT_CA" -m 15 -H @"$RUNNER_TEMP/vault.hdr" \
+              -X POST --data @"$RUNNER_TEMP/sign.json" \
+              "https://192.168.50.223:8200/v1/ssh-client-signer/sign/$principal" > "$RUNNER_TEMP/signed.json"; then
+            echo "::error title=deploy::Vault refused to sign the key: $(head -c 300 "$RUNNER_TEMP/signed.json")"
+            exit 1
+          fi
+          python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["signed_key"].strip())' \
+            "$RUNNER_TEMP/signed.json" > "$key-cert.pub"
+          ssh-keygen -L -f "$key-cert.pub" | grep -q "^ *$principal\$" \
+            || { echo "::error title=deploy::the certificate does not name the $principal principal"; exit 1; }
+          curl -sS --fail --cacert "$VAULT_CA" -m 10 -o /dev/null -H @"$RUNNER_TEMP/vault.hdr" \
+            -X POST https://192.168.50.223:8200/v1/auth/token/revoke-self \
+            || echo "::warning title=deploy::could not revoke the Vault token; it expires with its TTL"
+          rm -f "$RUNNER_TEMP/vault.hdr" "$RUNNER_TEMP/sign.json" "$RUNNER_TEMP/signed.json"
+        env:
+          VAULT_CA: ${{ github.workspace }}/iac/environments/homelab/vault-ca.crt
+
+      # The image is pinned by digest and every Python package by version and hash (deploy-requirements.txt, made
+      # with pip-compile --generate-hashes from ansible==13.8.0): the `ansible` package bundles
+      # community.general and ansible.posix, so no collection download runs while the deploy key is mounted.
+      # openssh-client comes from Debian's signed archive and is not pinned: that is the one open
+      # input. Raise a pin in a reviewed PR. ansible-playbook exits 0 when no host matches, so a guard fails the deploy instead.
+      - name: Deploy
+        run: |
+          docker run --rm --network host \
+            -v "$PWD/iac:/iac:ro" \
+            -v "$PWD/app:/src:ro" \
+            -v "$RUNNER_TEMP/lxc_ssh_key:/key:ro" \
+            -v "$RUNNER_TEMP/lxc_ssh_key-cert.pub:/key-cert.pub:ro" \
+            -v "$RUNNER_TEMP/extra.json:/extra.json:ro" \
+            -w /iac/ansible \
+            -e ANSIBLE_HOST_KEY_CHECKING=False \
+            -e PLAYBOOK="$PLAYBOOK" \
+            python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b sh -c '
+              apt-get update -q >/dev/null && apt-get install -y -q --no-install-recommends openssh-client >/dev/null &&
+              pip install -q --no-cache-dir --require-hashes -r /src/deploy-requirements.txt &&
+              if ansible-playbook -i inventory/ "playbooks/$PLAYBOOK" --list-hosts | grep -q "hosts (0):"; then
+                echo "::error title=deploy::No hosts matched. The inventory does not carry this service."; exit 1;
+              fi &&
+              ansible-playbook -i inventory/ "playbooks/$PLAYBOOK" -e @/extra.json'
+
+      - name: Remove the staged secrets
         if: always()
         run: rm -f "$RUNNER_TEMP/lxc_ssh_key" "$RUNNER_TEMP/lxc_ssh_key.pub" "$RUNNER_TEMP/lxc_ssh_key-cert.pub" "$RUNNER_TEMP/extra.json" "$RUNNER_TEMP/vault.hdr" "$RUNNER_TEMP/sign.json" "$RUNNER_TEMP/signed.json"
