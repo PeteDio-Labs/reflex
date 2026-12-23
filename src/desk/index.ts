@@ -9,7 +9,7 @@ import { loadDeskSettings, type DeskState, type DeskEnv } from './config.js';
 import { CodexQueue } from './codex.js';
 import { codexUsageReporter } from './codex-usage.js';
 import { CodexQuotaWatch, type CodexQuotaState } from './codex-quota.js';
-import { CodexReviewRequests } from './review-requests.js';
+import { CodexReviewRequests, RESUME_AFTER_MS } from './review-requests.js';
 import { hippocampusLedger, offLedger } from './review-ledger.js';
 import { backfillReviews } from './review-backfill.js';
 import { MergeDesk, type DeskStatus } from './desk.js';
@@ -97,6 +97,7 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
   logger.info(`[Desk] Review ledger ${ledger === offLedger ? 'off' : `on (${ledgerUrl})`}`);
   reviewRequests = new CodexReviewRequests({
     ledger,
+    saved: store,
     queue: codex,
     github,
     // A requested review may name a review-only repo, which the desk never polls, so only a desk repo gets the mark.
@@ -119,6 +120,19 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
     log: logger,
   });
   desk.start();
+  // PET-1143: a restart used to forget every unfinished request. A failed resume runs again, three times in all.
+  const resume = (left: number): void => {
+    setTimeout(() => {
+      void reviewRequests!
+        .resume()
+        .then((r) => {
+          logger.info(`[Desk] Codex requests resumed: read ${r.read}, queued ${r.queued}, settled ${r.settled}, dropped ${r.dropped}, failed ${r.failed}`);
+          if (r.failed > 0 && left > 1) resume(left - 1);
+        })
+        .catch((err) => logger.error(`[Desk] Codex request resume failed: ${String(err).slice(0, 200)}`));
+    }, RESUME_AFTER_MS).unref();
+  };
+  resume(3);
   // CHG-0024: backfill the ledger from the last 10 days of Codex reviews. Idempotent through the store, so every start is
   // safe. DESK_LEDGER_BACKFILL_DAYS=0 turns it off, and a larger number (at most 90) reaches further back.
   const backfillRaw = (env.DESK_LEDGER_BACKFILL_DAYS ?? '').trim();

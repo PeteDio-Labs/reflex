@@ -50,6 +50,15 @@ export interface LedgerRow {
   outcome: 'reverted' | 'held' | null;
 }
 
+export interface SavedRequest {
+  repo: string;
+  n: number;
+  effort: 'low' | 'medium' | 'high';
+  sha: string;
+  /** When the thread first asked. */
+  since: string;
+}
+
 export class DeskStore {
   private readonly db: Database;
   private readonly getStmt: Statement;
@@ -77,6 +86,14 @@ export class DeskStore {
         review_key TEXT PRIMARY KEY,
         written_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS codex_requests (
+        pr       TEXT PRIMARY KEY,
+        repo     TEXT NOT NULL,
+        n        INTEGER NOT NULL,
+        effort   TEXT NOT NULL,
+        sha      TEXT NOT NULL,
+        since    TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS desk_prs (
         pr         TEXT PRIMARY KEY,
         memory     TEXT NOT NULL,
@@ -96,6 +113,19 @@ export class DeskStore {
 
   markBackfilled(key: string): void {
     this.db.prepare('INSERT OR IGNORE INTO review_backfill (review_key, written_at) VALUES (?, ?)').run(key, new Date().toISOString());
+  }
+
+  /** PET-1143: thread requests for Codex that have no result yet, so a restart can queue them again. */
+  codexPending(): SavedRequest[] {
+    return this.db.query('SELECT repo, n, effort, sha, since FROM codex_requests').all() as SavedRequest[];
+  }
+
+  codexSave(r: SavedRequest): void {
+    this.db.query('INSERT OR REPLACE INTO codex_requests (pr, repo, n, effort, sha, since) VALUES (?, ?, ?, ?, ?, ?)').run(`${r.repo}#${r.n}`, r.repo, r.n, r.effort, r.sha, r.since);
+  }
+
+  codexDone(repo: string, n: number): void {
+    this.db.query('DELETE FROM codex_requests WHERE pr = ?').run(`${repo}#${n}`);
   }
 
   get(repo: string, n: number): DeskMemory {
