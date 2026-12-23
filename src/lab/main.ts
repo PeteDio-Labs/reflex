@@ -33,10 +33,11 @@ import { whatChangedTool } from './tools/changes.js';
 import { alertTool, listPostsTool } from './tools/alerts.js';
 import { notifyPedroTool } from './tools/notifyPedro.js';
 import { runHippocampusTidy } from './hippocampusTidy.js';
+import { alertLogAnswers, runHostWatchdog } from './hostWatchdog.js';
 import { runLogDigest } from './logDigest.js';
 import { askQwenTool } from './tools/askQwen.js';
 import { cortexStatusTool, embedTool, transcribeTool } from './tools/labModels.js';
-import { askClaudeTool, claudeBatchReadTool, claudeBatchSubmitTool } from './tools/askClaude.js';
+import { askClaudeTool, claudeBatchReadTool, claudeBatchSubmitTool, claudeUsageTool } from './tools/askClaude.js';
 import { catchUpTool, journalAppendTool, journalReadTool, noteReadTool, noteWriteTool, notesListTool } from './tools/hippocampus.js';
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
 import { glanceTool } from './tools/glance.js';
@@ -223,6 +224,29 @@ if (cfg.hippocampusTidy && cfg.llmGateway) {
   log('hippocampus tidy off: no llm gateway is configured, and the tidy only runs where every call is audited');
 }
 
+// The host watchdog (Pedro, 2026-12-21). It reads each host's heartbeat note with the tidy token and pings through the
+// hub, so it runs only where both the tidy config and the notify config exist. Every 10 minutes, one run at a time.
+if (cfg.hippocampusTidy && cfg.drift.notifyUrl && cfg.drift.notifyToken) {
+  const tidyCfg = cfg.hippocampusTidy;
+  const wdCfg = {
+    baseUrl: tidyCfg.baseUrl,
+    tidyToken: tidyCfg.tidyToken,
+    notifyUrl: cfg.drift.notifyUrl,
+    notifyToken: cfg.drift.notifyToken,
+    statePath: process.env.LAB_WATCHDOG_STATE ?? 'host-watchdog-state.json',
+  };
+  const sentLog: number[] = [];
+  const answers = alertLogAnswers(cfg.alertLogPath ?? '');
+  const runWatchdog = singleFlight(() => runHostWatchdog(wdCfg, { answers, sentLog, log }));
+  const tick = (): void => {
+    runWatchdog()
+      .then((o) => log('host watchdog', { summary: o.line }))
+      .catch((err) => log('host watchdog failed', { level: 'error', error: (err as Error).message }));
+  };
+  setInterval(tick, 10 * 60_000);
+  log('host watchdog scheduled', { everyMinutes: 10, state: wdCfg.statePath });
+}
+
 // The overnight log digest (PET-1151). Needs Loki, the tidy token (it writes the proposals note) and the gateway.
 if (cfg.logDigest.mode === 'on') {
   if (cfg.hippocampusTidy && cfg.llmGateway && cfg.loki) {
@@ -352,7 +376,7 @@ if (cfg.mcp) {
   if (cfg.llmGateway) mcpTools.set('cortex_status', cortexStatusTool(cfg.llmGateway));
   if (cfg.llmDoor) for (const t of [embedTool(cfg.llmDoor), transcribeTool(cfg.llmDoor)]) mcpTools.set(t.name, t);
   // The hosted Claude lanes (CHG-0012), through the same gateway: priced, audited and held to its $50 monthly cap. A gateway with the hosted lanes off answers 4xx and the tool reports it.
-  if (cfg.llmGateway) for (const t of [askClaudeTool(cfg.llmGateway), claudeBatchSubmitTool(cfg.llmGateway), claudeBatchReadTool(cfg.llmGateway)]) mcpTools.set(t.name, t);
+  if (cfg.llmGateway) for (const t of [askClaudeTool(cfg.llmGateway), claudeBatchSubmitTool(cfg.llmGateway), claudeBatchReadTool(cfg.llmGateway), claudeUsageTool(cfg.llmGateway)]) mcpTools.set(t.name, t);
   if (cfg.codexReview) for (const t of [queueCodexReviewTool(cfg.codexReview), codexReviewStatusTool(cfg.codexReview)]) mcpTools.set(t.name, t);
   // PET-815: threads and the Mac gate Plex patching on who is watching. This is the one tracerr read the MCP serves; the lab loop keeps its own media tools.
   if (cfg.tracerr) {

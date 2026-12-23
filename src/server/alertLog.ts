@@ -14,7 +14,7 @@
  * after the DM or edit succeeds, so the log holds what Discord showed. Past 8 MiB the log rotates
  * to one older generation.
  */
-import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { config } from '../config.js';
@@ -35,7 +35,7 @@ export interface AlertEvent {
   ts: string;
   id: string;
   /** `notify`, `report` and `desk` are the free-text DMs: /v1/notify, the scheduled reports and the merge desk. */
-  kind: 'down' | 'up' | 'info' | 'notify' | 'report' | 'desk' | 'hub';
+  kind: 'down' | 'up' | 'info' | 'notify' | 'report' | 'desk' | 'hub' | 'answer';
   monitors: string[];
   detail: string;
   requestId?: string;
@@ -48,6 +48,8 @@ export interface AlertEvent {
   hint?: boolean;
   hintBy?: 'local' | 'hosted' | 'reads';
   changes?: number;
+  /** `answer` events only: the id of the button Pedro tapped. */
+  action?: string;
 }
 
 export { redact };
@@ -78,7 +80,7 @@ export function standaloneAlertId(monitor: string): string {
 }
 
 /** Append one event under an ID that alertShortId made. Never throws, and never blocks the alert. */
-export function recordAlert(kind: AlertEvent['kind'], id: string, monitors: string[], detail: string, extra: Pick<AlertEvent, 'severity' | 'outcome' | 'via' | 'hint' | 'hintBy' | 'changes'> = {}): void {
+export function recordAlert(kind: AlertEvent['kind'], id: string, monitors: string[], detail: string, extra: Pick<AlertEvent, 'severity' | 'outcome' | 'via' | 'hint' | 'hintBy' | 'changes' | 'action'> = {}): boolean {
   try {
     const names = monitors.slice(0, 40);
     const rid = currentRequestId();
@@ -95,7 +97,7 @@ export function recordAlert(kind: AlertEvent['kind'], id: string, monitors: stri
     // The probe detail stays out of it.
     logger.info(`[alert] id=${id} kind=${kind} monitors=${names.join(',')}${extra.outcome ? ` outcome=${extra.outcome}` : ''}`);
     const path = alertLogPath();
-    if (!path) return;
+    if (!path) return false;
     const dir = dirname(path);
     if (!madeDirs.has(dir)) {
       mkdirSync(dir, { recursive: true, mode: 0o750 });
@@ -115,7 +117,35 @@ export function recordAlert(kind: AlertEvent['kind'], id: string, monitors: stri
       }
     }
     appendFileSync(path, `${JSON.stringify(event)}\n`, { encoding: 'utf8', mode: 0o640 });
+    return true;
   } catch (err) {
     logger.warn(`[alertLog] cannot record ${id}: ${err instanceof Error ? err.message : String(err)}`);
+    return false;
   }
+}
+
+/** Pedro's recorded button taps, oldest first. Reads the live log and its one rotated generation. Never throws. */
+export function readAnswers(alertId?: string): { id: string; action: string; at: string }[] {
+  const path = alertLogPath();
+  const out: { id: string; action: string; at: string }[] = [];
+  if (!path) return out;
+  for (const p of [`${path}.1`, path]) {
+    try {
+      if (!existsSync(p)) continue;
+      for (const line of readFileSync(p, 'utf8').split('\n')) {
+        if (!line.includes('"answer"')) continue;
+        try {
+          const e = JSON.parse(line) as Partial<AlertEvent>;
+          if (e.kind === 'answer' && typeof e.id === 'string' && typeof e.action === 'string' && typeof e.ts === 'string' && (!alertId || e.id === alertId)) {
+            out.push({ id: e.id, action: e.action, at: e.ts });
+          }
+        } catch {
+          // An unreadable line is skipped, as get_alert does.
+        }
+      }
+    } catch (err) {
+      logger.warn(`[alertLog] cannot read answers from ${p}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return out;
 }

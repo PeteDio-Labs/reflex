@@ -40,3 +40,17 @@ export function readBatch(s: GatewaySettings, id: string, hint: { caller: string
   const q = hint ? `?caller=${encodeURIComponent(hint.caller)}&provider=${encodeURIComponent(hint.provider)}` : '';
   return call(s, `/v1/batch/${encodeURIComponent(id)}${q}`, { method: 'GET' }, 45_000, fetchImpl);
 }
+
+export interface HostedUsage {
+  month: string;
+  capUsd: number;
+  hostedSpendUsd: number;
+  remainingUsd: number;
+}
+
+/** This month's hosted totals. A reply without the numbers is a failure, never a zero. */
+export async function readUsage(s: GatewaySettings, fetchImpl: typeof fetch = fetch): Promise<HostedUsage> {
+  const u = (await call(s, '/v1/usage', { method: 'GET' }, 15_000, fetchImpl)) as Partial<HostedUsage>;
+  if (typeof u.month !== 'string' || ![u.capUsd, u.hostedSpendUsd, u.remainingUsd].every((n) => typeof n === 'number')) throw new Error('llm gateway usage reply has no totals');
+  return u as HostedUsage;
+}

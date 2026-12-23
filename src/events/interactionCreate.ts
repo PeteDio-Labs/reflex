@@ -24,6 +24,8 @@ import { size as openIncidents } from '../server/alertStore.js';
 import { askTotal, askDuration } from '../metrics/index.js';
 import { getDesk } from '../desk/index.js';
 import { BUTTON_PREFIX, type MergeDesk } from '../desk/desk.js';
+import { HUB_BUTTON_PREFIX, parseHubCustomId } from '../hub/hub.js';
+import { readAnswers, recordAlert } from '../server/alertLog.js';
 import { getReports } from '../reports/index.js';
 import { REPORT_NAMES, type ReportName } from '../reports/settings.js';
 import { askMedia } from '../clients/mediaAgent.js';
@@ -291,6 +293,43 @@ async function handleDeskButton(interaction: ButtonInteraction, desk: MergeDesk 
   }
 }
 
+/**
+ * A hub quick-action button. Owner only. The first tap records an `answer` event and edits the DM
+ * to show it with the buttons gone; a later tap on the same alert is ignored. The record is written
+ * before any await, so two taps in one process cannot both pass the check.
+ */
+async function handleHubButton(interaction: ButtonInteraction): Promise<void> {
+  if (interaction.user.id !== config.discord.ownerUserId) {
+    askTotal.inc({ surface: 'hub', status: 'refused' });
+    logger.warn(`Refused a hub button from ${interaction.user.id}`);
+    await interaction.reply({ content: 'This app answers only the account that installed it.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  const button = parseHubCustomId(interaction.customId);
+  if (!button) {
+    await interaction.reply({ content: 'That button is not valid.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  if (readAnswers(button.alertId).length > 0) {
+    await interaction.reply({ content: 'Already answered.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  // A tap that did not reach the log is refused, so the DM never shows an answer that get_alert cannot read.
+  if (!recordAlert('answer', button.alertId, ['hub'], button.actionId, { action: button.actionId })) {
+    askTotal.inc({ surface: 'hub', status: 'failure' });
+    await interaction.reply({ content: 'I could not record that tap. Try it again.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  askTotal.inc({ surface: 'hub', status: 'success' });
+  const label = (interaction.component as { label?: string | null } | undefined)?.label ?? button.actionId;
+  try {
+    await interaction.deferUpdate();
+    await interaction.editReply({ content: `${interaction.message.content}\nAnswered: ${label}`.slice(0, 2000), components: [] });
+  } catch (err) {
+    logger.warn(`hub button: answer recorded but the DM was not edited: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 /** Renders what a confirmed proposal did. Every ending is said: success, failure and still running. */
 export function resultMessage(r: ProposalResult): { content?: string; embeds?: EmbedBuilder[] } {
   if (r.kind === 'text') return { content: `${r.ok ? '✅' : '❌'} ${r.text}`.slice(0, 1900) };
@@ -410,6 +449,10 @@ export function createInteractionHandler(deps: InteractionDeps = {}) {
   return async function onInteraction(interaction: Interaction): Promise<void> {
     if (typeof interaction.isButton === 'function' && interaction.isButton() && interaction.customId.startsWith(`${BUTTON_PREFIX}:`)) {
       await handleDeskButton(interaction, desk());
+      return;
+    }
+    if (typeof interaction.isButton === 'function' && interaction.isButton() && interaction.customId.startsWith(`${HUB_BUTTON_PREFIX}:`)) {
+      await handleHubButton(interaction);
       return;
     }
     if (typeof interaction.isButton === 'function' && interaction.isButton() && interaction.customId.startsWith('media:')) {

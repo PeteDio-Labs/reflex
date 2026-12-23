@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { CodexReviewRequests, parseQuota } from './review-requests.js';
 import { CODEX_LOGIN } from './codex.js';
+import { DeskStore } from './store.js';
 import type { QueueResult } from './codex.js';
 
 const log = { info() {}, warn() {}, error() {} };
@@ -8,7 +9,7 @@ const review = (commitId: string, first = '## Codex review: No blocking findings
   id: 1, author: CODEX_LOGIN, commitId, state: 'COMMENTED', body: `${first}\nbody`, htmlUrl: 'https://x/r/1', submittedAt: '2026-11-15T00:00:00Z',
 });
 
-function setup(opts: { onQueued?: (repo: string, pr: number, sha: string) => void; open?: boolean; head?: string; reviews?: ReturnType<typeof review>[]; result?: QueueResult; afterRun?: () => void } = {}) {
+function setup(opts: { onQueued?: (repo: string, pr: number, sha: string) => void; open?: boolean; head?: string; reviews?: ReturnType<typeof review>[]; result?: QueueResult; afterRun?: () => void; saved?: DeskStore } = {}) {
   let head = opts.head ?? 'aaaaaaa1';
   const reviews = [...(opts.reviews ?? [])];
   const calls: string[] = [];
@@ -26,7 +27,7 @@ function setup(opts: { onQueued?: (repo: string, pr: number, sha: string) => voi
     getPull: async () => ({ state: opts.open === false ? 'closed' : 'open', merged: false, headSha: head }) as never,
     listReviews: async () => reviews as never,
   };
-  const reqs = new CodexReviewRequests({ queue, github, repos: ['petedio-iac', 'pete-bot'], log, onQueued: opts.onQueued });
+  const reqs = new CodexReviewRequests({ queue, github, repos: ['petedio-iac', 'pete-bot'], log, onQueued: opts.onQueued, saved: opts.saved });
   return { reqs, calls, release, reviews, setHead: (h: string) => (head = h) };
 }
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -149,5 +150,33 @@ describe('result', () => {
     s.release();
     await settle();
     expect((await s.reqs.request('petedio-iac', 5)).kind).toBe('queued');
+  });
+});
+
+describe('a restart (PET-1143)', () => {
+  it('queues an unfinished request again, and forgets it once it has a result', async () => {
+    const saved = new DeskStore(':memory:');
+    await setup({ saved }).reqs.request('petedio-iac', 5, 'high');
+    const next = setup({ saved });
+    expect(await next.reqs.resume()).toEqual({ read: 1, queued: 1, settled: 0, dropped: 0, failed: 0 });
+    next.release();
+    await settle();
+    expect(next.calls).toEqual(['petedio-iac 5 high']);
+    expect(saved.codexPending()).toEqual([]);
+  });
+
+  it('drops a day-old request, and settles one that was reviewed meanwhile', async () => {
+    const saved = new DeskStore(':memory:');
+    saved.codexSave({ repo: 'petedio-iac', n: 5, effort: 'medium', sha: 'aaaaaaa1', since: '2000-01-01T00:00:00Z' });
+    saved.codexSave({ repo: 'pete-bot', n: 6, effort: 'medium', sha: 'aaaaaaa1', since: new Date().toISOString() });
+    const { reqs, calls } = setup({ saved, reviews: [review('aaaaaaa1')] });
+    expect(await reqs.resume()).toEqual({ read: 2, queued: 0, settled: 1, dropped: 1, failed: 0 });
+    expect(calls).toEqual([]);
+    expect(saved.codexPending()).toEqual([]);
+  });
+
+  it('says nothing is queued when no request and no review exist', async () => {
+    const { reqs } = setup();
+    expect((await reqs.status('petedio-iac', 5)).note).toContain('request it again');
   });
 });

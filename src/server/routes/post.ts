@@ -13,7 +13,7 @@ import { ActionRowBuilder, ButtonBuilder, ButtonStyle, type Client, type DMChann
 import { config } from '../../config.js';
 import { logger } from '../../utils/index.js';
 import { recordAlert, standaloneAlertId } from '../alertLog.js';
-import { RepeatGate, SEVERITIES, wantsDm, type Outcome, type Poster, type Severity } from '../../hub/hub.js';
+import { RepeatGate, SEVERITIES, hubCustomId, wantsDm, type Outcome, type Poster, type Severity } from '../../hub/hub.js';
 
 const PostSchema = z.object({
   from: z.string().trim().min(1).max(100),
@@ -30,6 +30,12 @@ const PostSchema = z.object({
     .array(z.object({ label: z.string().trim().min(1).max(80), url: z.string().url().max(500).refine((u) => u.startsWith('https://'), 'https only') }).strict())
     .max(5)
     .optional(),
+  /** Up to four quick-action buttons. Pedro's tap is recorded and `get_alert` reads it back. */
+  actions: z
+    .array(z.object({ id: z.string().regex(/^[a-z0-9-]{1,24}$/), label: z.string().min(1).max(30) }))
+    .max(4)
+    .refine((a) => new Set(a.map((x) => x.id)).size === a.length, { message: 'duplicate action id' })
+    .optional(),
 });
 
 /** The bot this process runs, as the DM poster. */
@@ -40,9 +46,14 @@ export function discordPoster(client: Client, ownerUserId: string): Poster {
       const dm = (await user.createDM()) as DMChannel;
       // A sender can type anything, so no mention in it may ping anyone.
       const taps = opts?.taps ?? [];
-      const components = taps.length
-        ? [new ActionRowBuilder<ButtonBuilder>().addComponents(taps.map((t) => new ButtonBuilder().setLabel(t.label).setStyle(ButtonStyle.Link).setURL(t.url)))]
-        : [];
+      const actions = opts?.actions ?? [];
+      const rows: ActionRowBuilder<ButtonBuilder>[] = [];
+      if (actions.length > 0 && opts?.alertId) {
+        const alertId = opts.alertId;
+        rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(actions.map((a) => new ButtonBuilder().setCustomId(hubCustomId(alertId, a.id)).setLabel(a.label).setStyle(ButtonStyle.Secondary))));
+      }
+      if (taps.length) rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(taps.map((t) => new ButtonBuilder().setLabel(t.label).setStyle(ButtonStyle.Link).setURL(t.url))));
+      const components = rows;
       const sent = await dm.send({ content: text, allowedMentions: { parse: [] }, ...(components.length ? { components } : {}) });
       return { messageId: sent.id };
     },
@@ -62,13 +73,13 @@ export function createPostHandler(poster: Poster, gate: RepeatGate = new RepeatG
       res.status(400).json({ error: 'bad payload', detail: parsed.error.issues.slice(0, 3) });
       return;
     }
-    const { from, message, key, taps } = parsed.data;
+    const { from, message, key, taps, actions } = parsed.data;
     const sent = parsed.data.severity;
     const severity: Severity = (SEVERITIES as readonly string[]).includes(sent) ? (sent as Severity) : 'log';
     const gateKey = key ? JSON.stringify([from, key]) : '';
     const id = standaloneAlertId(from);
     let via = 'reflex';
-    const record = (outcome: Outcome): void => recordAlert('hub', id, [from], message, { severity: sent, outcome, via });
+    const record = (outcome: Outcome): void => void recordAlert('hub', id, [from], message, { severity: sent, outcome, via });
 
     if (!wantsDm(severity)) {
       record('recorded');
@@ -83,8 +94,9 @@ export function createPostHandler(poster: Poster, gate: RepeatGate = new RepeatG
     try {
       const text = `**${from}**\n${message}\n-# ref ${id}`;
       let sent: { messageId: string } | null = null;
-      // Link buttons need Reflex's bot (the Synapse poster sends plain text), so a post with taps stays on Reflex.
-      if (parsed.data.bot === 'synapse' && synapse && !taps?.length) {
+      const hasButtons = Boolean(taps?.length || actions?.length);
+      // Buttons need Reflex's bot (the Synapse poster sends plain text, and Reflex receives the tap), so a post with buttons stays on Reflex.
+      if (parsed.data.bot === 'synapse' && synapse && !hasButtons) {
         try {
           sent = await synapse.post(text);
           via = 'synapse';
@@ -93,7 +105,7 @@ export function createPostHandler(poster: Poster, gate: RepeatGate = new RepeatG
           logger.warn(`/v1/post: Synapse could not send (${err instanceof Error ? err.message : 'unknown'}), falling back to Reflex (${id})`);
         }
       }
-      sent ??= await (taps?.length ? poster.post(text, { taps }) : poster.post(text));
+      sent ??= await (hasButtons ? poster.post(text, { ...(taps?.length ? { taps } : {}), ...(actions?.length ? { actions, alertId: id } : {}) }) : poster.post(text));
       record('posted');
       logger.info(`/v1/post posted from ${from} as ${sent.messageId} via ${via} (${id})`);
       res.json({ ok: true, id, outcome: 'posted' satisfies Outcome, messageId: sent.messageId, via });
