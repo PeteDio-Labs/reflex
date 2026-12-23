@@ -870,6 +870,17 @@ export class MergeDesk {
     } catch (err) {
       return fail(`the approval was refused: ${String(err)}`);
     }
+    if (this.deps.settings.queueRepos?.has(repo)) {
+      try {
+        await github.enqueue(repo, n, sha);
+      } catch (err) {
+        return fail(String(err));
+      }
+      // The queue merges later, on its own checks. The desk records the add, not a merge.
+      store.update(repo, n, { mergeQueuedSha: sha });
+      await this.report(repo, n, { comment: `Merge desk: added \`${short(sha)}\` to the merge queue (${how}; ${evidence}).` });
+      return { ok: true, message: `Added ${short(sha)} to the merge queue.` };
+    }
     let result: Awaited<ReturnType<GitHubApp['merge']>>;
     try {
       result = await github.merge(repo, n, sha, f.pull.title);

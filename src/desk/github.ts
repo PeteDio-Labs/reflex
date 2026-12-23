@@ -395,6 +395,26 @@ export class GitHubApp {
     return text;
   }
 
+  /**
+   * Adds a PR to its branch's merge queue, pinned to `sha`. GitHub has this in GraphQL only.
+   * A refusal comes back as HTTP 200 with `errors`, so both count as a failure.
+   */
+  async enqueue(repo: string, n: number, sha: string): Promise<void> {
+    const what = `adding ${repo}#${n} to the merge queue`;
+    const pull = await this.json<{ node_id?: string }>(what, `${this.repoPath(repo)}/pulls/${n}`);
+    if (!pull.node_id) throw new Error(`${what}: the PR has no node id`);
+    const res = await this.json<{ data?: { enqueuePullRequest?: { mergeQueueEntry?: { id?: string } | null } | null }; errors?: { message?: string }[] }>(what, '/graphql', {
+      method: 'POST',
+      body: {
+        query: 'mutation($id: ID!, $oid: GitObjectID!) { enqueuePullRequest(input: { pullRequestId: $id, expectedHeadOid: $oid }) { mergeQueueEntry { id } } }',
+        variables: { id: pull.node_id, oid: sha },
+      },
+    });
+    if (res.errors?.length || !res.data?.enqueuePullRequest?.mergeQueueEntry?.id) {
+      throw new Error(`${what}: ${res.errors?.map((e) => e.message).join('; ').slice(0, 300) || 'GitHub returned no queue entry'}`);
+    }
+  }
+
   /** First lines of the newest commits on a branch. A failed read throws; an empty list is a real answer only with no throw. */
   async recentCommitSubjects(repo: string, branch: string, count = 100): Promise<string[]> {
     const raw = await this.json<{ commit: { message: string } }[]>(

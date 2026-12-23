@@ -124,6 +124,10 @@ The hosted review waits `DESK_HOSTED_AFTER_MS` (default 20 minutes) for another 
 never outranks one, and stays out of a PR that any reviewer has blocked. A small model can
 still be talked into `CLEAN` by text in a diff, so it covers tier 1 only.
 
+`DESK_QUEUE_REPOS` names the repos whose default branch has a merge queue. There the desk
+approves and adds the PR to the queue, and GitHub merges it after the queue's checks. Turn
+the queue on in GitHub and set this together: with a queue on, a direct merge is refused.
+
 What the desk needs on the host is in `.env.example`: Reflex's own GitHub App key, an
 ssh key that codex-248 forces to `codex-review-gate`, a pinned `known_hosts` for 248, and
 `python3` with PyYAML for the classifier. The App needs **Contents** and **Pull requests**

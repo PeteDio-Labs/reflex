@@ -52,6 +52,8 @@ export interface DeskSettings {
   fallback?: { afterMs: number; qwen: import('./qwen.js').QwenSettings } | null;
   /** CHG-0027: Qwen also reads every open head and only records its verdict. Needs `fallback` for the reviewer. */
   qwenShadow?: boolean;
+  /** CHG-0027: repos whose branch has a merge queue. The desk adds a PR to the queue there instead of merging. */
+  queueRepos?: Set<string>;
   /** CHG-0027: the hosted model that reviews tier 1 heads through llm-gateway. Absent or null is off. */
   hostedReview?: { provider: 'haiku' | 'sonnet' | 'opus'; dailyMax: number; afterMs: number } | null;
   codex: {
@@ -101,6 +103,7 @@ export interface DeskEnv {
   DESK_QWEN_URL?: string;
   DESK_QWEN_MODEL?: string;
   DESK_QWEN_SHADOW?: string;
+  DESK_QUEUE_REPOS?: string;
   DESK_HOSTED_REVIEW?: string;
   DESK_HOSTED_DAILY_MAX?: string;
   DESK_HOSTED_AFTER_MS?: string;
@@ -248,6 +251,7 @@ export function loadDeskSettings(
       python: (env.DESK_PYTHON ?? '').trim() || 'python3',
       fallback,
       qwenShadow: shadow === 'on',
+      queueRepos: new Set(list(env.DESK_QUEUE_REPOS)),
       hostedReview: hostedOn ? { provider: hosted as 'haiku' | 'sonnet' | 'opus', dailyMax, afterMs: hostedAfterMs } : null,
       codex: { target: codexTarget, keyPath: codexKey, knownHostsPath: knownHosts, timeoutMs },
     },

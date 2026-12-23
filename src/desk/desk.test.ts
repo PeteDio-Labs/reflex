@@ -49,6 +49,12 @@ const codexReview = (verdict: string, commit = HEAD, at = '2026-10-16T01:00:00Z'
 class FakeGitHub {
   diff = async (): Promise<string> => 'diff';
   diffAt = async (): Promise<string> => 'diff';
+  enqueued: string[] = [];
+  enqueueError: Error | null = null;
+  enqueue = async (_repo: string, _n: number, sha: string): Promise<void> => {
+    if (this.enqueueError) throw this.enqueueError;
+    this.enqueued.push(sha);
+  };
   pull: PullDetail = {
     number: 5,
     title: 'Docs: tidy',
@@ -844,5 +850,24 @@ describe('a hosted line never outranks another review', () => {
     const human = claudeReviewOf('a', `Claude review: Changes requested at ${head}`, 'u1', '2026-10-16T01:00:00Z', allowed)!;
     const bot = claudeReviewOf('desk', `Claude review: No blocking findings at ${head}\n${HOSTED_MARK}`, 'u2', '2026-10-16T02:00:00Z', allowed)!;
     expect(claudeOnHead([bot, human], HEAD, 'author')?.url).toBe('u1');
+  });
+});
+
+describe('merge queue repos (CHG-0027)', () => {
+  it('adds a PR to the queue once instead of merging it', async () => {
+    const desk = makeDesk({ queueRepos: new Set([REPO]) });
+    await desk.evaluate(REPO, 5);
+    await desk.evaluate(REPO, 5);
+    expect(gh.enqueued).toEqual([HEAD]);
+    expect(gh.merges).toEqual([]);
+    expect(gh.comments.filter((c) => c.includes('merge queue'))).toHaveLength(1);
+  });
+
+  it('merges nothing when the queue refuses', async () => {
+    gh.enqueueError = new Error('Resource not accessible by integration');
+    const desk = makeDesk({ queueRepos: new Set([REPO]) });
+    await desk.evaluate(REPO, 5);
+    expect(gh.merges).toEqual([]);
+    expect(gh.comments[0]).toContain('not accessible');
   });
 });

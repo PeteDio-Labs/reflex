@@ -58,6 +58,8 @@ export interface PrMemory {
   hosted?: { sha: string; tries: number; done?: boolean };
   /** When the desk first saw this head waiting. The hosted review waits its turn from here. */
   hostedSeen?: { sha: string; at: string };
+  /** The head the desk put in a merge queue. It does not add it twice. */
+  mergeQueuedSha?: string;
 }
 
 /** A failed Codex queue call is retried after this long, up to QUEUE_MAX_TRIES calls per head. */
@@ -157,6 +159,7 @@ export function decide(f: Facts): Decision {
   if (!f.authors.has(pull.author.toLowerCase())) return { kind: 'skip', reason: `author ${pull.author} is not on DESK_AUTHORS` };
   if (pull.baseRef !== f.defaultBranch) return { kind: 'skip', reason: `targets ${pull.baseRef}, not ${f.defaultBranch}` };
   if (pull.labels.includes(HOLD_LABEL)) return { kind: 'skip', reason: `labelled ${HOLD_LABEL}` };
+  if (f.memory.mergeQueuedSha === sha) return { kind: 'wait', reason: 'in the merge queue; if the queue drops it, push again' };
 
   const rounds = blockingRounds(f.codex);
   const allowed = MAX_ROUNDS + (f.memory.extraRounds ?? 0);
