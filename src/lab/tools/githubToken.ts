@@ -23,6 +23,8 @@ export interface RepoTokenOptions {
   privateKeyPem: string;
   /** The repository name inside the installation's account, such as `petedio-vault`. */
   repo: string;
+  /** What the token may do. `contents: read` unless a tool names another read. */
+  permissions?: Record<string, 'read'>;
   fetchImpl?: typeof fetch;
   now?: () => number;
 }
@@ -43,7 +45,7 @@ export function repoReadToken(opts: RepoTokenOptions): () => Promise<string> {
         ...githubHeaders('lab-agent', jwt),
         'content-type': 'application/json',
       },
-      body: JSON.stringify({ repositories: [opts.repo], permissions: { contents: 'read' } }),
+      body: JSON.stringify({ repositories: [opts.repo], permissions: opts.permissions ?? { contents: 'read' } }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!res.ok) {
