@@ -60,6 +60,8 @@ export interface PrMemory {
   hostedSeen?: { sha: string; at: string };
   /** The head the desk put in a merge queue. It does not add it twice. */
   mergeQueuedSha?: string;
+  /** What the desk needs when the queue merges that head, and whether it has said the queue dropped it. */
+  mergeQueued?: { tier: number; by: 'codex' | 'qwen' | 'ci' | 'claude'; dropped?: boolean };
 }
 
 /** A failed Codex queue call is retried after this long, up to QUEUE_MAX_TRIES calls per head. */
@@ -148,6 +150,20 @@ export function checkGate(f: Facts): { blocking: string[]; ignored: string[]; ex
 
 /** The wait the hosted review answers, so the two cannot drift apart. */
 export const WAITING_FOR_CLAUDE = 'waiting for a Claude review of the head';
+
+/**
+ * Why a head that waits in a merge queue must come out of it, or null. GitHub's queue does not
+ * read these, so the desk does.
+ */
+export function queueBlock(f: Facts): string | null {
+  const sha = f.pull.headSha;
+  if (f.pull.labels.includes(HOLD_LABEL)) return `labelled ${HOLD_LABEL}`;
+  if (f.unresolvedThreads > 0) return 'a review thread is open';
+  if (claudeOnHead(f.claude ?? [], sha, f.pull.author)?.verdict === 'changes-requested') return 'Claude requested changes on the head';
+  const codex = f.codex.filter((r) => r.commitId === sha).sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))[0];
+  if (codex?.verdict === 'changes-requested') return 'Codex requested changes on the head';
+  return null;
+}
 
 export function decide(f: Facts): Decision {
   const { pull } = f;

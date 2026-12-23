@@ -54,6 +54,12 @@ class FakeGitHub {
   enqueue = async (_repo: string, _n: number, sha: string): Promise<void> => {
     if (this.enqueueError) throw this.enqueueError;
     this.enqueued.push(sha);
+    this.queued = true;
+  };
+  queued = false;
+  inMergeQueue = async (): Promise<boolean> => this.queued;
+  dequeue = async (): Promise<void> => {
+    this.queued = false;
   };
   pull: PullDetail = {
     number: 5,
@@ -861,6 +867,32 @@ describe('merge queue repos (CHG-0027)', () => {
     expect(gh.enqueued).toEqual([HEAD]);
     expect(gh.merges).toEqual([]);
     expect(gh.comments.filter((c) => c.includes('merge queue'))).toHaveLength(1);
+  });
+
+  it('takes a held PR out of the queue, and records a queued merge', async () => {
+    const desk = makeDesk({ queueRepos: new Set([REPO]) });
+    await desk.poll();
+    expect(gh.queued).toBe(true);
+    gh.pull = { ...gh.pull, labels: ['merge-desk/hold'] };
+    await desk.poll();
+    expect(gh.queued).toBe(false);
+    expect(gh.comments.join()).toContain('out of the merge queue');
+    gh.pull = { ...gh.pull, labels: [] };
+    await desk.poll();
+    gh.pull = { ...gh.pull, merged: true, state: 'closed', mergeCommitSha: MERGED };
+    await desk.poll();
+    expect(gh.comments.join()).toContain('the queue merged');
+    expect(gh.merges).toEqual([]);
+  });
+
+  it('says once when the queue drops a head, and does not add it again', async () => {
+    const desk = makeDesk({ queueRepos: new Set([REPO]) });
+    await desk.poll();
+    gh.queued = false;
+    await desk.poll();
+    await desk.poll();
+    expect(gh.enqueued).toEqual([HEAD]);
+    expect(gh.comments.filter((c) => c.includes('queue dropped'))).toHaveLength(1);
   });
 
   it('merges nothing when the queue refuses', async () => {

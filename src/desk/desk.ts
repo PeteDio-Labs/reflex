@@ -25,7 +25,7 @@ import type { ClassifierSource, RunPython } from './classify.js';
 import { classify } from './classify.js';
 import type { QwenReviewer } from './qwen.js';
 import type { CodexGradeStore, GradeSummary } from './codex-grades.js';
-import { checkGate, decide, blockingRounds, MAX_ROUNDS, QUEUE_MAX_TRIES, type Decision, type Facts, QWEN_MAX_TRIES, type QwenVerdict, WAITING_FOR_CLAUDE } from './decide.js';
+import { checkGate, decide, blockingRounds, MAX_ROUNDS, QUEUE_MAX_TRIES, type Decision, type Facts, QWEN_MAX_TRIES, type QwenVerdict, WAITING_FOR_CLAUDE, queueBlock } from './decide.js';
 import type { DeskSettings } from './config.js';
 import type { GitHubApp } from './github.js';
 import type { DeskStore, Outgoing } from './store.js';
@@ -385,6 +385,7 @@ export class MergeDesk {
     const errors: string[] = [];
     try {
       await this.deliverPending(errors);
+      await this.followQueue(errors);
       for (const repo of this.deps.settings.repos) {
         let pulls;
         try {
@@ -460,6 +461,51 @@ export class MergeDesk {
       memory: store.get(repo, n),
       fallback: settings.fallback && this.deps.qwen ? { enabled: true, afterMs: settings.fallback.afterMs } : { enabled: false, afterMs: 0 },
     };
+  }
+
+  /**
+   * Follows each head the desk put in a merge queue: records the merge, takes a blocked one out,
+   * and says once when the queue dropped one.
+   */
+  private async followQueue(errors: string[]): Promise<void> {
+    const { store, github, settings } = this.deps;
+    for (const { repo, n, memory } of [...store.entries()]) {
+      const sha = memory.mergeQueuedSha;
+      const q = memory.mergeQueued;
+      if (!sha || !q) continue;
+      const clear = () => store.update(repo, n, { mergeQueuedSha: undefined, mergeQueued: undefined });
+      try {
+        const pull = await github.getPull(repo, n);
+        if (pull.merged && pull.mergeCommitSha) {
+          clear();
+          store.update(repo, n, { mergedSha: pull.mergeCommitSha });
+          if (q.by === 'qwen' || q.by === 'ci') store.ledgerMerged({ repo, pr: n, sha, tier: q.tier, by: q.by, mergedSha: pull.mergeCommitSha });
+          this.state.merged++;
+          await this.report(repo, n, { comment: `Merge desk: the queue merged \`${short(sha)}\` as \`${short(pull.mergeCommitSha)}\`.` });
+          continue;
+        }
+        // Closed, pushed, or the queue setting is gone: the next decision starts fresh.
+        const off = !settings.queueRepos?.has(repo);
+        if (pull.state !== 'open' || pull.headSha !== sha || off) {
+          if (off && pull.state === 'open' && (await github.inMergeQueue(repo, n))) await github.dequeue(repo, n);
+          clear();
+          continue;
+        }
+        const block = queueBlock(await this.facts(repo, n));
+        const queued = await github.inMergeQueue(repo, n);
+        if (block) {
+          if (queued) await github.dequeue(repo, n);
+          clear();
+          await this.report(repo, n, { comment: `Merge desk: took \`${short(sha)}\` out of the merge queue: ${block}.` });
+        } else if (!queued && !q.dropped) {
+          // The head stays marked, so the desk does not add it again in a loop.
+          store.update(repo, n, { mergeQueued: { ...q, dropped: true } });
+          await this.report(repo, n, { comment: `Merge desk: the queue dropped \`${short(sha)}\` without merging it. Push again to retry.` });
+        }
+      } catch (err) {
+        errors.push(`merge queue ${repo}#${n}: ${String(err)}`);
+      }
+    }
   }
 
   /** Reads one PR, decides, and acts. Returns the decision so a tap can explain itself. */
@@ -874,10 +920,11 @@ export class MergeDesk {
       try {
         await github.enqueue(repo, n, sha);
       } catch (err) {
-        return fail(String(err));
+        // A timed-out request may still have added it.
+        if (!(await github.inMergeQueue(repo, n).catch(() => false))) return fail(String(err));
       }
       // The queue merges later, on its own checks. The desk records the add, not a merge.
-      store.update(repo, n, { mergeQueuedSha: sha });
+      store.update(repo, n, { mergeQueuedSha: sha, mergeQueued: { tier: f.classification.tier, by } });
       await this.report(repo, n, { comment: `Merge desk: added \`${short(sha)}\` to the merge queue (${how}; ${evidence}).` });
       return { ok: true, message: `Added ${short(sha)} to the merge queue.` };
     }
