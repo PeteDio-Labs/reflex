@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { inputJsonSchema } from 'petedio-mcp-kit';
-import { askClaudeTool, BATCH_RATE_MAX, claudeBatchReadTool, claudeBatchSubmitTool, MAX_IN_FLIGHT, RATE_MAX } from './askClaude.js';
+import { askClaudeTool, BATCH_RATE_MAX, claudeBatchReadTool, claudeBatchSubmitTool, claudeUsageTool, MAX_IN_FLIGHT, RATE_MAX } from './askClaude.js';
 
 const gw = { url: 'http://127.0.0.1:3100', token: 'tok' };
 const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status });
@@ -75,5 +75,17 @@ describe('claude batch limits', () => {
     const t = claudeBatchSubmitTool(gw, { fetch: (async () => json({ batchId: 'b', processing: 'in_progress' }, 202)) as unknown as typeof fetch });
     for (let i = 0; i < BATCH_RATE_MAX; i++) await t.run({ provider: 'haiku', requests: [{ id: 'a', prompt: 'p' }] });
     await expect(t.run({ provider: 'haiku', requests: [{ id: 'a', prompt: 'p' }] })).rejects.toThrow('batches an hour');
+  });
+});
+
+describe('claude_usage', () => {
+  it('returns the totals from /v1/usage, and fails on a reply without them', async () => {
+    let url = '';
+    const t = claudeUsageTool(gw, { fetch: (async (u: string) => ((url = u), json({ month: '2026-12', capUsd: 50, hostedSpendUsd: 1.5, remainingUsd: 48.5 }))) as unknown as typeof fetch });
+    const out = await t.run({});
+    expect(url).toBe('http://127.0.0.1:3100/v1/usage');
+    expect(out.data).toMatchObject({ remainingUsd: 48.5 });
+    const bad = claudeUsageTool(gw, { fetch: (async () => json({})) as unknown as typeof fetch });
+    await expect(bad.run({})).rejects.toThrow('no totals');
   });
 });

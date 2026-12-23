@@ -36,7 +36,7 @@ import { runHippocampusTidy } from './hippocampusTidy.js';
 import { runLogDigest } from './logDigest.js';
 import { askQwenTool } from './tools/askQwen.js';
 import { cortexStatusTool, embedTool, transcribeTool } from './tools/labModels.js';
-import { askClaudeTool, claudeBatchReadTool, claudeBatchSubmitTool } from './tools/askClaude.js';
+import { askClaudeTool, claudeBatchReadTool, claudeBatchSubmitTool, claudeUsageTool } from './tools/askClaude.js';
 import { catchUpTool, journalAppendTool, journalReadTool, noteReadTool, noteWriteTool, notesListTool } from './tools/hippocampus.js';
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
 import { glanceTool } from './tools/glance.js';
@@ -352,7 +352,7 @@ if (cfg.mcp) {
   if (cfg.llmGateway) mcpTools.set('cortex_status', cortexStatusTool(cfg.llmGateway));
   if (cfg.llmDoor) for (const t of [embedTool(cfg.llmDoor), transcribeTool(cfg.llmDoor)]) mcpTools.set(t.name, t);
   // The hosted Claude lanes (CHG-0012), through the same gateway: priced, audited and held to its $50 monthly cap. A gateway with the hosted lanes off answers 4xx and the tool reports it.
-  if (cfg.llmGateway) for (const t of [askClaudeTool(cfg.llmGateway), claudeBatchSubmitTool(cfg.llmGateway), claudeBatchReadTool(cfg.llmGateway)]) mcpTools.set(t.name, t);
+  if (cfg.llmGateway) for (const t of [askClaudeTool(cfg.llmGateway), claudeBatchSubmitTool(cfg.llmGateway), claudeBatchReadTool(cfg.llmGateway), claudeUsageTool(cfg.llmGateway)]) mcpTools.set(t.name, t);
   if (cfg.codexReview) for (const t of [queueCodexReviewTool(cfg.codexReview), codexReviewStatusTool(cfg.codexReview)]) mcpTools.set(t.name, t);
   // PET-815: threads and the Mac gate Plex patching on who is watching. This is the one tracerr read the MCP serves; the lab loop keeps its own media tools.
   if (cfg.tracerr) {
