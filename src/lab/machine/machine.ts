@@ -144,6 +144,8 @@ async function runMachineInner(
   let closed = false;
   // The doctor's own JSON, kept whole: the capped copy in `records` can stop mid-object.
   let doctorData: unknown;
+  // The arguments the doctor actually ran with. The search card names what was diagnosed, never a later replan's title.
+  let doctorArgs: { title?: string; season?: number } = {};
   const emit = (state: State, detail: Record<string, unknown> = {}) => opts.onState?.({ state, requestId: currentRequestId(), ...detail });
 
   const finish = (answer: string, incomplete: boolean): MachineResult => ({
@@ -218,6 +220,7 @@ async function runMachineInner(
           if (!closed) toolCalls.push({ name: s.tool, ok: r.ok });
           if (r.ok) {
             if (s.tool === 'ask_doctor') {
+              doctorArgs = s.args as typeof doctorArgs;
               try { doctorData = (JSON.parse(r.text) as { data?: unknown }).data; } catch { notes.push('no search card: the doctor result did not parse'); }
             }
             const src = /"source":\s*"([^"]{0,200})/.exec(r.text)?.[1];
@@ -271,18 +274,18 @@ async function runMachineInner(
     // PROPOSE: only for "why is X missing", only when the doctor found the stack healthy and the title missing.
     // The card comes from request_action, so its dry run and library match apply. Nothing runs until a tap.
     const search = tools.get('request_action');
-    if (intent === 'missing' && plan.title && search && doctorData !== undefined) {
+    if (intent === 'missing' && doctorArgs.title && search && doctorData !== undefined) {
       const decision = searchIsNextStep(doctorData);
       if (!decision.propose) {
         notes.push(`no search card: ${decision.why}`);
       } else {
-        emit('propose', { title: plan.title });
+        emit('propose', { title: doctorArgs.title });
         // The deadline covers this step too: a slow library call or dry run must not return after the caller gave up.
         const timedOut = new Promise<'aborted'>((res) => {
           if (signal?.aborted) res('aborted');
           signal?.addEventListener('abort', () => res('aborted'), { once: true });
         });
-        const raced = await Promise.race([callTool(search, { action: 'download', title: plan.title, ...(plan.season !== undefined ? { season: plan.season } : {}) }), timedOut]);
+        const raced = await Promise.race([callTool(search, { action: 'download', title: doctorArgs.title, ...(doctorArgs.season !== undefined ? { season: doctorArgs.season } : {}) }), timedOut]);
         if (raced === 'aborted') {
           notes.push('no search card: the deadline passed');
           return finish(answer, anyFailed);
