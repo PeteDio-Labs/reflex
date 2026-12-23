@@ -1,0 +1,50 @@
+import { describe, expect, test } from 'bun:test';
+import { explainIncidentTool } from './incident.js';
+
+const NOW = Date.parse('2026-12-23T12:00:00Z');
+const gateway = { url: 'http://gw.test', token: 't' };
+
+function loki(events: string[], errors: string[], seen: string[] = []) {
+  const f = (async (u: string) => {
+    const url = new URL(u);
+    const q = url.searchParams.get('query')!;
+    seen.push(`${q} ${url.searchParams.get('start')} ${url.searchParams.get('end')}`);
+    const lines = q.startsWith('{job="events"}') ? events : errors;
+    const values = lines.map((l, i) => [`${BigInt(NOW - 60_000 + i) * 1_000_000n}`, l]);
+    return Response.json({ status: 'success', data: { result: lines.length ? [{ stream: { host: 'n8n-224' }, values }] : [] } });
+  }) as unknown as typeof fetch;
+  return { baseUrl: 'http://loki.test', fetch: f, now: () => NOW };
+}
+
+describe('explain_incident', () => {
+  test('sends the events and error lines to the gateway and returns them beside the reading', async () => {
+    const seen: string[] = [];
+    let body: { caller: string; prompt: string } | null = null;
+    const ask = (async (_u: string, init: RequestInit) => {
+      body = JSON.parse(String(init.body));
+      return Response.json({ message: { content: 'n8n stopped.' }, response: 'n8n stopped.', text: 'n8n stopped.' });
+    }) as unknown as typeof fetch;
+    const tool = explainIncidentTool(loki(['{"kind":"alert.firing","host":"n8n-224"}'], ['n8n: exit 1'], seen), gateway, { fetch: ask });
+    const out = await tool.run({ host: 'n8n-224' });
+    expect(out.source).toContain('1 event(s) and 1 error line(s)');
+    expect((out.data as { explanation: string }).explanation).toBe('n8n stopped.');
+    expect(body!.caller).toBe('incident-explain');
+    expect(body!.prompt).toContain('alert.firing');
+    expect(body!.prompt).toContain('n8n: exit 1');
+    expect(seen).toHaveLength(2);
+  });
+
+  test('asks no model when there is nothing to read', async () => {
+    const ask = (async () => {
+      throw new Error('must not be called');
+    }) as unknown as typeof fetch;
+    const out = await explainIncidentTool(loki([], []), gateway, { fetch: ask }).run({ host: 'n8n-224', minutes: 30 });
+    expect(out.source).toContain('no model was asked');
+  });
+
+  test('a gateway refusal reports the status and never the body', async () => {
+    const ask = (async () => new Response('secret prompt echo', { status: 429 })) as unknown as typeof fetch;
+    const tool = explainIncidentTool(loki([], ['boom']), gateway, { fetch: ask });
+    await expect(tool.run({ host: 'n8n-224' })).rejects.toThrow(/HTTP 429$/);
+  });
+});
