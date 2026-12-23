@@ -1,9 +1,9 @@
 /**
  * Does Qwen catch more with more context? (CHG-0027, PET-1237) `context-job.ts` runs it in Reflex;
- * `context-cli.ts` runs it from a clone.
+ * `context-cli.ts` prints its prompts from a clone.
  * Three arms on each case in context-cases.json:
- *   parts  the diff in 9,000 character parts at 8K context, as the desk's record-only pass reads it
- *   whole  the diff in one prompt at 32K context
+ *   parts  the diff in 9,000 character parts, as the desk's record-only pass splits it
+ *   whole  the diff in one prompt
  *   files  whole, plus the full text of each changed file at that head (and the Ansible inventory)
  *
  * ⚠ A PROMPT HOLDS REPOSITORY CONTENT ONLY. No title, PR body, commit message, review or finding goes in
@@ -14,8 +14,8 @@ import { buildPrompt, parseDiff, splitDiff, type ReplayPrompt } from './split.js
 export const ARMS = ['parts', 'whole', 'files'] as const;
 export type ContextArm = (typeof ARMS)[number];
 const PART_CHARS = 9_000;
-/** About 24K tokens: what is left of a 32K window after the system prompt and the reply. */
-export const MAX_PROMPT_CHARS = 70_000;
+/** About 13K tokens: what fits a 16K window beside the system prompt and the reply. */
+export const MAX_PROMPT_CHARS = 40_000;
 const INVENTORY = 'ansible/inventory/hosts.yml';
 
 export function contextPrompts(arm: ContextArm, diff: string, read: (path: string) => string | null): { prompts: ReplayPrompt[]; omitted: string[] } {
@@ -23,7 +23,7 @@ export function contextPrompts(arm: ContextArm, diff: string, read: (path: strin
   if (arm === 'parts') return { prompts: splitDiff(diff, PART_CHARS).map((c) => buildPrompt('(withheld)', c, paths)), omitted: [] };
   const whole = buildPrompt('(withheld)', { index: 1, total: 1, text: diff, files: paths }, paths);
   if (arm === 'whole') return { prompts: [whole], omitted: [] };
-  const wanted = paths.some((p) => p.startsWith('ansible/')) && !paths.includes(INVENTORY) ? [...paths, INVENTORY] : paths;
+  const wanted = paths.some((p) => p.startsWith('ansible/')) && !paths.includes(INVENTORY) ? [INVENTORY, ...paths] : paths;
   const blocks: string[] = [];
   const omitted: string[] = [];
   let used = whole.prompt.length;

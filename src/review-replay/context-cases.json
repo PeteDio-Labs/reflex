@@ -77,13 +77,6 @@
   "by": "claude"
  },
  {
-  "id": "iac988-be9cd15",
-  "pr": 988,
-  "head": "be9cd15b3e8567dbe08e34e55ede2b98f2b27d66",
-  "expect": "clean",
-  "by": "claude"
- },
- {
   "id": "iac987-330f321",
   "pr": 987,
   "head": "330f321d64340f0f8f76bd00351a426455ea210c",

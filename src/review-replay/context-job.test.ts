@@ -18,10 +18,11 @@ describe('context job (PET-1237)', () => {
       cases: [{ id: 'a', head: 'h', expect: 'block' }],
       log: { info: (m) => lines.push(m), warn: (m) => lines.push(m) },
       fetchImpl: (async (url: string) => new Response(String(url).includes('/compare/') ? diff : 'body')) as unknown as typeof fetch,
-      run: async () => {
+      pauseMs: 0,
+      ask: async () => {
         calls++;
         if (down) throw new Error('down');
-        return { id: 'a', replies: [], verdict: 'block', parts: ['block'] };
+        return 'VERDICT: BLOCK';
       },
     };
     expect(await runContextJob(deps)).toEqual({ done: 0, wanted: 6 });
@@ -32,5 +33,26 @@ describe('context job (PET-1237)', () => {
     calls = 0;
     await runContextJob(deps);
     expect(calls).toBe(0);
+  });
+
+  it('saves a run that fails twice as failed, so no restart asks it a third time', async () => {
+    let calls = 0;
+    const deps: ContextJobDeps = {
+      gateway: { url: 'http://g', token: 't' } as never,
+      path: join(mkdtempSync(join(tmpdir(), 'ctx-')), 's.json'),
+      runs: 1,
+      pauseMs: 0,
+      cases: [{ id: 'a', head: 'h', expect: 'block' }],
+      log: { info: () => {}, warn: () => {} },
+      fetchImpl: (async (url: string) => new Response(String(url).includes('/compare/') ? diff : 'body')) as unknown as typeof fetch,
+      ask: async () => {
+        calls++;
+        throw new Error('down');
+      },
+    };
+    await runContextJob(deps);
+    expect(await runContextJob(deps)).toEqual({ done: 3, wanted: 3 });
+    await runContextJob(deps);
+    expect(calls).toBe(6);
   });
 });
