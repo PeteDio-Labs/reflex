@@ -10,7 +10,7 @@
  */
 import { z } from 'zod';
 import { GatewayAnswered, gatewayAsk, type GatewaySettings } from '../../clients/llmGateway.js';
-import { readBatch, submitBatch } from '../../clients/llmBatch.js';
+import { readBatch, readUsage, submitBatch } from '../../clients/llmBatch.js';
 import { LabToolError, type LabTool } from './types.js';
 
 export const MAX_PROMPT_CHARS = 12_000;
@@ -146,6 +146,25 @@ export function claudeBatchReadTool(gateway: GatewaySettings, opts: AskClaudeOpt
         return { source: `llm gateway /v1/batch/${batchId}, caller ${BATCH_CALLER}${results ? `, ${results.length} results recorded` : ', still running'}`, data: { status: r.processing ?? 'unknown', counts: r.counts ?? {}, ...(results ? { results } : {}), ...(r.unreadableLines ? { unreadableLines: r.unreadableLines } : {}) } };
       } catch (err) {
         throw failure('claude_batch_read', err);
+      }
+    },
+  };
+}
+
+/** What is left of the hosted cap this month (PET-1194), from the gateway's `GET /v1/usage`. It spends nothing. */
+export function claudeUsageTool(gateway: GatewaySettings, opts: AskClaudeOptions = {}): LabTool {
+  const input = z.object({}).strict();
+  return {
+    name: 'claude_usage',
+    readOnly: true,
+    description: "Read this month's hosted Claude spend through the model gateway: the cap, what is spent (a running batch counts) and what is left, in USD. It costs nothing.",
+    input,
+    async run() {
+      try {
+        const u = await readUsage(gateway, opts.fetch ?? fetch);
+        return { source: `llm gateway /v1/usage for ${u.month}`, data: u };
+      } catch (err) {
+        throw failure('claude_usage', err);
       }
     },
   };
