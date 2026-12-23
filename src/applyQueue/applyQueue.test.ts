@@ -46,6 +46,7 @@ function world(queues: unknown[] = one) {
       return new Response(null, { status: w.dispatchStatus });
     }
     const id = /\/actions\/runs\/(\d+)$/.exec(url)?.[1];
+    if (id && !w.runs[Number(id) - 1]) return new Response(null, { status: 404 });
     return Response.json(id ? w.runs[Number(id) - 1] : { workflow_runs: w.runs });
   }) as unknown as typeof fetch;
   const make = () =>
@@ -147,6 +148,68 @@ describe('apply queue runner', () => {
     none.w.queueStatus = 404;
     await none.make().tick();
     expect([...down.w.dispatched, ...bad.w.dispatched, ...none.w.dispatched]).toEqual([]);
+  });
+
+  test('an edit to the file never starts a second apply beside one in flight', async () => {
+    const { w, make, end } = world();
+    const r = make();
+    await r.tick();
+    w.text = file([{ id: 'urgent', change: 'solo', steps: [step(B, 'PET-9')] }]);
+    await r.tick();
+    expect(w.dispatched.length).toBe(1);
+    end(0, 'success');
+    await r.tick();
+    expect(w.dispatched.map((d) => d.pet)).toEqual(['PET-1248', 'PET-9']);
+  });
+
+  test('a halted queue stays halted when its failed step is edited away', async () => {
+    const { w, make, end } = world();
+    const r = make();
+    await r.tick();
+    end(0, 'failure');
+    await r.tick();
+    w.text = file([{ id: 'q1', change: 'CHG-0028', steps: [step(B)] }]);
+    await r.tick();
+    expect(w.dispatched.length).toBe(1);
+  });
+
+  test('a deleted run halts its queue', async () => {
+    const { w, make } = world();
+    const r = make();
+    await r.tick();
+    await r.tick();
+    w.runs.length = 0;
+    await r.tick();
+    expect(w.sent[0]).toContain('deleted');
+  });
+
+  test('a queue still in the file is never forgotten, whatever state holds', async () => {
+    const { w, make, end } = world([{ id: 'constructor', change: 'solo', steps: [step(A)] }]);
+    const old = Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`old-${i}`, {}]));
+    writeFileSync(w.statePath, JSON.stringify(old));
+    const r = make();
+    await r.tick();
+    end(0, 'success');
+    await r.tick();
+    await r.tick();
+    expect(w.dispatched.length).toBe(1);
+  });
+
+  test('a pass that keeps failing is told once', async () => {
+    const { w, make } = world();
+    w.queueStatus = 500;
+    const r = make();
+    await expect(r.tick()).rejects.toThrow();
+    expect(w.sent).toEqual([]);
+    w.now = 11 * 60_000;
+    await expect(r.tick()).rejects.toThrow();
+    await expect(r.tick()).rejects.toThrow();
+    expect(w.sent).toEqual(['Apply queue is stuck: the queue file answered HTTP 500']);
+  });
+
+  test('ids start with a letter, and a patch step needs a batch', () => {
+    expect(() => parseQueues(file([{ id: '7', change: 'solo', steps: [step(A)] }]))).toThrow('bad "id"');
+    expect(() => parseQueues(file([{ id: 'q', change: 'solo', steps: [step('base/patch-guests.yml')] }]))).toThrow('needs a batch');
   });
 
   test('a broken state file refuses to start', () => {

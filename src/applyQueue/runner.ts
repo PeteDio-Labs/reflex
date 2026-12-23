@@ -21,6 +21,8 @@ const TIMEOUT_MS = 15_000;
 /** A dispatched run shows in the list within seconds. Past this, the queue halts rather than guess. */
 const APPEAR_MS = 10 * 60_000;
 const KEEP_QUEUES = 100;
+/** A pass that keeps failing this long is told to him, once per reason. */
+const STUCK_MS = 10 * 60_000;
 
 export interface ApplyQueueSettings {
   repo: string;
@@ -50,6 +52,8 @@ interface StepRecord {
   /** Set once the message for this state reached him. */
   told?: 'tap' | 'failed';
   label: string;
+  /** The run's title, so it is found even after its queue left the file. */
+  title: string;
 }
 
 type State = Record<string, Record<string, StepRecord>>;
@@ -68,6 +72,7 @@ export class ApplyQueueRunner {
   private state: State = {};
   private busy = false;
   private seen = '';
+  private stuck: { why: string; since: number; told: boolean } | null = null;
 
   constructor(private readonly d: ApplyQueueDeps) {
     this.load();
@@ -84,10 +89,13 @@ export class ApplyQueueRunner {
   }
 
   /** Throws when the file cannot be written, so no request leaves without its record. */
-  private save(): void {
+  private save(inFile?: ReadonlySet<string>): void {
     const p = this.d.settings.statePath;
-    const ids = Object.keys(this.state);
-    for (const id of ids.slice(0, Math.max(0, ids.length - KEEP_QUEUES))) delete this.state[id];
+    // Without the file's ids nothing is forgotten.
+    const ids = inFile ? Object.keys(this.state) : [];
+    // Only a queue that left the file and has nothing in flight is forgotten, oldest first.
+    const gone = ids.filter((id) => !inFile!.has(id) && !Object.values(this.state[id]!).some((r) => r.state === 'started'));
+    for (const id of gone.slice(0, Math.max(0, ids.length - KEEP_QUEUES))) delete this.state[id];
     writeFileSync(`${p}.tmp`, JSON.stringify(this.state));
     renameSync(`${p}.tmp`, p);
   }
@@ -116,26 +124,59 @@ export class ApplyQueueRunner {
     if (this.busy) return;
     this.busy = true;
     try {
-      await this.tellFailures();
-      for (const q of await this.queues()) {
-        const records = (this.state[q.id] ??= {});
-        if (q.steps.some((s) => records[stepKey(s)]?.state === 'failed')) continue;
-        const next = q.steps.find((s) => records[stepKey(s)]?.state !== 'done');
-        if (!next) continue;
-        // One queue moves at a time, so two applies never wait on each other.
-        await this.advance(q, next, records);
-        break;
-      }
-      await this.tellFailures();
+      await this.pass();
+      this.stuck = null;
+    } catch (e) {
+      await this.tellStuck((e as Error).message);
+      throw e;
     } finally {
       this.busy = false;
     }
   }
 
-  private async advance(q: Queue, s: QueueStep, records: Record<string, StepRecord>): Promise<void> {
-    const rec = records[stepKey(s)];
-    if (!rec) return this.dispatch(q, s, records);
-    const run = await this.find(q, s, rec);
+  private async tellStuck(why: string): Promise<void> {
+    if (this.stuck?.why !== why) this.stuck = { why, since: this.now(), told: false };
+    if (this.stuck.told || this.now() - this.stuck.since < STUCK_MS) return;
+    try {
+      await this.d.notify(`Apply queue is stuck: ${why}`);
+      this.stuck.told = true;
+    } catch {
+      // The pass's own error is what gets logged; the message is tried again next pass.
+    }
+  }
+
+  /** Settle what is in flight, then start at most one step. The file is read second, so a bad file never loses a run. */
+  private async pass(): Promise<void> {
+    await this.tellFailures();
+    let inFlight = false;
+    for (const rec of Object.values(this.state).flatMap((records) => Object.values(records))) {
+      if (rec.state !== 'started') continue;
+      await this.settle(rec);
+      if ((rec.state as string) === 'started') inFlight = true;
+    }
+    await this.tellFailures();
+    const queues = await this.queues();
+    // Never a second apply while one is in flight, whatever the file now says.
+    if (inFlight) return;
+    for (const q of queues) {
+      const records = Object.hasOwn(this.state, q.id) ? this.state[q.id]! : {};
+      // Any failed record halts the queue, a step since edited away included.
+      if (Object.values(records).some((r) => r.state === 'failed')) continue;
+      const next = q.steps.find((s) => records[stepKey(s)]?.state !== 'done');
+      if (!next) continue;
+      this.state[q.id] = records;
+      await this.dispatch(q, next, records, new Set(queues.map((x) => x.id)));
+      break;
+    }
+    await this.tellFailures();
+  }
+
+  private async settle(rec: StepRecord): Promise<void> {
+    const res = await this.gh(rec.runId ? `/actions/runs/${rec.runId}` : `/actions/workflows/${this.d.settings.workflow}/runs?event=workflow_dispatch&per_page=100`);
+    if (rec.runId && res.status === 404) return this.fail(rec, 'its run was deleted on GitHub');
+    if (!res.ok) throw new Error(`reading a run answered HTTP ${res.status}`);
+    const body = (await res.json()) as Run & { workflow_runs?: Run[] };
+    const run = rec.runId ? body : body.workflow_runs?.find((r) => r.display_title === rec.title);
     if (!run) {
       if (this.now() - rec.at > APPEAR_MS) this.fail(rec, 'its run never appeared on GitHub');
       return;
@@ -150,8 +191,6 @@ export class ApplyQueueRunner {
       rec.state = 'done';
       this.save();
       this.d.log.info(`[ApplyQueue] ${rec.label} finished`);
-      const after = q.steps.find((x) => records[stepKey(x)]?.state !== 'done');
-      if (after) await this.advance(q, after, records);
     } else if (run.status === 'waiting' && rec.told !== 'tap') {
       await this.d.notify(`Tap needed: ${rec.label}\n${run.html_url}`);
       rec.told = 'tap';
@@ -159,14 +198,14 @@ export class ApplyQueueRunner {
     }
   }
 
-  private async dispatch(q: Queue, s: QueueStep, records: Record<string, StepRecord>): Promise<void> {
+  private async dispatch(q: Queue, s: QueueStep, records: Record<string, StepRecord>, inFile: ReadonlySet<string>): Promise<void> {
     const requestId = `q${(this.d.nonce ?? (() => randomBytes(6).toString('hex')))()}`;
-    const rec: StepRecord = { state: 'started', requestId, at: this.now(), label: `${s.target} for ${q.change} ${s.pet} (queue ${q.id})` };
+    const rec: StepRecord = { state: 'started', requestId, at: this.now(), label: `${s.target} for ${q.change} ${s.pet} (queue ${q.id})`, title: runTitle(q, s, requestId) };
     // Mint the token first: a mint that fails leaves no record, so the next pass tries again.
     await this.d.token();
     records[stepKey(s)] = rec;
     try {
-      this.save();
+      this.save(inFile);
     } catch (e) {
       delete records[stepKey(s)];
       throw e;
@@ -176,14 +215,6 @@ export class ApplyQueueRunner {
     // A 4xx is a refusal. A 5xx or a lost answer may have started the run, so the title lookup decides.
     if (res.status >= 400 && res.status < 500) return this.fail(rec, `GitHub refused the start with HTTP ${res.status}`);
     this.d.log.info(`[ApplyQueue] started ${rec.label}, HTTP ${res.status}`);
-  }
-
-  private async find(q: Queue, s: QueueStep, rec: StepRecord): Promise<Run | null> {
-    const res = await this.gh(rec.runId ? `/actions/runs/${rec.runId}` : `/actions/workflows/${this.d.settings.workflow}/runs?event=workflow_dispatch&per_page=100`);
-    if (!res.ok) throw new Error(`reading the run answered HTTP ${res.status}`);
-    const body = (await res.json()) as Run & { workflow_runs?: Run[] };
-    if (rec.runId) return body;
-    return body.workflow_runs?.find((r) => r.display_title === runTitle(q, s, rec.requestId)) ?? null;
   }
 
   private fail(rec: StepRecord, why: string): void {

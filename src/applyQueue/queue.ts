@@ -19,11 +19,14 @@ export interface Queue {
   steps: QueueStep[];
 }
 
-const ID = /^[a-z0-9-]{1,40}$/;
+// A leading letter keeps state keys in insertion order.
+const ID = /^[a-z][a-z0-9-]{0,39}$/;
 const CHANGE = /^(CHG-\d{4,6}|solo)$/;
 const TARGET = /^[a-z0-9_-]+\/[a-z0-9_-]+\.yml$/;
 const PET = /^PET-\d{1,6}$/;
-const ARGS = /^(batch=(apps|platform|plex))?$/;
+const ARGS = /^(batch=(apps|platform|plex|rest))?$/;
+/** This playbook refuses an apply without a batch, and only after the tap. */
+const NEEDS_BATCH = 'base/patch-guests.yml';
 const MAX_QUEUES = 20;
 const MAX_STEPS = 20;
 
@@ -54,6 +57,7 @@ export function parseQueues(text: string): Queue[] {
       const s = r as { target?: unknown; pet?: unknown; args?: unknown };
       const args = s?.args ?? '';
       check(str(s?.target, TARGET) && str(s.pet, PET) && str(args, ARGS), `queue ${q.id} has a bad step`);
+      check(s.target !== NEEDS_BATCH || args !== '', `queue ${q.id}: ${NEEDS_BATCH} needs a batch`);
       const out = { target: s.target, pet: s.pet, args };
       check(!keys.has(stepKey(out)), `queue ${q.id} lists a step twice`);
       keys.add(stepKey(out));
