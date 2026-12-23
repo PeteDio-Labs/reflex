@@ -17,6 +17,7 @@
  */
 import { z } from 'zod';
 import { capText, fetchWithTimeout, LabToolError, type LabTool } from './types.js';
+import { GITHUB_API, githubHeaders } from '../../vendors/github.js';
 
 export const PREVIEW_REPOS = ['petedio-iac', 'petedio-media-iac'] as const;
 const OWNER = 'PeteDio-Labs';
@@ -69,8 +70,8 @@ export function previewChangeTool(cfg: PreviewConfig = {}): LabTool<typeof input
       for (let page = 1; page <= 5; page++) {
         const res = await fetchWithTimeout(
           cfg.fetch ?? fetch,
-          `https://api.github.com/repos/${OWNER}/${repo}/issues/${pr}/comments?per_page=100&page=${page}`,
-          { headers: { accept: 'application/vnd.github+json', 'user-agent': 'lab-agent', 'x-github-api-version': '2022-11-28' }, redirect: 'error' },
+          `${GITHUB_API}/repos/${OWNER}/${repo}/issues/${pr}/comments?per_page=100&page=${page}`,
+          { headers: githubHeaders('lab-agent'), redirect: 'error' },
           cfg.timeoutMs ?? 15_000,
           'github comments',
         );

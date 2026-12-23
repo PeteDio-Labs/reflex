@@ -14,6 +14,7 @@
  * as exactly that, never as a success nobody saw.
  */
 import { config } from '../config.js';
+import { GITHUB_API as API, githubHeaders } from '../vendors/github.js';
 
 /** Mirrors the workflow's `target` choice input. Keep the two in step. */
 export const UPDATE_TARGETS = ['plex', 'sonarr', 'radarr', 'prowlarr', 'bazarr', 'arr', 'plex-and-arr'] as const;
@@ -24,7 +25,6 @@ export type UpdateMode = 'check' | 'apply';
 export const REPORT_BEGIN = '===== MEDIA UPDATE REPORT BEGIN =====';
 export const REPORT_END = '===== MEDIA UPDATE REPORT END =====';
 
-const API = 'https://api.github.com';
 const REQUEST_TIMEOUT_MS = 15_000;
 
 export interface RunRef {
@@ -54,10 +54,7 @@ async function gh(path: string, init: RequestInit = {}): Promise<Response> {
   return fetch(`${API}${path}`, {
     ...init,
     headers: {
-      Accept: 'application/vnd.github+json',
-      Authorization: `Bearer ${config.updates.token}`,
-      'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': 'pete-bot',
+      ...githubHeaders('pete-bot', config.updates.token),
       ...(init.headers as Record<string, string> | undefined),
     },
     // ⚠ fetch has NO default timeout. A stalled API call would hang the command forever.
