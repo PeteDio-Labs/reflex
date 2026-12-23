@@ -296,6 +296,8 @@ describe('apply queue runner', () => {
     expect(JSON.parse(bodies[0]!)).toEqual({ text: 'x', tags: ['apply-queue'] });
     status = 500;
     expect(await report('x')).toBe(false);
+    status = 401;
+    expect(await report('x')).toBe(false);
     status = 422;
     expect(await report('x')).toBe(true);
     expect(await journalReport({ baseUrl: '', token: '', log: { error: () => {} } })('x')).toBe(true);

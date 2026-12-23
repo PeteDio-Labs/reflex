@@ -23,8 +23,8 @@ export function journalReport(cfg: ReportConfig): (text: string) => Promise<bool
         signal: AbortSignal.timeout(8_000),
       });
       if (!res.ok) cfg.log.error(`[ApplyQueue] the journal answered HTTP ${res.status}`);
-      // A refusal (4xx) will not change on a retry, and the line above is already logged.
-      return res.status < 500;
+      // 422 refuses the text itself, so a retry would repeat for ever; the line above is logged. Anything else can clear.
+      return res.ok || res.status === 422;
     } catch (e) {
       cfg.log.error(`[ApplyQueue] the journal write failed: ${(e as Error).message.slice(0, 160)}`);
       return false;
