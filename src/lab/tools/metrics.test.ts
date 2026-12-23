@@ -13,6 +13,13 @@ describe('query_metrics', () => {
     expect(res.source).toContain('2 series');
     expect(res.data.series).toHaveLength(2);
   });
+  it('keeps only the listed labels for the GPU and Thalamus queries', async () => {
+    const f = mock(async () => reply([{ metric: { instance: 'h:9091', job: 'thalamus', caller: 'recall', lane: '1660s', result: 'ok', secret: 'x' }, value: [1, '3'] }]));
+    const t = queryMetricsTool(cfg(f));
+    const res = (await t.run(t.input.parse({ name: 'thalamus_calls_last_hour' }))) as { data: { series: unknown[] } };
+    expect(res.data.series).toEqual([{ instance: 'h:9091', job: 'thalamus', caller: 'recall', lane: '1660s', result: 'ok', value: 3 }]);
+    expect(buildPromql('thalamus_calls_last_hour', 'h')).toContain('increase(thalamus_calls_total{instance=~"h(:[0-9]+)?"}[1h])');
+  });
   it('scopes to one instance with an escaped matcher', () => {
     expect(buildPromql('targets_up', '192.168.50.240')).toBe('up{instance=~"192\\\\.168\\\\.50\\\\.240(:[0-9]+)?"}');
     expect(buildPromql('cpu_busy_percent', 'h1')).toContain('{mode="idle", instance=~"h1(:[0-9]+)?"}');
