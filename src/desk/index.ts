@@ -142,10 +142,11 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
     }, RESUME_AFTER_MS).unref();
   };
   resume(3);
-  // CHG-0024: backfill the ledger from the last 10 days of Codex reviews. Idempotent through the store, so every start is
-  // safe. DESK_LEDGER_BACKFILL_DAYS=0 turns it off, and a larger number (at most 90) reaches further back.
+  // CHG-0024: backfill the ledger from old Codex reviews, only when DESK_LEDGER_BACKFILL_DAYS asks (at most 90).
+  // ⚠ It reads the reviews of every recent PR, about 600 GitHub calls. On by default, each deploy ran it, and
+  // 2026-12-23's deploys spent the App's hourly limit, so the merge desk could not poll.
   const backfillRaw = (env.DESK_LEDGER_BACKFILL_DAYS ?? '').trim();
-  const backfillDays = backfillRaw === '' ? 10 : Number(backfillRaw);
+  const backfillDays = backfillRaw === '' ? 0 : Number(backfillRaw);
   if (Number.isNaN(backfillDays)) logger.warn(`[Desk] DESK_LEDGER_BACKFILL_DAYS=${backfillRaw.slice(0, 20)} is not a number, so nothing is backfilled`);
   if (backfillDays > 0 && ledger !== offLedger) {
     void backfillReviews({ github, ledger, store, repos: [...s.repos, ...s.reviewOnlyRepos], days: Math.min(backfillDays, 90), log: logger }).catch((err) => {
