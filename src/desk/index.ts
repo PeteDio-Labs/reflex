@@ -102,6 +102,7 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
     ledger,
     saved: store,
     queue: codex,
+    held: () => codexQuota.heldUntil(),
     github,
     // A requested review may name a review-only repo, which the desk never polls, so only a desk repo gets the mark.
     repos: [...s.repos, ...s.reviewOnlyRepos],
@@ -115,6 +116,7 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
     github,
     codex,
     releaseCodexHold: () => codexQuota.release(),
+    codexReleasedAt: () => codexQuota.releasedAt(),
     qwen: s.fallback ? qwenReviewer(s.fallback.qwen, env) : undefined,
     hosted: s.hostedReview ? hostedFromEnv(s.hostedReview.provider, env) : undefined,
     shadowReviewer: s.qwenShadow && s.fallback ? shadowQwenReviewer(s.fallback.qwen, env) : undefined,

@@ -58,8 +58,17 @@ export class CodexQuotaWatch {
   private s: CodexQuotaState = { state: 'unknown', at: null, blockedBy: null, limits: [], runsSeen: 0 };
 
   private until: number | null = null;
+  private released: number;
 
-  constructor(private readonly now: () => Date = () => new Date()) {}
+  /** A restart counts as a release: the hold is in memory, so held heads ask once more. */
+  constructor(private readonly now: () => Date = () => new Date()) {
+    this.released = now().getTime();
+  }
+
+  /** A head held before this time may ask again (epoch ms). */
+  releasedAt(): number {
+    return this.released;
+  }
 
   /** While Codex is out of quota, the reset time (ISO): the queue runs nothing before it. Null otherwise. */
   heldUntil(): string | null {
@@ -69,6 +78,7 @@ export class CodexQuotaWatch {
   /** Review again, or a free reset spent early: the next call goes to Codex and finds out. */
   release(): void {
     this.until = null;
+    this.released = this.now().getTime();
   }
 
   note(run: Pick<CodexRun, 'exitCode' | 'tail'>): void {
@@ -82,7 +92,7 @@ export class CodexQuotaWatch {
       this.until = blockedUntil(run.tail, this.now().getTime());
       this.s = { state: 'blocked', at, blockedBy, limits: q.limits.filter((l) => LIMIT_LINE.test(l)).slice(0, 6), runsSeen };
     } else if (result === 'ok') {
-      this.until = null;
+      if (this.until !== null) this.release();
       this.s = { state: 'ok', at, blockedBy: null, limits: [], runsSeen };
     } else {
       // An ssh failure or a timeout says nothing about the allowance, so a blocked state stays blocked.

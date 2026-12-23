@@ -107,6 +107,8 @@ export interface Facts {
   unresolvedThreads: number;
   memory: PrMemory;
   fallback?: Fallback;
+  /** When the Codex quota hold was last lifted (epoch ms): a restart, a finished run or Review again. */
+  codexReleasedAt?: number;
   /** Epoch ms; tests set it. */
   now?: number;
 }
@@ -227,7 +229,8 @@ export function decide(f: Facts): Decision {
         if (f.memory.queueFailedSha === sha) {
           const heldUntil = Date.parse(f.memory.queueHeldUntil ?? '') || 0;
           if (heldUntil) {
-            if ((f.now ?? Date.now()) >= heldUntil) return { kind: 'queue', sha, effort: effortFor(f.classification.tier) };
+            const released = (f.codexReleasedAt ?? 0) > (Date.parse(f.memory.queueFailedAt ?? '') || 0);
+            if (released || (f.now ?? Date.now()) >= heldUntil) return { kind: 'queue', sha, effort: effortFor(f.classification.tier) };
             return { kind: 'wait', reason: `Codex is out of quota; the desk queues it again after ${f.memory.queueHeldUntil}` };
           }
           const failedFor = (f.now ?? Date.now()) - (Date.parse(f.memory.queueFailedAt ?? '') || 0);

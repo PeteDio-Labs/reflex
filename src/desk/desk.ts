@@ -58,6 +58,8 @@ export interface DeskDeps {
   github: GitHubApp;
   /** Review again asks Codex even before the reset time, in case a free reset was spent. */
   releaseCodexHold?: () => void;
+  /** When the Codex quota hold was last lifted (epoch ms). */
+  codexReleasedAt?: () => number;
   codex: CodexQueue;
   /** The Codex-out fallback reviewer (PET-751). Absent keeps the Codex-only gate. */
   qwen?: QwenReviewer;
@@ -461,6 +463,7 @@ export class MergeDesk {
       requiredChecks,
       unresolvedThreads,
       memory: store.get(repo, n),
+      codexReleasedAt: this.deps.codexReleasedAt?.(),
       fallback: settings.fallback && this.deps.qwen ? { enabled: true, afterMs: settings.fallback.afterMs } : { enabled: false, afterMs: 0 },
     };
   }

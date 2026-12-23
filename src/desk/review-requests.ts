@@ -66,6 +66,8 @@ export interface RequestDeps {
   log: { info(m: string): void; warn(m: string): void; error(m: string): void };
   /** Called once a request will queue, before the queue call, so the desk knows Codex is required for the PR. */
   onQueued?: (repo: string, pr: number, sha: string) => void;
+  /** The reset time while the queue holds Codex calls, or null. Absent means a held request stays held. */
+  held?: () => string | null;
   now?: () => Date;
   /** CHG-0024: every request and result is also a journal record. A failed write never changes the request. */
   ledger?: ReviewLedger;
@@ -145,7 +147,8 @@ export class CodexReviewRequests {
     if (onHead.length > 0) return { kind: 'already-reviewed', sha, review: onHead[onHead.length - 1]! };
 
     const prior = this.requests.get(this.key(repo, pr));
-    if (prior && prior.sha === sha && (prior.state === 'queued' || Date.parse(prior.heldUntil ?? '') > (this.deps.now?.() ?? new Date()).getTime())) return { kind: 'already-queued', request: prior };
+    const waiting = Date.parse(prior?.heldUntil ?? '') > (this.deps.now?.() ?? new Date()).getTime() && this.deps.held?.() !== null;
+    if (prior && prior.sha === sha && (prior.state === 'queued' || waiting)) return { kind: 'already-queued', request: prior };
 
     const request: ReviewRequest = { repo, pr, sha, effort, state: 'queued', requestedAt: (this.deps.now?.() ?? new Date()).toISOString() };
     this.requests.set(this.key(repo, pr), request);
@@ -154,11 +157,11 @@ export class CodexReviewRequests {
     this.deps.onQueued?.(repo, pr, sha);
     void this.deps.ledger?.record({ repo, pr, sha, by: 'codex', type: 'R3', state: 'queued', effort, requestedBy: 'thread' });
     this.deps.log.info(`codex second opinion: queueing (${effort}) for ${repo}#${pr} at ${sha.slice(0, 7)}`);
-    void this.run(request);
+    void this.run(request, since ?? request.requestedAt);
     return { kind: 'queued', request };
   }
 
-  private async run(request: ReviewRequest): Promise<void> {
+  private async run(request: ReviewRequest, since: string): Promise<void> {
     const { repo, pr, sha } = request;
     const finish = (state: RequestState, detail: string) => {
       request.state = state;
@@ -175,7 +178,7 @@ export class CodexReviewRequests {
     try {
       const r = await this.deps.queue.enqueue(repo, pr, request.effort);
       if (!r.ok && r.heldUntil) {
-        this.holdUntil(request, r.heldUntil);
+        this.holdUntil(request, r.heldUntil, since);
         return;
       }
       if (!r.ok) {
@@ -202,8 +205,11 @@ export class CodexReviewRequests {
     }
   }
 
-  /** Keeps the saved row and runs the request again at the reset time, unless a newer head replaced it. */
-  private holdUntil(request: ReviewRequest, until: string): void {
+  /**
+   * Keeps the saved row and asks again at the reset time, unless a newer request replaced this one. It goes through
+   * `request`, so a PR that merged or closed, or a head Codex read meanwhile, spends no run.
+   */
+  private holdUntil(request: ReviewRequest, until: string, since: string): void {
     const { repo, pr, sha } = request;
     request.state = 'rate_limited';
     request.heldUntil = until;
@@ -212,10 +218,13 @@ export class CodexReviewRequests {
     const wait = Math.max(0, Date.parse(until) - (this.deps.now?.() ?? new Date()).getTime());
     setTimeout(() => {
       if (this.requests.get(this.key(repo, pr)) !== request) return;
-      request.state = 'queued';
-      request.heldUntil = undefined;
-      request.detail = undefined;
-      void this.run(request);
+      this.requests.delete(this.key(repo, pr));
+      void this.request(repo, pr, request.effort, since)
+        .then((o) => {
+          if (o.kind === 'refused' || o.kind === 'already-reviewed') this.deps.saved?.codexDone(repo, pr);
+        })
+        // The saved row stays, so the next restart asks again.
+        .catch((err) => this.deps.log.error(`codex second opinion: could not run held ${repo}#${pr}: ${String(err).slice(0, 200)}`));
     }, wait).unref?.();
   }
 

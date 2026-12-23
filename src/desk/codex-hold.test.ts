@@ -49,6 +49,27 @@ describe('Codex quota hold', () => {
     }) as unknown as Facts;
     expect(decide(facts(NOW))).toMatchObject({ kind: 'wait', reason: `Codex is out of quota; the desk queues it again after ${RESET}` });
     expect(decide(facts(Date.parse(RESET)))).toMatchObject({ kind: 'queue', sha });
+    // A restart after the hold began releases it.
+    const restarted = { ...facts(NOW), memory: { ...memory, queueFailedAt: new Date(NOW - 1000).toISOString() }, codexReleasedAt: NOW };
+    expect(decide(restarted)).toMatchObject({ kind: 'queue', sha });
+  });
+
+  it('asks again at the reset through the same checks, so a merged PR spends no run', async () => {
+    const done: number[] = [];
+    let calls = 0;
+    let state = 'open';
+    const requests = new CodexReviewRequests({
+      queue: { enqueue: async () => (calls++, { ok: false, exitCode: null, tail: 'held', heldUntil: new Date(Date.now() + 20).toISOString() }) },
+      github: { getPull: async () => ({ state, merged: false, headSha: 'b'.repeat(40) }) as never, listReviews: async () => [] },
+      repos: ['reflex'],
+      log: { info: () => {}, warn: () => {}, error: () => {} },
+      saved: { codexPending: () => [], codexSave: () => {}, codexDone: (_r, n) => void done.push(n) },
+    });
+    await requests.request('reflex', 5, 'high');
+    state = 'closed';
+    await Bun.sleep(60);
+    expect(calls).toBe(1);
+    expect(done).toEqual([5]);
   });
 
   it('keeps a thread request saved and reports it held', async () => {
