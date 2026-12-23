@@ -85,6 +85,7 @@ function planSystem(available: ReadonlySet<string>): string {
 }
 
 const REPORT_SYSTEM = `You write the answer to Pedro's question from the results given. Pedro reads it on a phone.
+- Write every number exactly as the results give it. Never convert, round or count.
 - Use only the results. If a result is missing or a read failed, say in plain words what could not be read. Never guess a cause.
 - A failed read has a class: auth, timeout, refused, empty or other. Say it in plain words ("timed out", "refused the login").
 - Never name a tool, a button or a card, and never tell Pedro to call or use anything.
@@ -92,6 +93,9 @@ const REPORT_SYSTEM = `You write the answer to Pedro's question from the results
 - seerr is a cache: Sonarr and Radarr hold the truth. An empty queue never proves a title is not wanted.
 - A follow-up question gets the shortest direct answer.
 - At most 8 short lines. No preamble.`;
+
+/** The same number written two ways reads the same: list markers go, "1,234" is 1234 and "06" is 6. */
+const plainNumbers = (s: string): string => s.replace(/^\s*\d+[.)]\s+/gm, '').replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/\d+/g, (d) => String(Number(d)));
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 const textOf = (res: { content: Array<{ type: string; text?: string }> }): string => res.content.filter((b) => b.type === 'text').map((b) => b.text ?? '').join('\n').trim();
@@ -259,7 +263,7 @@ async function runMachineInner(
       // A plain word like "choose" is fine inside a longer word; a tool name or the card verb as a word is not.
       const names = BANNED_PHRASE.test(said) || banned.some((b) => new RegExp(`\\b${b.toLowerCase()}\\b`).test(lower));
       // FACT CHECK, as in the gathered skills: a number the model was not shown is one it made up.
-      const invented = unsupportedNumbers(said, `${JSON.stringify(history)} ${payload} ${records.map((r) => `${r.source ?? ''} ${r.data ?? ''}`).join(' ')}`);
+      const invented = unsupportedNumbers(plainNumbers(said), plainNumbers(`${JSON.stringify(history)} ${payload} ${records.map((r) => `${r.source ?? ''} ${r.data ?? ''}`).join(' ')}`));
       answer = !said || names || invented.length ? template() : said;
       if (names) notes.push('report named a tool; used the template');
       else if (invented.length) notes.push(`report wrote ${invented.length} number(s) the reads do not hold; used the template`);
