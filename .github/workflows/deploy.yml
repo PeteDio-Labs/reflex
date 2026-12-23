@@ -551,6 +551,23 @@ jobs:
             kv/data/services/llm-gateway door_tokens | LLM_GATEWAY_DOOR_TOKENS ;
             kv/data/services/llm-gateway vault_secret_id | LLM_GATEWAY_VAULT_SECRET_ID
 
+      # The bearer the gateway sends to the laptop's image shim (PET-1209), in its own step for the same reason as the login
+      # above. scripts/seed-llm-image-token.sh in petedio-iac writes the field. Absent leaves the image door off.
+      - name: Vault — the llm-gateway image bearer, absent is allowed
+        continue-on-error: true
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github # non-default mount — must be explicit or Vault 403s
+          role: pete-bot-cd
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: false
+          ignoreNotFound: true
+          secrets: |
+            kv/data/services/llm-gateway image_token | LLM_GATEWAY_IMAGE_TOKEN
+
       # The Qwen Code CLI's bearer for the gateway's coder route (thalamus#14, PET-1082). Its own step, for the same
       # reason as the login above: a refused read of a field that does not exist yet must not fail the deploy.
       # scripts/seed-llm-gateway-coder.sh in petedio-iac writes the field, on a path of its own so a laptop-side token reads it without
@@ -705,6 +722,8 @@ jobs:
               # Per-caller bearers for the model doors (thalamus#16), `name=token,...`. Empty leaves the doors off. The play
               # refuses tokens without the gateway, and renders the embedding lane only with them.
               "llm_gateway_door_tokens":     os.environ.get("LLM_GATEWAY_DOOR_TOKENS", "") if (os.environ.get("LLM_GATEWAY_SHARED_TOKEN") or os.environ.get("LLM_GATEWAY_TOKEN")) else "",
+              # The image door (PET-1209). Empty leaves it off.
+              "llm_gateway_image_token":     os.environ.get("LLM_GATEWAY_IMAGE_TOKEN", "") if (os.environ.get("LLM_GATEWAY_SHARED_TOKEN") or os.environ.get("LLM_GATEWAY_TOKEN")) else "",
               # The coder route's per-caller bearer, `name=token`. The play refuses it without Cortex lanes.
               "llm_gateway_coder_tokens":    ("qwen-code=" + os.environ.get("LLM_GATEWAY_CODER_TOKEN", "")) if os.environ.get("LLM_GATEWAY_CODER_TOKEN") and (os.environ.get("LLM_GATEWAY_SHARED_TOKEN") or os.environ.get("LLM_GATEWAY_TOKEN")) else "",
               # The lab MCP's own door bearer. It must also be mcp-lab in door_tokens, which the seed script keeps in step.
