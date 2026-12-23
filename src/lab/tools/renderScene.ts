@@ -8,8 +8,8 @@ import { RENDER_QUEUE_MAX, type RenderQueue } from '../renderQueue.js';
 import { LabToolError, type LabTool } from './types.js';
 
 export function renderSceneTool(queue: RenderQueue): LabTool {
-  // A record, not PublicSpec: the MCP kit builds a JSON Schema from the type and refuses a refine.
-  const input = z.strictObject({ spec: z.record(z.string(), z.unknown()).describe('A public-tier scene spec from lab-scene or the scene skill') });
+  // Unknown, not PublicSpec: the MCP kit refuses a refine, and a record is advertised as an object with no keys.
+  const input = z.strictObject({ spec: z.unknown().describe('A public-tier scene spec from lab-scene or the scene skill') });
   return {
     name: 'render_scene',
     readOnly: false,

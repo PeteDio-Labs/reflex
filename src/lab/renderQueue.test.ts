@@ -4,7 +4,7 @@ import { sceneBase, feedFixture } from './machine/replay/sceneScore.js';
 import { createRenderHandler, RENDER_QUEUE_MAX, RenderQueue } from './renderQueue.js';
 import { createLabHandler } from './server.js';
 import { renderSceneTool } from './tools/renderScene.js';
-import { callTool } from './tools/types.js';
+import { callTool, inputJsonSchema } from './tools/types.js';
 
 const PEER = '192.168.50.182';
 const req = (method: string, path: string) => new Request(`http://x${path}`, { method });
@@ -34,6 +34,10 @@ describe('the render queue', () => {
 });
 
 describe('render_scene', () => {
+  it('advertises a spec that may hold any key', () => {
+    const schema = inputJsonSchema(renderSceneTool(new RenderQueue()).input) as { properties: { spec: Record<string, unknown> } };
+    expect(schema.properties.spec.additionalProperties).toBeUndefined();
+  });
   it('queues a good spec and refuses a bad one without echoing it', async () => {
     const q = new RenderQueue();
     const tool = renderSceneTool(q);
