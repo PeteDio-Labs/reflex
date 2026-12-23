@@ -219,14 +219,15 @@ Barrier (`src/barrier/`, CHG-0032) is a door for an outside agent, such as Muse.
 | Setting | Meaning |
 |---|---|
 | `BARRIER_TOKENS` | `name=token`, comma separated, each token at least 32 characters |
-| `BARRIER_GRANTS` | JSON, one object per caller: `{"muse":{"health":"read","media":"read","search":"off"}}` |
+| `BARRIER_GRANTS` | JSON, one object per caller: `{"muse":{"health":"read","media":"read","search":"off","journal":"write"}}` |
 | `BARRIER_PORT` | Default 3021, on 127.0.0.1 only |
 | `BARRIER_PVE_URL`, `_PVE_TOKEN_ID`, `_PVE_TOKEN_SECRET`, `_PVE_CA_FILE`, `_KUMA_URL`, `_KUMA_SLUG` | Needed when a caller has `health` |
 | `BARRIER_MTRACE_URL`, `BARRIER_MTRACE_TOKEN` | Needed for `media`. Use a tracerr caller with no write tools |
 | `BARRIER_SEARCH_URL`, `BARRIER_SEARCH_TOKEN` | Needed for `search` |
 | `BARRIER_PLANE_URL`, `_PLANE_WORKSPACE`, `_PLANE_PROJECTS`, `_PLANE_TOKEN` | Needed for `plane` |
+| `BARRIER_JOURNAL_URL`, `BARRIER_JOURNAL_TOKEN` | Needed for `journal`. The token is the journal service's `muse` caller |
 
-The services are `health`, `media`, `search` and `plane`. `BARRIER_SERVICES` in `door.ts` lists each one's tools. A level is `read` or `off`; anything else stops startup. A search names its `source`: `vault` or `repo`. Plane and Claude's journal are not searchable; `plane` reads items by key.
+The services are `health`, `media`, `search`, `plane` and `journal`. `BARRIER_SERVICES` in `door.ts` lists each one's tools. A level is `read` or `off`, and `journal` also takes `write`, which adds `send_message`; anything else stops startup. A search names its `source`: `vault` or `repo`. Plane and Claude's journal are not searchable; `plane` reads items by key.
 
 | Route | Answer |
 |---|---|

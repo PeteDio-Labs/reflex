@@ -32,7 +32,9 @@ export const MAX_DIGEST_CHARS = 6000;
 export interface Entry {
   id: string;
   at: string;
-  who: string;
+  /** The service names the writer `author`. */
+  author?: string;
+  who?: string;
   text: string;
   tags?: string[];
 }
@@ -67,7 +69,7 @@ export async function readEntries(cfg: HippocampusConfig, limit: number, since?:
   return { entries: body.entries, examined: Number(body.examined ?? body.entries.length) };
 }
 
-const shape = (e: Entry) => ({ id: e.id, at: e.at, who: e.who, tags: e.tags ?? [], text: String(e.text).slice(0, MAX_ENTRY_CHARS) });
+const shape = (e: Entry) => ({ id: e.id, at: e.at, who: e.author ?? e.who, tags: e.tags ?? [], text: String(e.text).slice(0, MAX_ENTRY_CHARS) });
 
 export function journalReadTool(cfg: HippocampusConfig): LabTool {
   const input = z.object({

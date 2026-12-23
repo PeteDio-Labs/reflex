@@ -18,6 +18,8 @@ const tools = new Map([
   tool('check_vpn', { input: z.object({}) }),
   tool('notify_pedro', { readOnly: false }),
   tool('query_logs'),
+  tool('read_messages'),
+  tool('send_message', { readOnly: false }),
 ]);
 
 function door(grants: unknown = { muse: { media: 'read', search: 'off' } }, log: Array<[string, unknown]> = [], now?: () => number) {
@@ -38,7 +40,7 @@ describe('settings', () => {
     ['a caller with no grant entry', env({})],
     ['a grant with no token', env({ muse: {}, ghost: {} })],
     ['an unknown service', env({ muse: { vault: 'read' } })],
-    ['a write level', env({ muse: { media: 'write' } })],
+    ['a write level on a service with no write tool', env({ muse: { media: 'write' } })],
   ])('refuses %s', (_name, e) => {
     expect(() => loadBarrierConfig(e)).toThrow('barrier settings are invalid');
   });
@@ -131,4 +133,20 @@ describe('door', () => {
     expect(text).not.toContain(TOKEN);
     expect(text).not.toContain('secretword');
   });
+});
+
+describe('the shared journal space', () => {
+  const names = async (grants: unknown) => ((await (await door(grants)('/api/tools')).json()) as { tools: Array<{ name: string }> }).tools.map((t) => t.name);
+
+  test('read lists and reads, and cannot send', async () => {
+    expect(await names({ muse: { journal: 'read' } })).toEqual(['read_messages']);
+    expect((await door({ muse: { journal: 'read' } })('/api/tool/send_message', { method: 'POST' })).status).toBe(403);
+  });
+
+  test('write adds only the send tool', async () => {
+    expect(await names({ muse: { journal: 'write' } })).toEqual(['read_messages', 'send_message']);
+    expect((await door({ muse: { journal: 'write' } })('/api/tool/send_message', { method: 'POST' })).status).toBe(200);
+  });
+
+  test('off offers neither', async () => expect(await names({ muse: { journal: 'off' } })).toEqual([]));
 });
