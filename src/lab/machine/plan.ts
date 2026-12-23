@@ -54,7 +54,8 @@ export const PLAN_JSON_SCHEMA = {
       required: ['question', 'options'],
     },
   },
-  required: ['intent', 'steps'],
+  // Only intent. The grammar writes required keys first, so requiring steps would force it ahead of title.
+  required: ['intent'],
 } as const;
 
 /** The first JSON object in the text, in a fence or in prose. Null when there is none or it is not a plan. */
