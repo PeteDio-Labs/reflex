@@ -158,7 +158,11 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
   const contextGateway = gatewayFromEnv(env.LLM_GATEWAY_URL, env.LLM_GATEWAY_TOKEN);
   if (contextGateway && s.statePath !== ':memory:' && (env.DESK_CONTEXT_TEST ?? '').trim() !== 'off') {
     setTimeout(() => {
-      void runContextJob({ gateway: contextGateway, path: `${s.statePath}.context-test.json`, log: logger }).catch((err) => logger.warn(`context test: ${String(err).slice(0, 200)}`));
+      const job = () => runContextJob({ gateway: contextGateway, path: `${s.statePath}.context-test.json`, log: logger });
+      // A run that failed once gets its second try in a second pass.
+      void job()
+        .then((r) => (r.done < r.wanted ? job() : r))
+        .catch((err) => logger.warn(`context test: ${String(err).slice(0, 200)}`));
     }, 60_000).unref?.();
   }
   logger.info(`[Desk] The merge desk is ${s.mode} for ${s.repos.join(', ')}`);
