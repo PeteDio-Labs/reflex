@@ -7,6 +7,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { ARMS, contextPrompts } from './context.js';
+import toolOutput from './context-tools.json' with { type: 'json' };
 
 const repo = process.argv[2];
 if (!repo || !process.argv.includes('--dry')) {
@@ -28,7 +29,7 @@ for (const c of cases) {
   }
   read++;
   for (const arm of ARMS) {
-    const { prompts, omitted } = contextPrompts(arm, diff, (p) => git('show', `${c.head}:${p}`));
+    const { prompts, omitted } = contextPrompts(arm, diff, (p) => git('show', `${c.head}:${p}`), (toolOutput as Record<string, string>)[c.id]);
     console.log(`${c.id} ${arm}: ${prompts.length} prompts, longest ${Math.max(...prompts.map((p) => p.prompt.length))} chars${omitted.length ? `, left out ${omitted.join(', ')}` : ''}`);
   }
 }

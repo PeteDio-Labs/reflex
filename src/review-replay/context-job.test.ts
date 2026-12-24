@@ -19,17 +19,18 @@ describe('context job (PET-1237)', () => {
       log: { info: (m) => lines.push(m), warn: (m) => lines.push(m) },
       fetchImpl: (async (url: string) => new Response(String(url).includes('/compare/') ? diff : 'body')) as unknown as typeof fetch,
       pauseMs: 0,
+      tools: { a: 'lint: ok', b: 'lint: ok' },
       ask: async () => {
         calls++;
         if (down) throw new Error('down');
         return 'VERDICT: BLOCK';
       },
     };
-    expect(await runContextJob(deps)).toEqual({ done: 0, wanted: 6 });
+    expect(await runContextJob(deps)).toEqual({ done: 0, wanted: 8 });
     expect(calls).toBe(5);
     down = false;
-    expect(await runContextJob(deps)).toEqual({ done: 6, wanted: 6 });
-    expect(lines.at(-1)).toContain('files: caught 2 of 2');
+    expect(await runContextJob(deps)).toEqual({ done: 8, wanted: 8 });
+    expect(lines.join('\n')).toContain('tools: caught 2 of 2');
     calls = 0;
     await runContextJob(deps);
     expect(calls).toBe(0);
@@ -42,6 +43,7 @@ describe('context job (PET-1237)', () => {
       path: join(mkdtempSync(join(tmpdir(), 'ctx-')), 's.json'),
       runs: 1,
       pauseMs: 0,
+      tools: { a: 'lint: ok', b: 'lint: ok' },
       cases: [{ id: 'a', head: 'h', expect: 'block' }],
       log: { info: () => {}, warn: () => {} },
       fetchImpl: (async (url: string) => new Response(String(url).includes('/compare/') ? diff : 'body')) as unknown as typeof fetch,
@@ -51,8 +53,8 @@ describe('context job (PET-1237)', () => {
       },
     };
     await runContextJob(deps);
-    expect(await runContextJob(deps)).toEqual({ done: 3, wanted: 3 });
+    expect(await runContextJob(deps)).toEqual({ done: 4, wanted: 4 });
     await runContextJob(deps);
-    expect(calls).toBe(6);
+    expect(calls).toBe(8);
   });
 });
