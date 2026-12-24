@@ -241,7 +241,7 @@ describe('apply queue runner', () => {
 
   const other = (status: string, title = 'lab-action playbook_apply x/y.yml [solo PET-1 ]', path = '.github/workflows/lab-action.yml') => ({ id: 99, html_url: 'u/99', status, path, display_title: title });
 
-  for (const status of ['queued', 'pending', 'waiting', 'in_progress']) {
+  for (const status of ['queued', 'in_progress']) {
     test(`it starts nothing while another apply is ${status}`, async () => {
       const { w, make } = world();
       const r = make();
@@ -254,12 +254,92 @@ describe('apply queue runner', () => {
     });
   }
 
-  test('a run that reaches its tap between two reads is still seen', async () => {
+  for (const status of ['waiting', 'pending']) {
+    test(`another target's ${status} run holds nothing`, async () => {
+      const { w, make } = world();
+      w.others = [other(status)];
+      await make().tick();
+      expect(w.dispatched.length).toBe(1);
+    });
+
+    test(`a ${status} run for the same target skips its queue, never a second run beside it`, async () => {
+      const { w, make } = world([...one, { id: 'q2', change: 'solo', steps: [step(B, 'PET-2')] }]);
+      w.others = [other(status, `lab-action playbook_apply ${A} [solo PET-1 ]`)];
+      await make().tick();
+      expect(w.dispatched.map((d) => d.pet)).toEqual(['PET-2']);
+    });
+  }
+
+  test('a run at its tap holds only its own queue, and holds everything once tapped', async () => {
+    const C = 'services/configure-c.yml';
+    const { w, make, end } = world([...one, { id: 'q2', change: 'solo', steps: [step(C, 'PET-2')] }, { id: 'q3', change: 'solo', steps: [step(B, 'PET-3')] }]);
+    const r = make();
+    await r.tick();
+    w.runs[0]!.status = 'waiting';
+    await r.tick();
+    expect(w.dispatched.map((d) => d.target)).toEqual([A, C]);
+    // Tapped: it runs, so nothing else starts, even after the second run ends.
+    w.runs[0]!.status = 'in_progress';
+    end(1, 'success');
+    await r.tick();
+    expect(w.dispatched.length).toBe(2);
+    end(0, 'success');
+    await r.tick();
+    expect(w.dispatched.map((d) => d.target)).toEqual([A, C, B]);
+  });
+
+  test('an edit to a queue never overtakes its own waiting step', async () => {
     const { w, make } = world();
-    w.others = [other('in_progress')];
-    // Its check finishes just after the first waiting list, so in_progress no longer holds it.
+    const r = make();
+    await r.tick();
+    w.runs[0]!.status = 'waiting';
+    w.text = file([{ id: 'q1', change: 'CHG-0028', steps: [step(B), step(A)] }]);
+    await r.tick();
+    expect(w.dispatched.length).toBe(1);
+  });
+
+  test('a shared-group target waits for any run of that group', async () => {
+    const shared = 'base/patch-guests.yml';
+    const { w, make } = world([{ id: 'q1', change: 'solo', steps: [{ target: shared, pet: 'PET-1', args: 'batch=apps' }] }]);
+    w.others = [other('waiting', 'aws-apply', '.github/workflows/aws-apply.yml')];
+    const r = make();
+    await r.tick();
+    expect(w.dispatched).toEqual([]);
+    w.others = [other('waiting')];
+    await r.tick();
+    expect(w.dispatched.length).toBe(1);
+  });
+
+  test('our own run held pending behind a tap is told after 30 minutes', async () => {
+    const { w, make } = world();
+    const r = make();
+    await r.tick();
+    w.runs[0]!.status = 'pending';
+    w.others = [other('waiting')];
+    await r.tick();
+    expect(w.sent).toEqual([]);
+    w.others = [other('waiting', 'aws-apply', '.github/workflows/aws-apply.yml')];
+    await r.tick();
+    w.now = 31 * 60_000;
+    await r.tick();
+    expect(w.sent).toEqual(['Apply queue is waiting behind another run. Tap or cancel it:\nu/99']);
+  });
+
+  test('two queues never have the same target waiting twice', async () => {
+    const { w, make } = world([...one, { id: 'q2', change: 'solo', steps: [step(A, 'PET-2')] }]);
+    const r = make();
+    await r.tick();
+    w.runs[0]!.status = 'waiting';
+    w.others = [{ ...w.runs[0]!, path: '.github/workflows/lab-action.yml' }];
+    await r.tick();
+    expect(w.dispatched.length).toBe(1);
+  });
+
+  test('a run tapped between two reads is still seen', async () => {
+    const { w, make } = world();
+    w.others = [other('waiting')];
     w.afterList = (status) => {
-      if (status === 'waiting') w.others = [other('waiting')];
+      if (status === 'waiting') w.others = [other('queued')];
     };
     await make().tick();
     expect(w.dispatched).toEqual([]);
@@ -272,16 +352,16 @@ describe('apply queue runner', () => {
     expect(w.dispatched.length).toBe(1);
   });
 
-  test('a long hold is told once, with the run to tap or cancel', async () => {
+  test('a long hold is told once, with the run to check or cancel', async () => {
     const { w, make } = world();
     const r = make();
-    w.others = [other('waiting', 'aws-apply', '.github/workflows/aws-apply.yml')];
+    w.others = [other('in_progress', 'aws-apply', '.github/workflows/aws-apply.yml')];
     await r.tick();
     expect(w.sent).toEqual([]);
     w.now = 31 * 60_000;
     await r.tick();
     await r.tick();
-    expect(w.sent).toEqual(['Apply queue is waiting behind another run. Tap or cancel it:\nu/99']);
+    expect(w.sent).toEqual(['Apply queue is waiting behind another run. Check or cancel it:\nu/99']);
   });
 
   test('the journal report writes under the apply-queue tag, and says when it could not', async () => {
