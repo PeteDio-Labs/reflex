@@ -12,6 +12,7 @@ interface FakeRun {
   run_attempt?: number;
   path: string;
   display_title: string;
+  head_commit?: { message: string };
   status: string;
   conclusion: string | null;
   event: string;
@@ -99,6 +100,17 @@ describe('parseStamp', () => {
     expect(parseStamp('lab-action playbook_apply x.yml [CHG-0028 PET-1248 q04641e97a6f9]')).toEqual({ change: 'CHG-0028', pet: 'PET-1248', request: 'q04641e97a6f9' });
     expect(parseStamp('lab-action guest_restart 222 [solo PET-1069 r1a2b]')).toEqual({ change: 'solo', pet: 'PET-1069', request: 'r1a2b' });
     expect(parseStamp('terraform apply')).toEqual({ change: null, pet: null, request: null });
+  });
+
+  test('reads the PET item from a push title, which has no stamp', () => {
+    const pet = (t: string) => parseStamp(t).pet;
+    expect(pet('PET-1085: list the card as the last lane (#1174)')).toBe('PET-1085');
+    expect(pet("Add the card's GPU metrics (PET-1076) (#1172)")).toBe('PET-1076');
+    expect(pet('Cap the deploy tokens (PET-724)')).toBe('PET-724');
+    expect(pet('Add the AppRole and its seed script (PET-770, PET-771) (#900)')).toBe('PET-770');
+    // A cut title and a key in the middle of a sentence name nothing.
+    expect(pet('Add a CPU Whisper server behind the allowlist (PET-1…')).toBeNull();
+    expect(pet('Undo what (PET-12) broke (#13)')).toBeNull();
   });
 });
 
@@ -395,6 +407,15 @@ describe('JobTracker', () => {
     w.runs = [run(60, { status: 'waiting', display_title: 'lab-action playbook_apply x.yml [CHG-0030 PET-1258 q04641e97a6f9]' })];
     await tracker.tick();
     expect(tracker.snapshot().jobs[0]!.queue).toBe('lab-read-1');
+  });
+});
+
+describe('a push run with a cut title', () => {
+  test("takes the PET item from the commit's first line", async () => {
+    const { w, tracker } = world();
+    w.runs = [run(70, { event: 'push', display_title: 'Add a CPU Whisper server (PET-1…', head_commit: { message: 'Add a CPU Whisper server (PET-1111) (#12)\n\nAfter (PET-2).' } })];
+    await tracker.tick();
+    expect(tracker.snapshot().jobs[0]!.pet).toBe('PET-1111');
   });
 });
 
