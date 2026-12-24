@@ -26,31 +26,26 @@ describe('media', () => {
 });
 
 describe('backups', () => {
-  const pve = (ctime: number) => ({
-    guests: async () => [{ vmid: 100, name: 'a', status: 'running' }, { vmid: 101, name: 'off', status: 'stopped' }] as never,
-    get: (async (path: string) => (path.startsWith('/cluster') ? [{ content: 'backup', storage: 's', node: 'n' }] : [{ vmid: 100, ctime }])) as never,
+  const now = () => new Date('2026-12-24T12:00:00Z');
+  const kuma = (beats: Record<string, { status: number; time: string }>) => ({
+    baseUrl: 'http://k:1',
+    slug: 's',
+    fetch: fake((u) =>
+      u.pathname.includes('heartbeat')
+        ? json({ heartbeatList: Object.fromEntries(Object.entries(beats).map(([id, b]) => [id, [b]])) })
+        : json({ publicGroupList: [{ monitorList: [{ id: 1, name: 'backups-pve02' }, { id: 2, name: 'backups-pve03' }] }] }),
+    ),
   });
-  const now = () => new Date('2026-12-24T00:00:00Z');
-  const at = (iso: string) => Date.parse(iso) / 1000;
+  const fresh = { status: 1, time: '2026-12-24 11:00:00.000' };
 
-  test('passes on a fresh copy, fails on an old one', async () => {
-    expect(await oks(backupsCheck(pve(at('2026-12-23T00:00:00Z')), [], now))).toEqual([true]);
-    expect(await oks(backupsCheck(pve(at('2026-12-01T00:00:00Z')), [], now))).toEqual([false]);
-  });
-
-  test('a guest in an unknown state fails, and a namesake copy covers nobody', async () => {
-    const two = {
-      guests: async () => [{ vmid: 100, name: 'a', status: 'running' }, { vmid: 102, name: 'a', status: 'running' }, { vmid: 223, name: 'vault', status: 'running' }] as never,
-      get: pve(at('2026-12-23T00:00:00Z')).get,
-    };
-    const r = (await backupsCheck(two, [], now)()) as Step[];
-    expect(r[0]!.saw).toContain('2 running guests, 1 without one: 102 a');
-    const gone = { guests: async () => [{ vmid: 100, name: 'a', status: 'running' }, { vmid: 103, name: 'b', status: 'unknown' }] as never, get: two.get };
-    expect(await oks(backupsCheck(gone, [], now))).toEqual([false]);
+  test('passes when both nodes reported in time', async () => {
+    expect(await oks(backupsCheck(kuma({ 1: fresh, 2: fresh }), now))).toEqual([true]);
   });
 
-  test('a check with no guest left to read is not a pass', async () => {
-    expect(await oks(backupsCheck(pve(at('2026-12-23T00:00:00Z')), [100], now))).toEqual([false]);
+  test('fails on a down monitor, an old report and no report', async () => {
+    expect(await oks(backupsCheck(kuma({ 1: fresh, 2: { ...fresh, status: 0 } }), now))).toEqual([false]);
+    expect(await oks(backupsCheck(kuma({ 1: fresh, 2: { status: 1, time: '2026-12-22 11:00:00.000' } }), now))).toEqual([false]);
+    expect(await oks(backupsCheck(kuma({ 1: fresh }), now))).toEqual([false]);
   });
 });
 

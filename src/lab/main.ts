@@ -448,8 +448,7 @@ if (cfg.mcp) {
       reflex: reflexCheck({ baseUrl: new URL(cfg.trackerUrl).origin, askToken: cfg.askToken, loki: cfg.loki }),
       planner: plannerCheck(null),
       media: mediaCheck(cfg.tracerr ?? null),
-      // The staging box stops on purpose, so it is not owed a backup here.
-      backups: backupsCheck(pve, [stagingVmid, ...cfg.skillBrief.ignoreVmids]),
+      backups: backupsCheck(cfg.kuma),
       vault: vaultCheck(cfg.vault, secrets),
       site: siteCheck(),
     },
