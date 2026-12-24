@@ -88,7 +88,7 @@ function deskReader(): TrackerReader | null {
   return github ? () => github.fileText(TRACKER_REPO, TRACKER_PATH, 'main') : null;
 }
 
-function authorized(req: Request, expected: string): boolean {
+export function authorized(req: Request, expected: string): boolean {
   const got = (req.header('authorization') ?? '').replace(/^Bearer\s+/i, '');
   // Byte lengths, not string lengths: timingSafeEqual throws on buffers of unequal size.
   const a = Buffer.from(got);

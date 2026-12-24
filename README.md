@@ -474,6 +474,16 @@ The lab MCP serves three more reads that the `/lab` loop does not:
 | `preview_change` | The `pr-touch` and plan comments CI posts on a `petedio-iac` or `petedio-media-iac` PR: what it touches, with flags. It reads comments from `github-actions[bot]` only and reports a missing comment as missing |
 | `get_machine_state` | Scrape targets and failed units on guests 223, 233 and 247 from Prometheus, and Vault's seal state and version from `sys/health`. MCP only (PET-1144) |
 | `get_glance` | One small summary for a phone widget: a headline with the worst thing first, what is down, the `lab-write` taps and PRs that wait on Pedro, the PRs merged today, open and closed threads, the staging box, and how many items the job board gained today. Each section says whether it was read |
+| `list_lab_jobs` | Every `petedio-iac` lab run of the last day and its state (queued, waiting at a tap, running, stale, succeeded, failed, cancelled), with its change, PET key, apply-queue id and, for a failed run, the failed job and step. Reads Reflex's `GET /v1/jobs`. MCP only |
+
+### The job tracker
+
+Reflex reads `petedio-iac`'s lab runs from GitHub once a minute with the lab-action App, and serves them at
+`GET /v1/jobs` with `LAB_ASK_TOKEN` as the bearer. GitHub is the source, so a cancelled run or a dead runner
+still shows: a run GitHub calls unfinished 45 minutes past its last update is `stale`. When a run ends, Reflex
+writes one Hippocampus journal entry tagged `job-ended`, `job-<state>`, the PET key and the change, through
+`DESK_LEDGER_URL`. It sends nothing to Discord. The state file `job-tracker.json` sits beside the apply
+queue's, and `JOB_TRACKER=off` stops it. The route answers 503 while the tracker is off or has not read.
 
 `get_glance` reads what waits on Pedro from Reflex's `GET /v1/tracker`, at `LAB_TRACKER_URL`. That
 route reads `tracker/open.json` in `petedio-pm` with the merge desk's GitHub client, at most once a
