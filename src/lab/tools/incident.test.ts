@@ -86,4 +86,27 @@ describe('explain_incident', () => {
     await explainIncidentTool(loki([merged], ['n8n: exit 1']), gateway, { fetch: ask }).run({ host: 'n8n-224' });
     expect(asked).toBe(1);
   });
+
+  test('asks no model about a run that succeeded, and shows it the conclusion of one that failed', async () => {
+    let prompt = '';
+    const ask = (async (_u: string, init: RequestInit) => {
+      prompt = JSON.parse(String(init.body)).prompt;
+      return Response.json({ text: 'x.' });
+    }) as unknown as typeof fetch;
+    const run = (kind: string, data: object) => JSON.stringify({ kind, data: { stamp_ok: false, stamp_why: 'w'.repeat(500), pet: 'PET-1', ...data } });
+    const good = [run('ApplyQueued', {}), run('ApplyFinished', { ok: true, conclusion: 'success' })];
+    await explainIncidentTool(loki(good, []), gateway, { fetch: ask }).run({ host: 'n8n-224' });
+    expect(prompt).toBe('');
+    await explainIncidentTool(loki([run('ApplyFinished', { ok: false, conclusion: 'failure' })], []), gateway, { fetch: ask }).run({ host: 'n8n-224' });
+    expect(prompt).toContain('"conclusion":"failure"');
+    expect(prompt).not.toContain('stamp');
+  });
+
+  test('reads a record whole before it redacts it, and still redacts what it returns', async () => {
+    const merged = JSON.stringify({ kind: 'change.pr_merged', title: 'fix secret: handling', key: 'password=hunter2hunter2' });
+    const ask = (async () => Response.json({ text: 'x.' })) as unknown as typeof fetch;
+    const out = await explainIncidentTool(loki([merged], []), gateway, { fetch: ask }).run({ host: 'n8n-224' });
+    expect(out.source).toContain('no model was asked');
+    expect(JSON.stringify(out.data)).not.toContain('hunter2hunter2');
+  });
 });
