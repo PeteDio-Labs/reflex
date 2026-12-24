@@ -91,8 +91,12 @@ export interface LabServerDeps {
   metrics?: LabMetrics;
 }
 
-/** The reads take a few seconds and the model about one. Reflex waits a little longer than this. */
-export const ALERT_SKILL_DEADLINE_MS = 20_000;
+/**
+ * The reads take a few seconds and a warm model about one. A model that has to load first took 22 s on 2026-12-24,
+ * past the old 20 s limit, so the DM got the code template. The hint is edited in after the DM is out, so a longer
+ * wait delays no alert. Reflex waits a little longer than this.
+ */
+export const ALERT_SKILL_DEADLINE_MS = 45_000;
 const AlertBody = z.object({ monitor: z.string().trim().min(1).max(200), detail: z.string().max(2000).default('') }).strict();
 /** One feed read and one model call over at most 30 changes. */
 export const SCENE_SKILL_DEADLINE_MS = 60_000;

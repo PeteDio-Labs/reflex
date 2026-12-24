@@ -270,5 +270,5 @@ export function triagerFromEnv(env: Record<string, string | undefined> = process
   return limited(skill ? skillTriager(skill, plainTriage, fetchImpl, warn) : plainTriage);
 }
 
-/** Pulse stops its alert skill at 20 s. Reflex waits a little longer, then uses plain triage. */
-export const SKILL_TIMEOUT_MS = 25_000;
+/** Pulse stops its alert skill at 45 s. Reflex waits a little longer, then uses plain triage. */
+export const SKILL_TIMEOUT_MS = 50_000;
