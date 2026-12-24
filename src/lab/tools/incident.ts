@@ -11,6 +11,7 @@
 import { z } from 'zod';
 import { GatewayAnswered, gatewayAsk, type GatewaySettings } from '../../clients/llmGateway.js';
 import { LOKI_MAX_MINUTES, queryRange, type Line, type LokiConfig } from './loki.js';
+import { redact } from '../../utils/redact.js';
 import { LabToolError, type LabTool } from './types.js';
 
 const CALLER = 'incident-explain';
@@ -104,8 +105,12 @@ export function explainIncidentTool(loki: LokiConfig, gateway: GatewaySettings, 
       const endMs = at ? Date.parse(at) : (loki.now ?? Date.now)();
       const window = { startMs: endMs - length * 60_000, endMs };
       // A host label is [a-z0-9-] by the schema, so it is safe inside the quotes. The edges stop `ai` matching `plain`.
-      const events = await queryRange(loki, `{job="events"} |~ "(^|[^a-z0-9-])${host}($|[^a-z0-9-])"`, length, EVENT_LINES, window, EVENT_RAW_CHARS);
-      const parsed = events.lines.map((l) => ({ ...l, ...reading(l.line) }));
+      const events = await queryRange(loki, `{job="events"} |~ "(^|[^a-z0-9-])${host}($|[^a-z0-9-])"`, length, EVENT_LINES, window, EVENT_RAW_CHARS, false);
+      // Redacted only after the parse: redaction can eat a closing quote and leave the record unreadable.
+      const parsed = events.lines.map((l) => {
+        const r = reading(l.line);
+        return { ...l, quiet: r.quiet, line: redact(r.line) };
+      });
       const errors = await queryRange(loki, `{host="${host}", ${LEVELS}}`, length, ERROR_LINES, window, ERROR_CHARS);
       const data = { events: newest(parsed, EVENT_CHARS, EVENT_BYTES), errors: newest(errors.lines, ERROR_CHARS, ERROR_BYTES), note: NOTE };
       const span = `${new Date(window.startMs).toISOString()} to ${new Date(window.endMs).toISOString()}`;

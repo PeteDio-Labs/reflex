@@ -101,4 +101,12 @@ describe('explain_incident', () => {
     expect(prompt).toContain('"conclusion":"failure"');
     expect(prompt).not.toContain('stamp');
   });
+
+  test('reads a record whole before it redacts it, and still redacts what it returns', async () => {
+    const merged = JSON.stringify({ kind: 'change.pr_merged', title: 'fix secret: handling', key: 'password=hunter2hunter2' });
+    const ask = (async () => Response.json({ text: 'x.' })) as unknown as typeof fetch;
+    const out = await explainIncidentTool(loki([merged], []), gateway, { fetch: ask }).run({ host: 'n8n-224' });
+    expect(out.source).toContain('no model was asked');
+    expect(JSON.stringify(out.data)).not.toContain('hunter2hunter2');
+  });
 });
