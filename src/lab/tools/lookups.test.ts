@@ -47,6 +47,15 @@ describe('list_needs', () => {
     expect(d.items[1].ready_run).toBe(`${RUN}222`);
   });
 
+  it('keeps a push run on its own line, never as the run a written step waits for', async () => {
+    needs.items.push(item('strike', 'tap', 'https://x.test/def'));
+    const pushed = waiting.map((r) => ({ ...r, event: 'push' }));
+    const d = await data(callTool(needsTool(reflex({ status: 200, body: { jobs: pushed } })), {}));
+    needs.items.pop();
+    expect(d.items.map((i: { link: string }) => i.link)).toEqual([`${RUN}222`, 'https://x.test/abc', 'https://x.test/def']);
+    expect(d.items[2].ready_run).toBeUndefined();
+  });
+
   it('keeps every tap and says so when the job list cannot be read', async () => {
     const d = await data(callTool(needsTool(reflex({ status: 503, body: { error: 'tracker_off' } }, NOW + 3_600_000)), {}));
     expect(d.items).toHaveLength(2);

@@ -28,6 +28,7 @@ interface Waiting {
   change: string | null;
   pet: string | null;
   title: string;
+  event?: string;
 }
 type Taps = { ok: true; runs: Waiting[] } | { ok: false; why: string };
 
@@ -94,7 +95,9 @@ export function needsTool(cfg: LookupsConfig): LabTool {
         const listed = new Set(items.map((i) => i.link));
         for (const i of items) {
           if (i.kind !== 'tap' || i.step === null) continue;
-          i.ready_run = taps.runs.find((r) => r.pet && i.pets.includes(r.pet))?.url;
+          // A push run (a merge, such as a Terraform destroy gate) never stands in for a written step: it shares only
+          // the PET item, so its own "Approve the waiting run" line stays.
+          i.ready_run = taps.runs.find((r) => r.event !== 'push' && r.pet && i.pets.includes(r.pet))?.url;
           // The written step already points at this run, so it is not listed a second time.
           if (i.ready_run) listed.add(i.ready_run);
         }
