@@ -16,7 +16,7 @@ import { createMcpHandler } from './mcp.js';
 import { createLabHandler, type Check } from './server.js';
 import { createLabMetrics, createMetricsHandler } from './metrics.js';
 import { ALL_TOOLKITS, selectMediaTools } from './toolkits.js';
-import { buildLabTools, GitClone, LAB_UNITS, secretsHealth, VaultMetadataClient } from './tools/index.js';
+import { buildLabTools, callTool, GitClone, LAB_UNITS, secretsHealth, VaultMetadataClient } from './tools/index.js';
 import { ProxmoxClient, readBackups } from './tools/proxmox.js';
 import { HostIndex } from './tools/hosts.js';
 import { BRIEF_SLOT, briefDue, runBrief } from './machine/briefSkill.js';
@@ -48,6 +48,11 @@ import { glanceTool } from './tools/glance.js';
 import { reviewsTool } from './tools/reviews.js';
 import { PlaneClient } from './tools/plane.js';
 import { askDoctorTool } from './tools/doctor.js';
+import { runCheckTool } from './tools/runCheck.js';
+import { ProveRunner } from './prove/runner.js';
+import { recallCheck } from './prove/recall.js';
+import { reflexCheck } from './prove/reflex.js';
+import { plannerCheck } from './prove/planner.js';
 import { proposeActionTool } from './tools/propose.js';
 import { gitAuthFromToken, repoReadToken } from './tools/githubToken.js';
 
@@ -431,6 +436,23 @@ if (cfg.mcp) {
   // Pedro 2026-12-21: a session can ping him through the hub. Same bearer the drift check holds; it opens /v1/notify and /v1/post only.
   mcpTools.set('notify_pedro', notifyPedroTool(cfg.drift.notifyUrl, cfg.drift.notifyToken));
   if (renderQueue) mcpTools.set('render_scene', renderSceneTool(renderQueue));
+  // The prove-it checks. Reflex listens on this host, at the origin the tracker is read from. The planner gets no config until its first run is decided.
+  const hippocampus = cfg.hippocampus;
+  const proveRunner = new ProveRunner({
+    checks: {
+      recall: recallCheck(cfg.search),
+      reflex: reflexCheck({ baseUrl: new URL(cfg.trackerUrl).origin, askToken: cfg.askToken, loki: cfg.loki }),
+      planner: plannerCheck(null),
+    },
+    record: hippocampus
+      ? async (text) => {
+          const r = await callTool(journalAppendTool(hippocampus), { text, tags: ['claude', 'prove'] });
+          if (!r.ok) throw new Error('the journal append failed');
+        }
+      : undefined,
+    log,
+  });
+  mcpTools.set('run_check', runCheckTool(proveRunner));
   const mcpHandler = createMcpHandler({ tools: mcpTools, allowedPeer: mcpCfg.peer, verify: (jwt) => access.verify(jwt), log });
   const mcpServer = Bun.serve({
     hostname: mcpCfg.host,
