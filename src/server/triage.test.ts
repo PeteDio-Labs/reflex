@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { withRequestId } from '../utils/requestId.js';
 import { TRIAGE_BUSY, skillTriager, gatewayTriager, clampTimeout, limited, ollamaTriager, parseTriage, plain, triageNote, triagerFromEnv } from './triage.js';
 
 const reply = (content: string) => (async () => new Response(JSON.stringify({ message: { content } }))) as unknown as typeof fetch;
@@ -266,4 +267,15 @@ describe('skillTriager', () => {
     expect((await hits({ TRIAGE_SKILL: 'on', LAB_ASK_TOKEN: TOKEN })).urls).toEqual(['http://127.0.0.1:3016/v1/skill/alert']);
     expect(triagerFromEnv({}, fetch, () => {})).toBeNull();
   });
+});
+
+test('the alert skill gets the alert request ID, so one ID follows the triage to the gateway (PET-1081)', async () => {
+  let sent: Record<string, string> = {};
+  const f = (async (_u: unknown, init?: RequestInit) => {
+    sent = init!.headers as Record<string, string>;
+    return new Response(JSON.stringify({ result: { act: false, why: 'blip', step: '' } }));
+  }) as unknown as typeof fetch;
+  const run = skillTriager({ url: 'http://127.0.0.1:3016', token: 't', timeoutMs: 1000 }, async () => null, f, () => {});
+  await withRequestId('3f9a1c0b7d2e4a55', () => run({ monitor: 'bazarr', detail: '' }));
+  expect(sent['X-Request-ID']).toBe('3f9a1c0b7d2e4a55');
 });

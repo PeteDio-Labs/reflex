@@ -10,6 +10,7 @@
  * parsed as JSON, every field is length-capped, and no field becomes a button or a command.
  */
 import { KUMA_FIXES } from '../lab/knownFixes.js';
+import { outboundRequestIdHeaders } from '../utils/requestId.js';
 import { GatewayAnswered, GatewayUnreachable, gatewayAsk, gatewayChat, gatewayFromEnv, type GatewaySettings } from '../clients/llmGateway.js';
 
 export interface TriageInput {
@@ -199,7 +200,8 @@ export function skillTriager(s: SkillSettings, fallback: Triager, fetchImpl: typ
     try {
       const res = await fetchImpl(`${s.url}/v1/skill/alert`, {
         method: 'POST',
-        headers: { authorization: `Bearer ${s.token}`, 'content-type': 'application/json' },
+        // Pulse keeps the alert's request ID, so its model call carries the same one to Thalamus (PET-1081).
+        headers: { authorization: `Bearer ${s.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() },
         body: JSON.stringify({ monitor: monitor.slice(0, 200), detail: detail.slice(0, 2000) }),
         signal: AbortSignal.timeout(s.timeoutMs),
         redirect: 'error',
