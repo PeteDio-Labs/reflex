@@ -62,7 +62,8 @@ export class ProveRunner {
     this.deps.log?.('prove check', { service, verdict: outcome.verdict, steps: outcome.steps.length, held, run });
     if (outcome.verdict !== 'not_run') {
       try {
-        await this.deps.record?.(line);
+        if (!this.deps.record) throw new Error('no journal is configured');
+        await this.deps.record(line);
       } catch (err) {
         // A receipt nobody can read back is not proof.
         this.deps.log?.('prove check not recorded', { level: 'error', service, run, error: (err as Error).message });

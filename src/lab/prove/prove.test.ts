@@ -25,6 +25,14 @@ describe('recall', () => {
     expect((await steps(search(() => 'Other.md'))).slice(1).every((s) => !s.ok)).toBe(true);
   });
 
+  test('counts a rerank that did not happen as a failure', async () => {
+    const r = await steps(
+      recallCheck({ baseUrl: 'http://recall:1', token: 't', rerank: true, fetch: fake((u) => (u.pathname === '/freshz' ? json({ index: {} }) : json({ hits: [{ ref: right(u.searchParams.get('q')!) }], rerank: { ok: false, reason: 'the model call failed' } }))) }),
+    );
+    expect(r.at(-1)).toMatchObject({ ok: false, saw: '0 of 4 reranked; the model call failed' });
+    expect(r.slice(0, -1).every((s) => s.ok)).toBe(true);
+  });
+
   test('is not run with no token', async () => {
     expect(await recallCheck(null)()).toHaveProperty('notRun');
   });
@@ -55,6 +63,11 @@ describe('reflex', () => {
     expect(r[3]!.saw).toContain('missing llm-gateway.service');
   });
 
+  test('fails when only the code template answered', async () => {
+    const r = await steps(check(all, desk, { ...drill, triage: { ...drill.triage, by: 'reads' } }));
+    expect(r[1]!.ok).toBe(false);
+  });
+
   test('fails on a stale desk, and on a drill with no hint from the reads', async () => {
     const r = await steps(check(all, { ...desk, lastPollAt: '2026-12-24T01:00:00Z' }, { ...drill, triage: { configured: true, answered: false, evidenceLines: 0 } }));
     expect(r.map((s) => s.ok).slice(0, 3)).toEqual([false, false, false]);
@@ -75,7 +88,7 @@ describe('planner', () => {
 
 describe('runner', () => {
   const ok: Check = async () => [{ name: 'a', ok: true, saw: 'x' }];
-  const make = (recall: Check, record?: (l: string) => Promise<unknown>, waitMs?: number) => new ProveRunner({ checks: { recall, reflex: ok, planner: ok }, record, waitMs });
+  const make = (recall: Check, record: ((l: string) => Promise<unknown>) | undefined = async () => {}, waitMs?: number) => new ProveRunner({ checks: { recall, reflex: ok, planner: ok }, record, waitMs });
 
   test('a pass gives a receipt and records it', async () => {
     const lines: string[] = [];
@@ -90,6 +103,7 @@ describe('runner', () => {
       await make(async () => [{ name: 'a', ok: false, saw: 'x' }]).run('recall'),
       await make(async () => []).run('recall'),
       await make(ok, async () => { throw new Error('down'); }).run('recall'),
+      await new ProveRunner({ checks: { recall: ok, reflex: ok, planner: ok } }).run('recall'),
     ]) {
       expect(r).toMatchObject({ verdict: 'fail' });
       expect(r).not.toHaveProperty('proof');
@@ -98,7 +112,7 @@ describe('runner', () => {
 
   test('a slow check answers running, then last reads the outcome', async () => {
     let done!: (s: Step[]) => void;
-    const runner = make(() => new Promise<Step[]>((r) => (done = r)), undefined, 1);
+    const runner = make(() => new Promise<Step[]>((r) => (done = r)), async () => {}, 1);
     expect(await runner.run('recall')).toMatchObject({ verdict: 'running' });
     expect(runner.last('recall')).toMatchObject({ verdict: 'running' });
     done([{ name: 'a', ok: true, saw: 'x' }]);

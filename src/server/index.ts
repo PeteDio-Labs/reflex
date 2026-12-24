@@ -106,7 +106,7 @@ export function createApp(client: Client): Express {
   app.get('/v1/tracker', asyncHandler(trackerHandler()));
 
   // ── A silent alert drill for Pulse's run_check: no DM, fixed input ─
-  app.post('/v1/prove/alert', asyncHandler(createProveAlertHandler(client, triager)));
+  app.post('/v1/prove/alert', asyncHandler(createProveAlertHandler(client, triagerFromEnv())));
 
   app.use((req, res) => {
     res.status(404).json({ error: 'not_found', path: req.path });

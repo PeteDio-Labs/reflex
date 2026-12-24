@@ -61,7 +61,8 @@ export function reflexCheck(deps: ReflexCheckDeps): Check {
       drill = (await res.json()) as Drill;
       const t = drill.triage ?? {};
       return {
-        ok: drill.discordReady === true && t.answered === true,
+        // `reads` is Pulse's code template, which answers when the model cannot. That is not a working hint path.
+        ok: drill.discordReady === true && t.answered === true && t.by !== 'reads',
         saw: `Discord ${drill.discordReady ? 'logged in' : 'not logged in'}; triage ${t.configured ? (t.answered ? `answered (${t.by ?? 'local'})` : 'gave no hint') : 'is off'}`,
       };
     });
@@ -74,8 +75,7 @@ export function reflexCheck(deps: ReflexCheckDeps): Check {
     await step(steps, 'one request ID links Reflex, Pulse and Thalamus', async () => {
       if (!deps.loki) return { ok: false, saw: 'LAB_LOKI_URL is not set, so nothing was traced' };
       if (!drill.requestId || !/^[A-Za-z0-9._-]{8,64}$/.test(drill.requestId)) return { ok: false, saw: 'the drill returned no usable request ID' };
-      // A hint built from the reads alone asked no model, so Thalamus has no line to show.
-      const want = ['pete-bot.service', 'lab-agent.service', ...(drill.triage?.by === 'reads' ? [] : ['llm-gateway.service'])];
+      const want = ['pete-bot.service', 'lab-agent.service', 'llm-gateway.service'];
       let units: string[] = [];
       let lines = 0;
       for (let i = 0; i < TRACE_TRIES; i++) {

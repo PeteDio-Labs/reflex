@@ -491,7 +491,7 @@ that line to the Claude journal with the tag `prove`.
 
 | Service | What it does | What it does not prove |
 |---|---|---|
-| `recall` | Reads `/freshz`, then asks four known questions and needs each known note in the top five | Answer quality beyond those four |
+| `recall` | Reads `/freshz`, asks four known questions, needs each known note in the top five, and needs each answer reranked | Answer quality beyond those four |
 | `reflex` | Reads the merge desk's last poll, runs a silent alert drill (`POST /v1/prove/alert`), and finds its request ID in Loki from Reflex, Pulse and Thalamus | That Discord delivers a DM: it reads only that the bot is logged in |
 | `planner` | Runs one goal through `POST /v1/proposals` | Nothing yet: it is not wired and answers `not_run` |
 

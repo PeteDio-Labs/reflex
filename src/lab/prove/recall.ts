@@ -24,17 +24,30 @@ export function recallCheck(cfg: SearchConfig | null): Check {
       const body = (await res.json()) as { index?: { age_minutes?: number | null } };
       return { ok: res.ok, saw: `HTTP ${res.status}, last refresh ${body.index?.age_minutes ?? 'never'} minutes ago` };
     });
+    // Sessions ask for a rerank when Pulse's setting says so. A rerank that did not happen still answers, in the plain order, so it is counted.
+    let reranked = 0;
+    const missed: string[] = [];
     for (const { q, expect } of QUESTIONS) {
       await step(steps, q, async () => {
         const url = new URL('/api/search', cfg.baseUrl);
         url.searchParams.set('q', q);
         url.searchParams.set('k', '5');
-        const res = await fetchWithTimeout(f, url.toString(), { headers: { authorization: `Bearer ${cfg.token}` }, redirect: 'error' }, 15_000, 'Recall search');
+        if (cfg.rerank) url.searchParams.set('rerank', '1');
+        const res = await fetchWithTimeout(f, url.toString(), { headers: { authorization: `Bearer ${cfg.token}` }, redirect: 'error' }, 20_000, 'Recall search');
         if (!res.ok) return { ok: false, saw: `search answered HTTP ${res.status}` };
-        const refs = ((await res.json()) as { hits?: Array<{ ref: string }> }).hits?.map((h) => h.ref) ?? [];
+        const body = (await res.json()) as { hits?: Array<{ ref: string }>; rerank?: { ok?: boolean; reason?: string } };
+        if (body.rerank?.ok) reranked++;
+        else if (cfg.rerank) missed.push(body.rerank?.reason ?? 'no rerank in the answer');
+        const refs = body.hits?.map((h) => h.ref) ?? [];
         const at = refs.findIndex((r) => expect.includes(r));
         return { ok: at >= 0, saw: at >= 0 ? `${refs[at]} at rank ${at + 1}` : `not in ${refs.length} hits; top was ${refs[0] ?? 'nothing'}` };
       });
+    }
+    if (cfg.rerank) {
+      await step(steps, 'the reranker ordered every answer', async () => ({
+        ok: reranked === QUESTIONS.length,
+        saw: `${reranked} of ${QUESTIONS.length} reranked${missed.length ? `; ${[...new Set(missed)].join(', ').slice(0, 120)}` : ''}`,
+      }));
     }
     return steps;
   };
