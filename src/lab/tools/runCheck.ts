@@ -18,7 +18,7 @@ export function runCheckTool(runner: ProveRunner): LabTool {
     name: 'run_check',
     readOnly: false,
     description:
-      "Prove a lab service works before you call work on it done. Each check does what a person would do: recall searches known questions, reflex runs a silent alert drill and traces it, planner runs one fixed goal end to end. A pass returns a `proof` line to put in the ticket's close. " +
+      "Prove a lab service works before you call work on it done. Each check does what a person would do: recall searches known questions, reflex runs a silent alert drill and traces it, planner runs one fixed goal end to end, media reads the stack verdict and both Plex libraries, backups needs a recent copy of every running guest, vault needs it unsealed and readable, site loads every pdlab.dev page. A pass returns a `proof` line to put in the ticket's close. " +
       'A fail names the step and what it saw. `not_run` means nothing was proven. `running` means call again with last: true. It sends no Discord message.',
     input,
     async run({ service, last }: z.infer<typeof input>) {

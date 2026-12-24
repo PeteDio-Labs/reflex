@@ -56,7 +56,7 @@ export function reflexCheck(deps: ReflexCheckDeps): Check {
 
     let drill: Drill = {};
     await step(steps, 'a drill alert gets a hint, and the bot is logged in to Discord', async () => {
-      const res = await fetchWithTimeout(f, `${deps.baseUrl}/v1/prove/alert`, { method: 'POST', headers: { authorization: `Bearer ${deps.askToken}` }, redirect: 'error' }, 45_000, 'Reflex drill');
+      const res = await fetchWithTimeout(f, `${deps.baseUrl}/v1/prove/alert`, { method: 'POST', headers: { authorization: `Bearer ${deps.askToken}` }, redirect: 'error' }, 75_000, 'Reflex drill');
       if (!res.ok) return { ok: false, saw: `the drill answered HTTP ${res.status}` };
       drill = (await res.json()) as Drill;
       const t = drill.triage ?? {};

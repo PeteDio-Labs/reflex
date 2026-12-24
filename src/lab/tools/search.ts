@@ -60,8 +60,8 @@ export function searchLabTool(cfg: SearchConfig): LabTool {
         cfg.fetch ?? fetch,
         url.toString(),
         { method: 'GET', headers: { authorization: `Bearer ${cfg.token}` }, redirect: 'error' },
-        // A rerank may add the service's 6 s wait on top of the embedding, so it gets a longer budget.
-        cfg.timeoutMs ?? (url.searchParams.has('rerank') ? 18_000 : 10_000),
+        // A rerank may add the service's 25 s wait on top of the embedding, so it gets a longer budget.
+        cfg.timeoutMs ?? (url.searchParams.has('rerank') ? 35_000 : 10_000),
         'petedio-search',
       );
       if (res.status === 401 || res.status === 403) throw new LabToolError(`petedio-search refused the Pulse token (HTTP ${res.status})`);

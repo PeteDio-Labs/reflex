@@ -494,6 +494,10 @@ that line to the Claude journal with the tag `prove`.
 | `recall` | Reads `/freshz`, asks four known questions, needs each known note in the top five, and needs each answer reranked | Answer quality beyond those four |
 | `reflex` | Reads the merge desk's last poll, runs a silent alert drill (`POST /v1/prove/alert`), and finds its request ID in Loki from Reflex, Pulse and Thalamus | That Discord delivers a DM: it reads only that the bot is logged in |
 | `planner` | Runs one goal through `POST /v1/proposals` | Nothing yet: it is not wired and answers `not_run` |
+| `media` | Reads tracerr's `/health/stack`, and needs the film and TV libraries from both Plex servers | That a film plays |
+| `backups` | Needs a copy from the last 8 days for every running guest that a backup job takes | That a copy restores |
+| `vault` | Needs Vault unsealed and a service token that lists secret names | That any one secret is right |
+| `site` | Loads pdlab.dev and every page in its sitemap | How a page looks |
 
 A call waits 80 seconds, then answers `running`. Call it again with `last: true`. No check sends a Discord message.
 

@@ -33,7 +33,7 @@ export function recallCheck(cfg: SearchConfig | null): Check {
         url.searchParams.set('q', q);
         url.searchParams.set('k', '5');
         if (cfg.rerank) url.searchParams.set('rerank', '1');
-        const res = await fetchWithTimeout(f, url.toString(), { headers: { authorization: `Bearer ${cfg.token}` }, redirect: 'error' }, 20_000, 'Recall search');
+        const res = await fetchWithTimeout(f, url.toString(), { headers: { authorization: `Bearer ${cfg.token}` }, redirect: 'error' }, 35_000, 'Recall search');
         if (!res.ok) return { ok: false, saw: `search answered HTTP ${res.status}` };
         const body = (await res.json()) as { hits?: Array<{ ref: string }>; rerank?: { ok?: boolean; reason?: string } };
         if (body.rerank?.ok) reranked++;
