@@ -88,7 +88,7 @@ describe('planner', () => {
 
 describe('runner', () => {
   const ok: Check = async () => [{ name: 'a', ok: true, saw: 'x' }];
-  const others = { media: ok, backups: ok, vault: ok, site: ok };
+  const others = { media: ok, backups: ok, vault: ok, site: ok, memory: ok, models: ok, tracker: ok, telemetry: ok, signin: ok };
   const make = (recall: Check, record: ((l: string) => Promise<unknown>) | undefined = async () => {}, waitMs?: number) => new ProveRunner({ checks: { recall, reflex: ok, planner: ok, ...others }, record, waitMs });
 
   test('a pass gives a receipt and records it', async () => {

@@ -498,6 +498,11 @@ that line to the Claude journal with the tag `prove`.
 | `backups` | Needs the pve02 and pve03 backup-health monitors up, with a report from the last 26 hours | That a copy restores, or anything about pve01 |
 | `vault` | Needs Vault unsealed and a service token that lists secret names | That any one secret is right |
 | `site` | Loads pdlab.dev and every page in its sitemap | How a page looks |
+| `memory` | Reads the journal back, with an entry from the last 24 hours | That a write lands. The receipt's own journal write shows that |
+| `models` | Asks one question through the Thalamus gateway | How good an answer is |
+| `tracker` | Reads one known work item from Plane | That a write lands |
+| `telemetry` | Needs every Prometheus target up except the laptop, and both hub services' logs from the last 30 minutes in Loki | That a dashboard shows them |
+| `signin` | Needs Authentik ready, its login flow's first stage and the Cloudflare Access keys | That a person can sign in |
 
 A call waits 80 seconds, then answers `running`. Call it again with `last: true`. No check sends a Discord message.
 
