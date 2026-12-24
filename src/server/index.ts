@@ -7,6 +7,7 @@
  *   POST /v1/notify        — free-text message → the owner's DM (bearer token)
  *   POST|GET /v1/codex-review — queue / read a second-opinion Codex review (own bearer)
  *   GET  /v1/tracker       — the taps and PRs that wait on Pedro, for Pulse (the ask bearer)
+ *   POST /v1/prove/alert   — a silent alert drill, for Pulse's run_check (the ask bearer)
  *
  * Kept separate from the metrics server (port 9090) so Prometheus scrapes a port that
  * app traffic cannot affect, and so a NetworkPolicy can scope inbound alerts to 3015.
@@ -34,6 +35,7 @@ import { createPostHandler, discordPoster } from './routes/post.js';
 import { keepNotifyReport, reportsDm } from '../reports/index.js';
 import { codexReviewHandler } from './routes/codexReview.js';
 import { trackerHandler } from './routes/tracker.js';
+import { createProveAlertHandler } from './routes/prove.js';
 import { size as openIncidents, heldCount } from './alertStore.js';
 import { deskHealth } from '../desk/index.js';
 import { reportsHealth, weeklyHealth } from '../reports/index.js';
@@ -87,7 +89,8 @@ export function createApp(client: Client): Express {
   // route it posts to. The handler checks a bearer token itself. Keep it off the
   // `hmac` chain deliberately; do not "fix" this by adding hmac and wondering why
   // Kuma 401s.
-  app.post('/v1/alert', asyncHandler(createAlertHandler(client, undefined, undefined, triagerFromEnv(), config.lokiUrl ? recentChanges(config.lokiUrl, 3, (m) => logger.warn(m)) : null)));
+  const triager = triagerFromEnv();
+  app.post('/v1/alert', asyncHandler(createAlertHandler(client, undefined, undefined, triager, config.lokiUrl ? recentChanges(config.lokiUrl, 3, (m) => logger.warn(m)) : null)));
 
   // ── Free-text notify, same bearer as /v1/alert (PET-579) ─────────
   app.post('/v1/notify', asyncHandler(createNotifyHandler(client, reportsDmOn() ? undefined : keepNotifyReport)));
@@ -101,6 +104,9 @@ export function createApp(client: Client): Express {
 
   // ── What waits on Pedro, read from petedio-pm's tracker, for Pulse's get_glance ─
   app.get('/v1/tracker', asyncHandler(trackerHandler()));
+
+  // ── A silent alert drill for Pulse's run_check: no DM, fixed input ─
+  app.post('/v1/prove/alert', asyncHandler(createProveAlertHandler(client, triager)));
 
   app.use((req, res) => {
     res.status(404).json({ error: 'not_found', path: req.path });

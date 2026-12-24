@@ -483,6 +483,20 @@ The job count reads `LAB_GLANCE_JOBS_PROJECT` (default `JOBS`) with `LAB_PLANE_T
 ten minutes, and returns a count only. `get_plane_item` still reads `LAB_PLANE_PROJECTS` alone. The
 Plane user behind the token must be a member of that project, or the section reports unread.
 
+## Prove-it checks (`run_check`)
+
+`run_check` on the lab MCP proves that a service does its job, by doing what a person would do with it
+(`src/lab/prove/`). A pass returns a `proof` line for the ticket's `close`, and every run that happened writes
+that line to the Claude journal with the tag `prove`.
+
+| Service | What it does | What it does not prove |
+|---|---|---|
+| `recall` | Reads `/freshz`, then asks four known questions and needs each known note in the top five | Answer quality beyond those four |
+| `reflex` | Reads the merge desk's last poll, runs a silent alert drill (`POST /v1/prove/alert`), and finds its request ID in Loki from Reflex, Pulse and Thalamus | That Discord delivers a DM: it reads only that the bot is logged in |
+| `planner` | Runs one goal through `POST /v1/proposals` | Nothing yet: it is not wired and answers `not_run` |
+
+A call waits 80 seconds, then answers `running`. Call it again with `last: true`. No check sends a Discord message.
+
 ## Quick start
 
 ```bash
