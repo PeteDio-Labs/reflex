@@ -94,7 +94,7 @@ export function explainIncidentTool(loki: LokiConfig, gateway: GatewaySettings, 
         return { source: `${read}; no model was asked`, data: { explanation: null, ...data } };
       }
       // The model reads a change's title as a failure, so change records alone are answered here.
-      if (!errors.lines.length && events.lines.every((l) => CHANGE_RECORD.test(l.line))) {
+      if (!errors.lines.length && events.lines.length < EVENT_LINES && events.lines.every((l) => CHANGE_RECORD.test(l.line))) {
         return { source: `${read}; only change records and no error lines, so no model was asked`, data: { explanation: null, ...data } };
       }
       const show = (l: { at: string; line: string }) => `${l.at} ${l.line}`;
