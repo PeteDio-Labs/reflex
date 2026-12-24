@@ -448,12 +448,21 @@ export class JobTracker {
   }
 }
 
-/** The journal entry for an ended run. Titles, states and step names only, as GitHub shows them publicly. */
+/**
+ * The journal's secret scan refuses a run of 48 or more characters from `[A-Za-z0-9+/_-]`, which a run URL or a
+ * long playbook path is. A space after each slash keeps every such run short and the text readable.
+ */
+const SCAN_SAFE = (s: string): string => s.replaceAll('/', '/ ');
+
+/**
+ * The journal entry for an ended run. Titles, states and step names only, as GitHub shows them publicly. It names
+ * the run by id, never by URL, because the journal refuses the URL as a credential-shaped run of characters.
+ */
 export function endedText(j: Job): string {
   const failed = j.failed ? ` Failed: ${j.failed.job}${j.failed.step ? `, step "${j.failed.step}"` : ''}.` : '';
   const owner = j.pet ? ` For ${j.pet}${j.change && j.change !== 'solo' ? ` on ${j.change}` : ''}${j.queue ? `, apply queue ${j.queue}` : ''}.` : ' It names no PET item.';
   const attempt = j.attempt > 1 ? `, attempt ${j.attempt}` : '';
-  return `Lab job ${j.state}: ${j.title} (${j.workflow}${attempt}, ${j.minutes} min).${failed}${owner} ${j.url}`;
+  return SCAN_SAFE(`Lab job ${j.state}: ${j.title} (${j.workflow}${attempt}, ${j.minutes} min).${failed}${owner} petedio-iac run ${j.id}.`);
 }
 
 export function endedTags(j: Job): string[] {

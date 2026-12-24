@@ -372,7 +372,7 @@ describe('JobTracker', () => {
     expect(existsSync(w.statePath)).toBe(true);
     w.runs.push(run(51, { status: 'completed', conclusion: 'success' }));
     await tracker.tick();
-    expect(w.entries.map((e) => e.text.includes('/51'))).toEqual([true]);
+    expect(w.entries.map((e) => e.text.includes('run 51.'))).toEqual([true]);
   });
 
   test('names the apply queue a run belongs to, from the queue state, read only', async () => {
@@ -390,6 +390,20 @@ describe('the journal entry', () => {
       event: 'workflow_dispatch', change: 'solo', pet: 'PET-9', queue: null, created: '', updated: '', minutes: 2, failed: { job: 'run', step: null }, url: 'https://x/1',
     };
     expect(endedTags(job)).toEqual(['job-ended', 'job-failed', 'pet-9']);
-    expect(endedText(job)).toBe('Lab job failed: lab-action lab_verify all [solo PET-9] (lab-action.yml, 2 min). Failed: run. For PET-9. https://x/1');
+    expect(endedText(job)).toBe('Lab job failed: lab-action lab_verify all [solo PET-9] (lab-action.yml, 2 min). Failed: run. For PET-9. petedio-iac run 1.');
+  });
+
+  test('passes the journal secret scan: no run of 48 URL-safe characters, even for a long playbook path', () => {
+    // The journal refuses /(?:[A-Fa-f0-9]{40,}|[A-Za-z0-9+/_-]{48,}={0,2})/ (hippocampus src/scrub.ts); a run URL tripped it live.
+    const scan = /(?:[A-Fa-f0-9]{40,}|[A-Za-z0-9+/_-]{48,}={0,2})/;
+    const job = {
+      id: 51665281769, attempt: 1, workflow: 'lab-action.yml', title: 'lab-action playbook_apply services/configure-very-long-service-name-gateway-252.yml [CHG-0002 PET-1076 qc3c5359c2135]',
+      state: 'failed' as const, status: 'completed', conclusion: 'failure', event: 'workflow_dispatch', change: 'CHG-0002', pet: 'PET-1076', queue: 'gpu-1', created: '', updated: '', minutes: 6,
+      failed: { job: 'run', step: 'Run the action' }, url: 'https://github.com/PeteDio-Labs/petedio-iac/actions/runs/51665281769',
+    };
+    const text = endedText(job);
+    expect(scan.test(text)).toBe(false);
+    expect(text).toContain('petedio-iac run 51665281769');
+    expect(text).toContain('services/ configure-very-long-service-name-gateway-252.yml');
   });
 });
