@@ -53,6 +53,10 @@ import { ProveRunner } from './prove/runner.js';
 import { recallCheck } from './prove/recall.js';
 import { reflexCheck } from './prove/reflex.js';
 import { plannerCheck } from './prove/planner.js';
+import { mediaCheck } from './prove/media.js';
+import { backupsCheck } from './prove/backups.js';
+import { vaultCheck } from './prove/vault.js';
+import { siteCheck } from './prove/site.js';
 import { proposeActionTool } from './tools/propose.js';
 import { gitAuthFromToken, repoReadToken } from './tools/githubToken.js';
 
@@ -443,6 +447,11 @@ if (cfg.mcp) {
       recall: recallCheck(cfg.search),
       reflex: reflexCheck({ baseUrl: new URL(cfg.trackerUrl).origin, askToken: cfg.askToken, loki: cfg.loki }),
       planner: plannerCheck(null),
+      media: mediaCheck(cfg.tracerr ?? null),
+      // The staging box stops on purpose, so it is not owed a backup here.
+      backups: backupsCheck(pve, [stagingVmid, ...cfg.skillBrief.ignoreVmids]),
+      vault: vaultCheck(cfg.vault, secrets),
+      site: siteCheck(),
     },
     record: hippocampus
       ? async (text) => {

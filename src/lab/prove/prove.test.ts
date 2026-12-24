@@ -88,7 +88,8 @@ describe('planner', () => {
 
 describe('runner', () => {
   const ok: Check = async () => [{ name: 'a', ok: true, saw: 'x' }];
-  const make = (recall: Check, record: ((l: string) => Promise<unknown>) | undefined = async () => {}, waitMs?: number) => new ProveRunner({ checks: { recall, reflex: ok, planner: ok }, record, waitMs });
+  const others = { media: ok, backups: ok, vault: ok, site: ok };
+  const make = (recall: Check, record: ((l: string) => Promise<unknown>) | undefined = async () => {}, waitMs?: number) => new ProveRunner({ checks: { recall, reflex: ok, planner: ok, ...others }, record, waitMs });
 
   test('a pass gives a receipt and records it', async () => {
     const lines: string[] = [];
@@ -103,7 +104,7 @@ describe('runner', () => {
       await make(async () => [{ name: 'a', ok: false, saw: 'x' }]).run('recall'),
       await make(async () => []).run('recall'),
       await make(ok, async () => { throw new Error('down'); }).run('recall'),
-      await new ProveRunner({ checks: { recall: ok, reflex: ok, planner: ok } }).run('recall'),
+      await new ProveRunner({ checks: { recall: ok, reflex: ok, planner: ok, ...others } }).run('recall'),
     ]) {
       expect(r).toMatchObject({ verdict: 'fail' });
       expect(r).not.toHaveProperty('proof');

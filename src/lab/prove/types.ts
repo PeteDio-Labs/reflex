@@ -5,7 +5,7 @@
  * one, and a check with no steps is not a pass. `not_run` is its own verdict: the check is not wired up, so
  * nothing about the service was proven either way.
  */
-export const SERVICES = ['recall', 'reflex', 'planner'] as const;
+export const SERVICES = ['recall', 'reflex', 'planner', 'media', 'backups', 'vault', 'site'] as const;
 export type Service = (typeof SERVICES)[number];
 
 export interface Step {
