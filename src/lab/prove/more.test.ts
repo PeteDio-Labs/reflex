@@ -38,6 +38,17 @@ describe('backups', () => {
     expect(await oks(backupsCheck(pve(at('2026-12-01T00:00:00Z')), [], now))).toEqual([false]);
   });
 
+  test('a guest in an unknown state fails, and a namesake copy covers nobody', async () => {
+    const two = {
+      guests: async () => [{ vmid: 100, name: 'a', status: 'running' }, { vmid: 102, name: 'a', status: 'running' }, { vmid: 223, name: 'vault', status: 'running' }] as never,
+      get: pve(at('2026-12-23T00:00:00Z')).get,
+    };
+    const r = (await backupsCheck(two, [], now)()) as Step[];
+    expect(r[0]!.saw).toContain('2 running guests, 1 without one: 102 a');
+    const gone = { guests: async () => [{ vmid: 100, name: 'a', status: 'running' }, { vmid: 103, name: 'b', status: 'unknown' }] as never, get: two.get };
+    expect(await oks(backupsCheck(gone, [], now))).toEqual([false]);
+  });
+
   test('a check with no guest left to read is not a pass', async () => {
     expect(await oks(backupsCheck(pve(at('2026-12-23T00:00:00Z')), [100], now))).toEqual([false]);
   });
@@ -64,6 +75,6 @@ describe('site', () => {
     expect(await oks(site('/nothing'))).toEqual([true, true]);
     const r = (await site('/b.html')()) as Step[];
     expect(r[1]).toMatchObject({ ok: false });
-    expect(r[1]!.saw).toContain('/b.html HTTP 404');
+    expect(r[1]!.saw).toContain('/b.html 404');
   });
 });
