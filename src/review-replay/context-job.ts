@@ -2,8 +2,10 @@
  * Runs the context test (`context.ts`) inside Reflex on 237, which already holds gateway access, so no token moves
  * (CHG-0027, PET-1237). It reads the public petedio-iac repository over HTTPS with no credential and no App quota.
  *
- * ⚠ EVERY ARM RUNS ON ONE MODEL AT ONE CONTEXT SIZE, so the arms differ only in what the prompt holds. It is pinned
- * to the 3060 Ti lane, which leaves the laptop lane to alert triage, and sends one call at a time with a pause.
+ * ⚠ FOUR ARMS RUN ON ONE MODEL AT ONE CONTEXT SIZE, so they differ only in what the prompt holds: the 3060 Ti lane,
+ * which leaves the laptop lane to alert triage. `parts14` sends the `parts` prompts to the laptop lane at 8K, where
+ * the gateway serves qwen3-gpu:14b, the model triage already loads there. Every arm sends one call at a time, at the
+ * back of the queue, with a pause.
  * ⚠ ONE TIME, AND IT SURVIVES A RESTART. Each finished run is saved beside the desk state. A run that fails twice is
  * saved as `failed`, so no restart asks it again. A start with every run saved calls no model.
  * ⚠ THE LOG HOLDS WORDS AND COUNTS ONLY. A reply stays in no log and no file.
@@ -12,7 +14,7 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { gatewayAsk, type GatewaySettings } from '../clients/llmGateway.js';
 import cases from './context-cases.json' with { type: 'json' };
 import toolOutput from './context-tools.json' with { type: 'json' };
-import { ARMS, contextPrompts, tally, type ContextRow } from './context.js';
+import { ARMS, contextPrompts, tally, type ContextArm, type ContextRow } from './context.js';
 import { combineVerdicts, parseDiff, type ReplayPrompt } from './split.js';
 
 const REPO = 'PeteDio-Labs/petedio-iac';
@@ -20,6 +22,8 @@ const REPO = 'PeteDio-Labs/petedio-iac';
 const MAX_FAILURES = 5;
 const MAX_ATTEMPTS = 2;
 export const NUM_CTX = 16_384;
+/** The most the gateway treats as a short prompt. Above it, the laptop lane answers with the 8B model. */
+export const NUM_CTX_14B = 8_192;
 
 export interface ContextJobDeps {
   gateway: GatewaySettings;
@@ -30,7 +34,7 @@ export interface ContextJobDeps {
   cases?: { id: string; head: string; expect: string }[];
   fetchImpl?: typeof fetch;
   tools?: Record<string, string>;
-  ask?: (gateway: GatewaySettings, prompt: ReplayPrompt) => Promise<string>;
+  ask?: (gateway: GatewaySettings, prompt: ReplayPrompt, arm: ContextArm) => Promise<string>;
 }
 
 interface State {
@@ -38,8 +42,9 @@ interface State {
   attempts: Record<string, number>;
 }
 
-const askLane = (gateway: GatewaySettings, p: ReplayPrompt) =>
-  gatewayAsk(gateway, { caller: 'review-replay', provider: 'ollama', lane: '3060ti', numCtx: NUM_CTX, maxTokens: 512, priority: 9, system: p.system, prompt: p.prompt }, 240_000);
+export const laneFor = (arm: ContextArm) => (arm === 'parts14' ? { lane: 'laptop', numCtx: NUM_CTX_14B } : { lane: '3060ti', numCtx: NUM_CTX });
+const askLane = (gateway: GatewaySettings, p: ReplayPrompt, arm: ContextArm) =>
+  gatewayAsk(gateway, { caller: 'review-replay', provider: 'ollama', ...laneFor(arm), maxTokens: 512, priority: 9, system: p.system, prompt: p.prompt }, 240_000);
 
 async function text(url: string, fetchImpl: typeof fetch): Promise<string | null> {
   const r = await fetchImpl(url, { signal: AbortSignal.timeout(60_000) });
@@ -101,7 +106,7 @@ export async function runContextJob(d: ContextJobDeps): Promise<{ done: number; 
       try {
         const replies: string[] = [];
         for (const p of prompts) {
-          replies.push(await ask(d.gateway, p));
+          replies.push(await ask(d.gateway, p, t.arm));
           await Bun.sleep(d.pauseMs ?? 10_000);
         }
         verdict = combineVerdicts(replies).verdict;
