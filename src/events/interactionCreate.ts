@@ -430,6 +430,13 @@ async function handleMediaButton(interaction: ButtonInteraction, store: PendingS
   await interaction.user.send(message);
 }
 
+/** Synapse's gateway (CHG-0014) takes hub quick-action buttons and nothing else: no command runs through it. */
+export async function onHubButtonOnly(interaction: Interaction): Promise<void> {
+  if (typeof interaction.isButton === 'function' && interaction.isButton() && interaction.customId.startsWith(`${HUB_BUTTON_PREFIX}:`)) {
+    await handleHubButton(interaction);
+  }
+}
+
 export interface InteractionDeps {
   /** Tests pass a fake, so /update never reaches GitHub. */
   runUpdate?: typeof runUpdate;

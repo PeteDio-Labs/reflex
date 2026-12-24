@@ -26,7 +26,9 @@ status line, or a step that belongs to Otto, Bella or a thread, goes in the thre
 same message sent twice inside six hours reaches him once.
 
 `bot: synapse` on `/v1/post` sends a page through the Synapse bot, Claude's own Discord app, by Discord REST
-(`src/hub/synapse.ts`). Its token comes from `kv/services/synapse-bot` at deploy time as `SYNAPSE_BOT_TOKEN`.
+(`src/hub/synapse.ts`). Discord sends a button press to the app that sent the card, so this process also keeps
+Synapse's own gateway connection (`src/hub/synapseGateway.ts`). It answers hub buttons only. While it is
+disconnected, a page with quick actions goes through this process's own bot. Its token comes from `kv/services/synapse-bot` at deploy time as `SYNAPSE_BOT_TOKEN`.
 With no token, or when Discord refuses Synapse, the page goes through this process's own bot, and the alert log's
 `via` field says which bot carried it.
 

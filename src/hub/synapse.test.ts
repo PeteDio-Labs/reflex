@@ -67,4 +67,15 @@ describe('the Synapse poster', () => {
     expect(await p.post('y')).toEqual({ messageId: 'm9' });
     expect(calls.filter((u) => u.endsWith('/users/@me/channels')).length).toBe(2);
   });
+
+  test('sends quick-action and link buttons as Discord components', async () => {
+    const { f, calls } = fakeDiscord();
+    const p = synapsePoster(TOKEN, OWNER, f, () => true);
+    await p.post('pick', { alertId: 'AL-ABCDE', actions: [{ id: 'go', label: 'Go' }], taps: [{ label: 'Open', url: 'https://example.com' }] });
+    expect(p.takesActions?.()).toBe(true);
+    expect((JSON.parse(calls[1]!.init.body as string) as { components: unknown }).components).toEqual([
+      { type: 1, components: [{ type: 2, style: 2, label: 'Go', custom_id: 'hub:AL-ABCDE:go' }] },
+      { type: 1, components: [{ type: 2, style: 5, label: 'Open', url: 'https://example.com' }] },
+    ]);
+  });
 });

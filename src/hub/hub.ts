@@ -18,6 +18,8 @@ export type Outcome = 'posted' | 'repeat' | 'recorded' | 'failed';
 /** Whatever actually puts a message in front of Pedro. */
 export interface Poster {
   post(text: string, opts?: PostOptions): Promise<{ messageId: string }>;
+  /** True when this bot can receive a tap on its own quick-action buttons. Discord sends a press to the app that sent the card. */
+  takesActions?(): boolean;
 }
 
 /** A tap is a link button under the message: one https URL Pedro opens from his phone. */

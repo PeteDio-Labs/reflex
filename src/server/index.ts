@@ -31,6 +31,7 @@ import { recentChanges } from '../changes/recent.js';
 import { triagerFromEnv } from './triage.js';
 import { createNotifyHandler } from './routes/notify.js';
 import { synapsePoster } from '../hub/synapse.js';
+import type { SynapseGateway } from '../hub/synapseGateway.js';
 import { createPostHandler, discordPoster } from './routes/post.js';
 import { keepNotifyReport, reportsDm } from '../reports/index.js';
 import { codexReviewHandler } from './routes/codexReview.js';
@@ -49,7 +50,7 @@ function reportsDmOn(): boolean {
   return reportsDm(process.env.REPORTS_DM);
 }
 
-export function createApp(client: Client): Express {
+export function createApp(client: Client, synapseGateway: SynapseGateway | null = null): Express {
   const app = express();
 
   // Accept or make an X-Request-ID before anything logs.
@@ -96,7 +97,7 @@ export function createApp(client: Client): Express {
   app.post('/v1/notify', asyncHandler(createNotifyHandler(client, reportsDmOn() ? undefined : keepNotifyReport)));
 
   // ── The hub: severity in, ID and record out, a DM only for a page ─
-  app.post('/v1/post', asyncHandler(createPostHandler(discordPoster(client, config.discord.ownerUserId), undefined, config.discord.synapseBotToken ? synapsePoster(config.discord.synapseBotToken, config.discord.ownerUserId) : null)));
+  app.post('/v1/post', asyncHandler(createPostHandler(discordPoster(client, config.discord.ownerUserId), undefined, config.discord.synapseBotToken ? synapsePoster(config.discord.synapseBotToken, config.discord.ownerUserId, fetch, () => synapseGateway?.ready() ?? false) : null)));
 
   // ── Second-opinion Codex review for a thread, via Pulse ──────
   app.post('/v1/codex-review', asyncHandler(codexReviewHandler()));
@@ -120,12 +121,12 @@ export function createApp(client: Client): Express {
   return app;
 }
 
-export async function startHttpServer(client: Client): Promise<Server> {
+export async function startHttpServer(client: Client, synapseGateway: SynapseGateway | null = null): Promise<Server> {
   if (server) {
     throw new Error('HTTP server is already running');
   }
 
-  const app = createApp(client);
+  const app = createApp(client, synapseGateway);
 
   return new Promise((resolve, reject) => {
     const httpServer = app.listen(config.httpServer.port, () => {
