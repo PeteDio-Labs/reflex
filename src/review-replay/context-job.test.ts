@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runContextJob, type ContextJobDeps } from './context-job.js';
+import { laneFor, runContextJob, type ContextJobDeps } from './context-job.js';
 
 const diff = 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b';
 
@@ -26,17 +26,17 @@ describe('context job (PET-1237)', () => {
         return 'VERDICT: BLOCK';
       },
     };
-    expect(await runContextJob(deps)).toEqual({ done: 0, wanted: 8 });
+    expect(await runContextJob(deps)).toEqual({ done: 0, wanted: 10 });
     expect(calls).toBe(5);
     down = false;
-    expect(await runContextJob(deps)).toEqual({ done: 8, wanted: 8 });
-    expect(lines.join('\n')).toContain('tools: caught 2 of 2');
+    expect(await runContextJob(deps)).toEqual({ done: 10, wanted: 10 });
+    expect(lines.join('\n')).toContain('parts14: caught 2 of 2');
     calls = 0;
     await runContextJob(deps);
     expect(calls).toBe(0);
   });
 
-  it('saves a run that fails twice as failed, so no restart asks it a third time', async () => {
+  it('saves a run that fails twice as failed, but never one of parts14, whose lane comes and goes', async () => {
     let calls = 0;
     const deps: ContextJobDeps = {
       gateway: { url: 'http://g', token: 't' } as never,
@@ -53,8 +53,15 @@ describe('context job (PET-1237)', () => {
       },
     };
     await runContextJob(deps);
-    expect(await runContextJob(deps)).toEqual({ done: 4, wanted: 4 });
+    expect(await runContextJob(deps)).toEqual({ done: 4, wanted: 5 });
     await runContextJob(deps);
-    expect(calls).toBe(8);
+    expect(calls).toBe(11);
+  });
+});
+
+describe('context job lanes (PET-1237)', () => {
+  it('keeps the 14B arm small enough that the gateway serves it the 14B model', () => {
+    expect(laneFor('parts14')).toEqual({ lane: 'laptop', numCtx: 8192 });
+    expect(laneFor('parts')).toEqual({ lane: '3060ti', numCtx: 16384 });
   });
 });
