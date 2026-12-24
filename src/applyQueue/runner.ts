@@ -6,6 +6,10 @@
  * when a run reaches that wait, never while the run is queued, and one when the queue has waited 30 minutes
  * behind another run. A halted or stuck queue is not his to fix, so it goes to the journal and the log.
  *
+ * ⚠ A RUN AT ITS TAP BLOCKS ONLY ITS OWN QUEUE AND TARGET. It holds no runner, and lab-action.yml
+ * groups its apply job by target, so another target's run cannot cancel it. A run that is queued or
+ * running still holds everything, and one target never has two unfinished runs.
+ *
  * ⚠ ONE STEP, ONE DISPATCH. The record is written to disk before the request leaves, and a step with a
  * record is never dispatched again. A request whose answer was lost is found by its run title, and one
  * that never appears halts the queue. A halted queue stays halted; a retry is a new queue id.
@@ -26,9 +30,9 @@ const KEEP_QUEUES = 100;
 const STUCK_MS = 10 * 60_000;
 /** Waiting on someone else's run this long is told to him: it may sit at a tap nobody knows about. */
 const HELD_MS = 30 * 60_000;
-/** The petedio-iac workflows whose apply job joins the `lab-write` concurrency group. */
+/** The petedio-iac workflows that apply to the lab or AWS behind the lab-write tap. */
 const LAB_WRITE = new Set(['lab-action.yml', 'aws-apply.yml', 'vault-config-apply.yml', 'vault-config-protected-apply.yml', 'deploy-offsite-watchdog.yml']);
-/** lab-action runs that never reach the group. */
+/** lab-action runs that apply nothing. */
 const READ_ONLY = /^lab-action (lab_verify|lab_updates|lab_probe|repo_vars|playbook_check) /;
 
 export interface ApplyQueueSettings {
@@ -166,23 +170,27 @@ export class ApplyQueueRunner {
     let inFlight = false;
     for (const rec of Object.values(this.state).flatMap((records) => Object.values(records))) {
       if (rec.state !== 'started') continue;
-      await this.settle(rec);
-      if ((rec.state as string) === 'started') inFlight = true;
+      const atTap = await this.settle(rec);
+      if ((rec.state as string) === 'started' && !atTap) inFlight = true;
     }
     await this.tellFailures();
     const queues = await this.queues();
-    // Never a second apply while one is in flight, whatever the file now says.
+    // Never a second apply while one is queued or running, whatever the file now says.
     if (inFlight) return;
+    let unfinished: Run[] | undefined;
     for (const q of queues) {
       const records = Object.hasOwn(this.state, q.id) ? this.state[q.id]! : {};
       // Any failed record halts the queue, a step since edited away included.
       if (Object.values(records).some((r) => r.state === 'failed')) continue;
       const next = q.steps.find((s) => records[stepKey(s)]?.state !== 'done');
-      if (!next) continue;
-      // Another apply queued or waiting in the lab-write group could be cancelled by a newer one, so wait for it.
-      const other = await this.otherApply();
-      if (other) return this.holdFor(other);
+      // A started step that reached here waits at its tap, so its queue waits with it.
+      if (!next || records[stepKey(next)]?.state === 'started') continue;
+      unfinished ??= await this.unfinishedApplies();
+      const busy = unfinished.find((r) => r.status === 'queued' || r.status === 'in_progress');
+      if (busy) return this.holdFor(busy);
       this.held = null;
+      // A second run for one target could cancel the first, or apply an older commit after a newer one.
+      if (unfinished.some((r) => r.display_title?.startsWith(`lab-action playbook_apply ${next.target} [`))) continue;
       this.state[q.id] = records;
       await this.dispatch(q, next, records, new Set(queues.map((x) => x.id)));
       break;
@@ -190,8 +198,8 @@ export class ApplyQueueRunner {
     await this.tellFailures();
   }
 
-  /** The oldest unfinished run that applies, or waits to apply, through the lab-write group. */
-  private async otherApply(): Promise<Run | null> {
+  /** Every unfinished run that applies, or waits to apply, oldest first. A run may appear once per status it was read in. */
+  private async unfinishedApplies(): Promise<Run[]> {
     const found: Run[] = [];
     // A run cycles through these: in_progress (its check), waiting (the tap), queued or pending, in_progress. The other
     // three are read again after in_progress, so a run that moves between two reads is still seen.
@@ -200,9 +208,10 @@ export class ApplyQueueRunner {
       if (!res.ok) throw new Error(`reading ${status} runs answered HTTP ${res.status}`);
       const runs = ((await res.json()) as { workflow_runs?: Run[] }).workflow_runs;
       if (!runs) throw new Error(`reading ${status} runs returned no list`);
-      found.push(...runs.filter((r) => LAB_WRITE.has(r.path?.split('/').pop()?.split('@')[0] ?? '') && !READ_ONLY.test(r.display_title ?? '')));
+      // The list was asked for by status, so that status holds even where an entry omits or lags it.
+      found.push(...runs.filter((r) => LAB_WRITE.has(r.path?.split('/').pop()?.split('@')[0] ?? '') && !READ_ONLY.test(r.display_title ?? '')).map((r) => ({ ...r, status })));
     }
-    return found.sort((a, b) => a.id - b.id)[0] ?? null;
+    return found.sort((a, b) => a.id - b.id);
   }
 
   private async holdFor(run: Run): Promise<void> {
@@ -211,19 +220,23 @@ export class ApplyQueueRunner {
       this.d.log.info(`[ApplyQueue] waiting behind run ${run.id}`);
     }
     if (this.held.told || this.now() - this.held.since < HELD_MS) return;
-    await this.d.notify(`Apply queue is waiting behind another run. Tap or cancel it:\n${run.html_url}`);
+    await this.d.notify(`Apply queue is waiting behind another run. Check or cancel it:\n${run.html_url}`);
     this.held.told = true;
   }
 
-  private async settle(rec: StepRecord): Promise<void> {
+  /** True when the run waits at its tap, where it holds no runner. */
+  private async settle(rec: StepRecord): Promise<boolean> {
     const res = await this.gh(rec.runId ? `/actions/runs/${rec.runId}` : `/actions/workflows/${this.d.settings.workflow}/runs?event=workflow_dispatch&per_page=100`);
-    if (rec.runId && res.status === 404) return this.fail(rec, 'its run was deleted on GitHub');
+    if (rec.runId && res.status === 404) {
+      this.fail(rec, 'its run was deleted on GitHub');
+      return false;
+    }
     if (!res.ok) throw new Error(`reading a run answered HTTP ${res.status}`);
     const body = (await res.json()) as Run & { workflow_runs?: Run[] };
     const run = rec.runId ? body : body.workflow_runs?.find((r) => r.display_title === rec.title);
     if (!run) {
       if (this.now() - rec.at > APPEAR_MS) this.fail(rec, 'its run never appeared on GitHub');
-      return;
+      return false;
     }
     if (rec.runId !== run.id) {
       rec.runId = run.id;
@@ -231,7 +244,10 @@ export class ApplyQueueRunner {
       this.save();
     }
     if (run.status === 'completed') {
-      if (run.conclusion !== 'success') return this.fail(rec, `the run ended ${run.conclusion ?? 'with no result'}`);
+      if (run.conclusion !== 'success') {
+        this.fail(rec, `the run ended ${run.conclusion ?? 'with no result'}`);
+        return false;
+      }
       rec.state = 'done';
       this.save();
       this.d.log.info(`[ApplyQueue] ${rec.label} finished`);
@@ -240,6 +256,7 @@ export class ApplyQueueRunner {
       rec.told = 'tap';
       this.save();
     }
+    return run.status === 'waiting';
   }
 
   private async dispatch(q: Queue, s: QueueStep, records: Record<string, StepRecord>, inFile: ReadonlySet<string>): Promise<void> {
