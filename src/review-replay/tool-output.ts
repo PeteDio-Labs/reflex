@@ -24,7 +24,8 @@ const TIMEOUT_MS = 240_000;
 
 function run(cmd: string[], cwd: string) {
   const r = Bun.spawnSync(cmd, { cwd, timeout: TIMEOUT_MS });
-  return { code: r.exitCode, text: `${r.stdout.toString()}\n${r.stderr.toString()}` };
+  const stdout = r.stdout.toString();
+  return { code: r.exitCode, stdout, text: `${stdout}\n${r.stderr.toString()}` };
 }
 const git = (...args: string[]) => {
   const r = run(['git', ...args], repo);
@@ -60,34 +61,43 @@ for (const c of cases) {
   const dir = join(scratch, c.id);
   git('worktree', 'add', '-q', '--detach', dir, c.head);
   const blocks: string[] = [];
-  const lint = (name: string, targets: string[], cmd: string[], sub = '') => {
+  const checked = new Set<string>();
+  // `found1` is the exit code the tool uses for findings. Any exit but that and 0 means it did not look.
+  const lint = (name: string, targets: string[], cmd: string[], found1: number, sub = '') => {
     if (!targets.length) return;
     const r = run([...cmd, ...targets.map((t) => t.slice(sub.length))], join(dir, sub));
-    // 0 is clean and 1 or 2 is findings. Anything else means the tool did not look.
-    if (r.code === null || r.code > 2) throw new Error(`${c.id}: ${name} exited ${r.code}: ${r.text.trim().slice(-300)}`);
-    const found = r.text.split('\n').filter((l) => {
+    if (r.code !== 0 && r.code !== found1) throw new Error(`${c.id}: ${name} exited ${r.code}: ${r.text.trim().slice(-300)}`);
+    targets.forEach((t) => checked.add(t));
+    const all = r.stdout.split('\n').filter((l) => /^(?:\.\/)?[^:\s]+:\d+[: ]/.test(l.replaceAll(`${dir}/`, '')));
+    if (r.code === found1 && !all.length) throw new Error(`${c.id}: ${name} reported findings that did not parse: ${r.text.trim().slice(-300)}`);
+    const found = all.filter((l) => {
       const m = /^(?:\.\/)?([^:\s]+):(\d+)[: ]/.exec(l.replaceAll(`${dir}/`, ''));
       return m !== null && (added.get(m[1]!.startsWith(sub) ? m[1]! : `${sub}${m[1]}`)?.has(Number(m[2])) ?? false);
     });
-    blocks.push(`${name} on ${targets.length} files: ${found.length} findings on changed lines${found.map((l) => `\n${l.replaceAll(`${dir}/`, '')}`).join('')}`);
+    blocks.push(`${name} on ${targets.length} files: ${found.length} findings on changed lines, ${all.length - found.length} on other lines${found.map((l) => `\n${l.replaceAll(`${dir}/`, '')}`).join('')}`);
   };
   const dryRun = (name: string, targets: string[], cmd: string[], sub = '') => {
     if (!targets.length) return;
     const r = run([...cmd, ...targets.map((t) => t.slice(sub.length))], join(dir, sub));
     if (r.code === null || r.code === 126 || r.code === 127) throw new Error(`${c.id}: ${name} did not run`);
     // A pass keeps its last line, which holds a test's counts.
-    const tail = r.text.replaceAll(`${dir}/`, '').trim().split('\n').slice(r.code === 0 ? -1 : -8).join('\n');
+    // A pass reads stdout only: stderr holds this machine's own deprecation warnings.
+    targets.forEach((t) => checked.add(t));
+    const tail = (r.code === 0 ? r.stdout : r.text).replaceAll(`${dir}/`, '').trim().split('\n').slice(r.code === 0 ? -1 : -8).join('\n');
     blocks.push(`${name}: exit ${r.code}${tail ? `\n${tail}` : ''}`);
   };
   const ansible = files.filter((f) => f.startsWith('ansible/') && f.endsWith('.yml'));
   dryRun('ansible-playbook --syntax-check', ansible.filter((f) => f.startsWith('ansible/playbooks/') && !f.includes('/files/')), ['ansible-playbook', '--syntax-check'], 'ansible/');
   for (const t of files.filter((f) => /^scripts\/test-.*\.(py|sh)$/.test(f))) dryRun(`the change's own test ${t}`, [t], [t.endsWith('.py') ? 'python3' : 'bash']);
-  lint('shellcheck', files.filter((f) => f.endsWith('.sh')), ['shellcheck', '-f', 'gcc']);
-  lint('ruff check', files.filter((f) => f.endsWith('.py')), ['ruff', 'check', '--isolated', '--no-cache', '--select=E4,E7,E9,F,B', '--output-format=concise']);
-  lint('actionlint', files.filter((f) => f.startsWith('.github/workflows/')), ['actionlint', '-no-color', '-oneline']);
-  lint('ansible-lint', ansible, ['ansible-lint', '--offline', '--nocolor', '-q', '-f', 'pep8'], 'ansible/');
+  lint('shellcheck', files.filter((f) => f.endsWith('.sh')), ['shellcheck', '-f', 'gcc'], 1);
+  lint('ruff check', files.filter((f) => f.endsWith('.py')), ['ruff', 'check', '--isolated', '--no-cache', '--select=E4,E7,E9,F,B', '--output-format=concise'], 1);
+  lint('actionlint', files.filter((f) => f.startsWith('.github/workflows/')), ['actionlint', '-no-color', '-oneline'], 1);
+  lint('ansible-lint', ansible, ['ansible-lint', '--offline', '--nocolor', '-q', '-f', 'pep8'], 2, 'ansible/');
+  const unchecked = files.filter((f) => !checked.has(f));
+  if (unchecked.length) blocks.push(`not checked by any tool: ${unchecked.join(', ')}`);
   if (!blocks.length) blocks.push('no linter or dry run applies to the changed files');
-  output[c.id] = blocks.join('\n').slice(0, MAX_CHARS);
+  const joined = blocks.join('\n');
+  output[c.id] = joined.length > MAX_CHARS ? `${joined.slice(0, MAX_CHARS)}\n(cut here)` : joined;
   git('worktree', 'remove', '--force', dir);
   console.log(`## ${c.id} (${c.expect})\n${output[c.id]}`);
 }
