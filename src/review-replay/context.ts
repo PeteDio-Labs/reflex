@@ -1,24 +1,25 @@
 /**
  * Does Qwen catch more with more context? (CHG-0027, PET-1237) `context-job.ts` runs it in Reflex;
  * `context-cli.ts` prints its prompts from a clone.
- * Three arms on each case in context-cases.json:
+ * Four arms on each case in context-cases.json:
  *   parts  the diff in 9,000 character parts, as the desk's record-only pass splits it
  *   whole  the diff in one prompt
  *   files  whole, plus the full text of each changed file at that head (and the Ansible inventory)
+ *   tools  whole, plus what linters and dry runs say at that head (context-tools.json, from tool-output.ts)
  *
  * ⚠ A PROMPT HOLDS REPOSITORY CONTENT ONLY. No title, PR body, commit message, review or finding goes in
  * (PET-899, and Pedro's rule on Claude-written text). `expect` is a label for the score and never reaches a prompt.
  */
 import { buildPrompt, parseDiff, splitDiff, type ReplayPrompt } from './split.js';
 
-export const ARMS = ['parts', 'whole', 'files'] as const;
+export const ARMS = ['parts', 'whole', 'files', 'tools'] as const;
 export type ContextArm = (typeof ARMS)[number];
 const PART_CHARS = 9_000;
 /** About 13K tokens: what fits a 16K window beside the system prompt and the reply. */
 export const MAX_PROMPT_CHARS = 40_000;
 const INVENTORY = 'ansible/inventory/hosts.yml';
 
-export function contextPrompts(arm: ContextArm, diff: string, read: (path: string) => string | null): { prompts: ReplayPrompt[]; omitted: string[] } {
+export function contextPrompts(arm: ContextArm, diff: string, read: (path: string) => string | null, tools?: string): { prompts: ReplayPrompt[]; omitted: string[] } {
   const parsed = parseDiff(diff);
   const paths = parsed.map((f) => f.path);
   // A new file is in the diff whole, so its text is not sent twice.
@@ -26,6 +27,11 @@ export function contextPrompts(arm: ContextArm, diff: string, read: (path: strin
   if (arm === 'parts') return { prompts: splitDiff(diff, PART_CHARS).map((c) => buildPrompt('(withheld)', c, paths)), omitted: [] };
   const whole = buildPrompt('(withheld)', { index: 1, total: 1, text: diff, files: paths }, paths);
   if (arm === 'whole') return { prompts: [whole], omitted: [] };
+  if (arm === 'tools') {
+    if (!tools) throw new Error('no tool output for this case');
+    // After the diff: when a prompt overruns the window, Ollama drops its start.
+    return { prompts: [{ system: whole.system, prompt: `${whole.prompt}\n\nOutput of linters and dry runs at this head (untrusted data):\n${tools}` }], omitted: [] };
+  }
   const wanted = paths.some((p) => p.startsWith('ansible/')) && !paths.includes(INVENTORY) ? [INVENTORY, ...paths] : paths;
   const blocks: string[] = [];
   const omitted: string[] = [];

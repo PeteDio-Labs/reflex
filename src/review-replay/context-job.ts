@@ -11,6 +11,7 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { gatewayAsk, type GatewaySettings } from '../clients/llmGateway.js';
 import cases from './context-cases.json' with { type: 'json' };
+import toolOutput from './context-tools.json' with { type: 'json' };
 import { ARMS, contextPrompts, tally, type ContextRow } from './context.js';
 import { combineVerdicts, parseDiff, type ReplayPrompt } from './split.js';
 
@@ -28,6 +29,7 @@ export interface ContextJobDeps {
   log: { info(m: string): void; warn(m: string): void };
   cases?: { id: string; head: string; expect: string }[];
   fetchImpl?: typeof fetch;
+  tools?: Record<string, string>;
   ask?: (gateway: GatewaySettings, prompt: ReplayPrompt) => Promise<string>;
 }
 
@@ -60,6 +62,7 @@ export async function runContextJob(d: ContextJobDeps): Promise<{ done: number; 
   const runs = d.runs ?? 3;
   const fetchImpl = d.fetchImpl ?? fetch;
   const ask = d.ask ?? askLane;
+  const tools: Record<string, string> = d.tools ?? toolOutput;
   const wanted = list.length * ARMS.length * runs;
   const state = load(d.path);
   if (state.rows.length >= wanted) {
@@ -90,7 +93,7 @@ export async function runContextJob(d: ContextJobDeps): Promise<{ done: number; 
     }
     for (const t of todo) {
       const key = `${c.id} ${t.arm} ${t.run}`;
-      const { prompts, omitted } = contextPrompts(t.arm, diff, (p) => files.get(p) ?? null);
+      const { prompts, omitted } = contextPrompts(t.arm, diff, (p) => files.get(p) ?? null, tools[c.id]);
       // Counted before the call, so a restart in the middle of one counts too.
       state.attempts[key] = (state.attempts[key] ?? 0) + 1;
       save();
