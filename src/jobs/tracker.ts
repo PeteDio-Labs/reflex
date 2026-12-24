@@ -108,6 +108,7 @@ interface GhRun {
   name?: string;
   path?: string;
   display_title?: string;
+  head_commit?: { message?: string } | null;
   status: string;
   conclusion: string | null;
   event: string;
@@ -144,9 +145,17 @@ export interface TrackerDeps {
 /** `[CHG-0030 PET-1258]`, `[solo PET-1069 r1a2b]` or `[CHG-0028 PET-1248 q04641e97a6f9]` at the end of a title. */
 const STAMP = /\[(CHG-\d{4,}|solo) (PET-\d+)(?: ([a-z0-9-]{1,40}))?\]\s*$/;
 
+/**
+ * The forms a push run's title takes, which carry no stamp: `... (PET-1076) (#1172)` from a squash merge, or
+ * `PET-1015: ...`. A list such as `(PET-770, PET-771)` names its first item.
+ */
+const TRAILING_PET = /\((PET-\d+)(?:, ?PET-\d+)*\)(?: \(#\d+\))?\s*$/;
+const LEADING_PET = /^(PET-\d+): /;
+
 export function parseStamp(title: string): { change: string | null; pet: string | null; request: string | null } {
   const m = STAMP.exec(title);
-  return m ? { change: m[1] ?? null, pet: m[2] ?? null, request: m[3] ?? null } : { change: null, pet: null, request: null };
+  if (m) return { change: m[1] ?? null, pet: m[2] ?? null, request: m[3] ?? null };
+  return { change: null, pet: TRAILING_PET.exec(title)?.[1] ?? LEADING_PET.exec(title)?.[1] ?? null, request: null };
 }
 
 export function stateOf(r: Pick<GhRun, 'status' | 'conclusion' | 'updated_at'>, now: number): JobState {
@@ -417,7 +426,9 @@ export class JobTracker {
     const now = this.now();
     const state = stateOf(r, now);
     const title = (r.display_title ?? r.name ?? '').slice(0, 160);
-    const stamp = parseStamp(title);
+    let stamp = parseStamp(title);
+    // GitHub cuts a long push title short, often through the PET key. The commit's first line is whole.
+    if (!stamp.pet && r.event === 'push') stamp = parseStamp((r.head_commit?.message ?? '').split('\n', 1)[0] ?? '');
     const end = ENDED.has(state) ? Date.parse(r.updated_at) : now;
     return {
       id: r.id,
