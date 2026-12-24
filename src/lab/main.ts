@@ -45,6 +45,7 @@ import { askClaudeTool, claudeBatchReadTool, claudeBatchSubmitTool, claudeUsageT
 import { catchUpTool, journalAppendTool, journalReadTool, noteReadTool, noteWriteTool, notesListTool } from './tools/hippocampus.js';
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
 import { glanceTool } from './tools/glance.js';
+import { listJobsTool } from './tools/jobs.js';
 import { changeProgressTool, needsTool } from './tools/lookups.js';
 import { reviewsTool } from './tools/reviews.js';
 import { PlaneClient } from './tools/plane.js';
@@ -435,6 +436,11 @@ if (cfg.mcp) {
       const tool = t({ trackerUrl: cfg.trackerUrl, token: cfg.askToken });
       mcpTools.set(tool.name, tool);
     }
+  }
+  // Every lab run and its state, from Reflex's job tracker, with the same bearer get_glance holds.
+  if (cfg.askToken) {
+    const jobs = listJobsTool({ url: new URL('/v1/jobs', cfg.trackerUrl).toString(), token: cfg.askToken });
+    mcpTools.set(jobs.name, jobs);
   }
   const probe = httpProbeTool();
   mcpTools.set(probe.name, probe);

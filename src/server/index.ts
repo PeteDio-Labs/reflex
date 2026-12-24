@@ -7,6 +7,7 @@
  *   POST /v1/notify        — free-text message → the owner's DM (bearer token)
  *   POST|GET /v1/codex-review — queue / read a second-opinion Codex review (own bearer)
  *   GET  /v1/tracker       — the taps and PRs that wait on Pedro, for Pulse (the ask bearer)
+ *   GET  /v1/jobs          — every lab run of the last day and its state, for Pulse (the ask bearer)
  *   POST /v1/prove/alert   — a silent alert drill, for Pulse's run_check (the ask bearer)
  *
  * Kept separate from the metrics server (port 9090) so Prometheus scrapes a port that
@@ -36,6 +37,7 @@ import { createPostHandler, discordPoster } from './routes/post.js';
 import { keepNotifyReport, reportsDm } from '../reports/index.js';
 import { codexReviewHandler } from './routes/codexReview.js';
 import { trackerHandler } from './routes/tracker.js';
+import { jobsHandler } from './routes/jobs.js';
 import { ChangesFile, lookupHandler, NeedsFile } from './routes/lookups.js';
 import { createProveAlertHandler } from './routes/prove.js';
 import { size as openIncidents, heldCount } from './alertStore.js';
@@ -110,6 +112,9 @@ export function createApp(client: Client, synapseGateway: SynapseGateway | null 
   // ── Needs-me list and change progress, for Pulse's list_needs and change_progress ─
   app.get('/v1/needs', asyncHandler(lookupHandler('tracker/needs.json', NeedsFile)));
   app.get('/v1/changes', asyncHandler(lookupHandler('tracker/changes.json', ChangesFile)));
+
+  // ── Every lab run and its state, from the job tracker, for Pulse's list_lab_jobs ─
+  app.get('/v1/jobs', asyncHandler(jobsHandler()));
 
   // ── A silent alert drill for Pulse's run_check: no DM, fixed input ─
   app.post('/v1/prove/alert', asyncHandler(createProveAlertHandler(client, triagerFromEnv())));
