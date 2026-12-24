@@ -72,4 +72,18 @@ describe('explain_incident', () => {
     for (let i = 1; i < RATE_MAX; i++) await tool.run({ host: 'n8n-224' });
     await expect(tool.run({ host: 'n8n-224' })).rejects.toThrow(/limit/);
   });
+
+  test('asks no model when merged changes are all there is, and asks when an error line follows one', async () => {
+    let asked = 0;
+    const ask = (async () => {
+      asked++;
+      return Response.json({ text: 'x.' });
+    }) as unknown as typeof fetch;
+    const merged = '{"kind":"change.pr_merged","title":"stop n8n-224 crashing"}';
+    const out = await explainIncidentTool(loki([merged], []), gateway, { fetch: ask }).run({ host: 'n8n-224' });
+    expect(asked).toBe(0);
+    expect(out.source).toContain('no model was asked');
+    await explainIncidentTool(loki([merged], ['n8n: exit 1']), gateway, { fetch: ask }).run({ host: 'n8n-224' });
+    expect(asked).toBe(1);
+  });
 });
