@@ -25,7 +25,7 @@ import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, w
 import { GITHUB_API, githubHeaders } from '../vendors/github.js';
 
 const TIMEOUT_MS = 15_000;
-/** A run is kept this long after it was created. A run still waiting at a tap is kept until it ends. */
+/** Runs created this long ago are listed, and an ended run is kept this long after its end once its entry is written. */
 export const KEEP_MS = 24 * 3_600_000;
 /** GitHub calls a run queued this long after its last update: no runner took it. */
 export const STALE_MS = 45 * 60_000;
@@ -34,7 +34,7 @@ export const STALE_MS = 45 * 60_000;
  * so one long apply would trip a short limit. A dead runner is failed by GitHub itself within minutes.
  */
 export const STALE_RUNNING_MS = 3 * 3_600_000;
-/** An unfinished run is dropped this long after it was created, whatever GitHub says. */
+/** A run no list returned and GitHub has not touched for this long is dropped, entry written or not, and logged. */
 const KEEP_UNFINISHED_MS = 3 * 24 * 3_600_000;
 /** Tracked unfinished runs that no list returned, read one by one per pass. */
 const REFRESH_PER_PASS = 10;
@@ -232,7 +232,7 @@ export class JobTracker {
       for (const status of ['waiting', 'queued', 'in_progress']) await this.list(`/actions/runs?status=${status}`, examined, listed, warnings);
       this.warnings = warnings;
       examined.refreshed = await this.refreshUnlisted(listed);
-      this.prune();
+      this.prune(listed);
       examined.detailed = await this.detailFailures();
       await this.writeEnded();
       this.lastError = null;
@@ -285,7 +285,9 @@ export class JobTracker {
         }
         // One run that cannot be read now is read again later; it must not fail the pass.
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        this.runs.set(r.id, (await res.json()) as GhRun);
+        const body = (await res.json()) as GhRun;
+        if (typeof body?.id !== 'number' || typeof body.status !== 'string') throw new Error('an answer that is not a run');
+        this.runs.set(r.id, body);
       } catch (e) {
         this.d.log.error(`[Jobs] run ${r.id} could not be read: ${(e as Error).message.slice(0, 120)}`);
       }
@@ -294,14 +296,21 @@ export class JobTracker {
   }
 
   /**
-   * Forget an ended run a day after it ended, once its entry is written, and an unfinished run three days after it
-   * was created. Age from the end, so a run approved a day after its start is still written.
+   * Forget an ended run a day after it ended, once its entry is written. Forget any run no list returned this pass
+   * and GitHub has not touched for three days. Age from the last update, never the start, so a tap held for days
+   * or a re-run of an old run is still written when it ends. A run a list returned is never forgotten.
    */
-  private prune(): void {
+  private prune(listed: Set<number>): void {
     const now = this.now();
     for (const [id, r] of this.runs) {
-      const ended = r.status === 'completed' && this.seen.has(endKey(r)) && now - Date.parse(r.updated_at) > KEEP_MS;
-      if (ended || now - Date.parse(r.created_at) > KEEP_UNFINISHED_MS) this.runs.delete(id);
+      if (listed.has(id)) continue;
+      const idle = now - Date.parse(r.updated_at);
+      const written = r.status === 'completed' && this.seen.has(endKey(r));
+      if (written && idle > KEEP_MS) this.runs.delete(id);
+      else if (idle > KEEP_UNFINISHED_MS) {
+        if (r.status === 'completed') this.d.log.error(`[Jobs] run ${r.id} dropped with its entry unwritten`);
+        this.runs.delete(id);
+      }
     }
     const live = new Set([...this.runs.values()].map(endKey));
     for (const key of this.failed.keys()) if (!live.has(key)) this.failed.delete(key);
@@ -317,21 +326,22 @@ export class JobTracker {
       if (stateOf(r, this.now()) !== 'failed' || this.failed.has(key)) continue;
       n += 1;
       let res: Response | null = null;
+      let jobs: GhJob[] | null = null;
       try {
         res = await this.gh(`/actions/runs/${r.id}/attempts/${attemptOf(r)}/jobs?per_page=100`);
+        if (res.ok) jobs = ((await res.json()) as { jobs?: GhJob[] }).jobs ?? [];
       } catch (e) {
         this.d.log.error(`[Jobs] the jobs of run ${r.id} could not be read: ${(e as Error).message.slice(0, 120)}`);
       }
-      if (!res?.ok) {
+      if (!jobs) {
         // A gone run is final. Anything else is tried again, up to JOBS_TRIES passes, then written without its step,
         // so one run's jobs never hold its entry, or any other, for long.
         const tries = (this.jobsTries.get(key) ?? 0) + 1;
         this.jobsTries.set(key, tries);
-        const status = res?.status ?? 0;
+        const status = res && !res.ok ? res.status : 0;
         if (status === 404 || status === 410 || tries >= JOBS_TRIES) this.failed.set(key, { job: `jobs unreadable (HTTP ${status || 'no answer'})`, step: null });
         continue;
       }
-      const jobs = ((await res.json()) as { jobs?: GhJob[] }).jobs ?? [];
       const job = jobs.find((j) => j.conclusion === 'failure') ?? jobs.find((j) => j.conclusion && j.conclusion !== 'success' && j.conclusion !== 'skipped');
       const step = job?.steps?.find((s) => s.conclusion === 'failure')?.name ?? null;
       this.failed.set(key, job ? { job: job.name.slice(0, 80), step: step ? step.slice(0, 80) : null } : { job: 'no failed job named', step: null });

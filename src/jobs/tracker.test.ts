@@ -211,6 +211,61 @@ describe('JobTracker', () => {
     expect(w.entries[0]!.text).toContain('step "Apply"');
   });
 
+  test('a jobs read that keeps failing writes the entry without its step on the third pass', async () => {
+    const { w, tracker } = world();
+    w.jobsStatus = 502;
+    w.runs = [run(160, { status: 'completed', conclusion: 'failure' })];
+    await tracker.tick();
+    await tracker.tick();
+    expect(w.entries).toHaveLength(0);
+    await tracker.tick();
+    expect(w.entries[0]!.text).toContain('Failed: jobs unreadable (HTTP 502).');
+  });
+
+  test('a gone run writes its entry on the first jobs read', async () => {
+    const { w, tracker } = world();
+    w.jobsStatus = 410;
+    w.runs = [run(170, { status: 'completed', conclusion: 'failure' })];
+    await tracker.tick();
+    expect(w.entries[0]!.text).toContain('jobs unreadable (HTTP 410)');
+  });
+
+  test('a run read by id that fails leaves the pass whole', async () => {
+    const { w, tracker } = world();
+    w.runs = [run(180, { status: 'waiting' }), run(181, { status: 'completed', conclusion: 'success' })];
+    await tracker.tick();
+    w.runs = [run(181, { status: 'completed', conclusion: 'success' })];
+    w.fail = '/actions/runs/180';
+    await tracker.tick();
+    expect(tracker.snapshot().lastError).toBeNull();
+    expect(tracker.snapshot().examined.refreshed).toBe(1);
+    expect(w.entries).toHaveLength(1);
+  });
+
+  test('a tap held for days and an old re-run are kept while a list returns them', async () => {
+    const { w, tracker } = world();
+    const old = iso(T0 - 5 * 24 * 3_600_000);
+    w.runs = [run(190, { status: 'waiting', created_at: old, updated_at: old }), run(191, { status: 'in_progress', run_attempt: 2, created_at: old, updated_at: old })];
+    await tracker.tick();
+    expect(tracker.snapshot().jobs.map((j) => j.id)).toEqual([191, 190]);
+  });
+
+  test('an ended run is forgotten a day after its end, and only once its entry is written', async () => {
+    const { w, tracker } = world();
+    w.runs = [run(200, { status: 'completed', conclusion: 'success' })];
+    w.journalOk = false;
+    await tracker.tick();
+    w.runs = [];
+    w.now = T0 + 25 * 3_600_000;
+    await tracker.tick();
+    expect(tracker.snapshot().jobs).toHaveLength(1);
+    w.journalOk = true;
+    await tracker.tick();
+    expect(w.entries).toHaveLength(1);
+    await tracker.tick();
+    expect(tracker.snapshot().jobs).toHaveLength(0);
+  });
+
   test('two passes at once write one entry', async () => {
     const { w, tracker } = world();
     w.runs = [run(80, { status: 'completed', conclusion: 'success' })];
