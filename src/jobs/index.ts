@@ -7,7 +7,7 @@ import { mintRestartToken, restartCardConfigured } from '../clients/labAction.js
 import { config } from '../config.js';
 import { applyQueueStatePath, type ApplyQueueEnv } from '../applyQueue/index.js';
 import { logger } from '../utils/index.js';
-import { JobTracker } from './tracker.js';
+import { JobTracker, type JournalResult } from './tracker.js';
 
 export interface JobTrackerEnv extends ApplyQueueEnv {
   JOB_TRACKER?: string;
@@ -19,7 +19,7 @@ let tracker: JobTracker | null = null;
 export const jobTracker = (): JobTracker | null => tracker;
 
 /** The journal write for an ended run, or null with no journal address: the snapshot then says `journal: off`. */
-export function journalWriter(env: JobTrackerEnv, fetchImpl: typeof fetch = fetch): ((text: string, tags: string[]) => Promise<boolean>) | null {
+export function journalWriter(env: JobTrackerEnv, fetchImpl: typeof fetch = fetch): ((text: string, tags: string[]) => Promise<JournalResult>) | null {
   const baseUrl = (env.DESK_LEDGER_URL ?? '').trim();
   const token = (env.DESK_LEDGER_TOKEN ?? '').trim();
   if (!baseUrl || !token) {
@@ -37,8 +37,9 @@ export function journalWriter(env: JobTrackerEnv, fetchImpl: typeof fetch = fetc
         signal: AbortSignal.timeout(8_000),
       });
       if (!res.ok) logger.error(`[Jobs] the journal answered HTTP ${res.status}`);
-      // 422 refuses the entry itself, so a retry would repeat for ever.
-      return res.ok || res.status === 422;
+      // 422 refuses the text itself, so the same text would be refused for ever; the tracker writes a minimal entry.
+      if (res.status === 422) return 'refused';
+      return res.ok;
     } catch (e) {
       logger.error(`[Jobs] the journal write failed: ${(e as Error).message.slice(0, 160)}`);
       return false;

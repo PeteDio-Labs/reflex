@@ -122,11 +122,16 @@ interface GhJob {
   steps?: Array<{ name: string; conclusion: string | null }>;
 }
 
+export type JournalResult = boolean | 'refused';
+
 export interface TrackerDeps {
   repo: string;
   token: () => Promise<string>;
-  /** Writes one journal entry. False means it was not written, so it is tried on the next pass. Null: no journal is set. */
-  journal: ((text: string, tags: string[]) => Promise<boolean>) | null;
+  /**
+   * Writes one journal entry. True: written. False: not written, so it is tried on the next pass. `refused`: the
+   * journal refused the text itself (its secret scan), so the tracker writes the minimal entry instead. Null: no journal.
+   */
+  journal: ((text: string, tags: string[]) => Promise<JournalResult>) | null;
   /** The tracker's own file: which ended runs it has written. */
   statePath: string;
   /** The apply queue's state file, read only, to name the queue a run belongs to. Empty when there is none. */
@@ -365,7 +370,10 @@ export class JobTracker {
       }
       if (state === 'failed' && !this.failed.has(key)) continue;
       const job = this.toJob(r);
-      if (!(await this.d.journal(endedText(job), endedTags(job)))) continue;
+      let wrote = await this.d.journal(endedText(job), endedTags(job));
+      // The minimal entry holds fixed words, the state, the run id, the PET key and the change, which no scan refuses.
+      if (wrote === 'refused') wrote = (await this.d.journal(minimalText(job), endedTags(job))) !== false;
+      if (!wrote) continue;
       this.seen.add(key);
       changed = true;
     }
@@ -452,7 +460,17 @@ export class JobTracker {
  * The journal's secret scan refuses a run of 48 or more characters from `[A-Za-z0-9+/_-]`, which a run URL or a
  * long playbook path is. A space after each slash keeps every such run short and the text readable.
  */
-const SCAN_SAFE = (s: string): string => s.replaceAll('/', '/ ');
+const SCAN_SAFE = (s: string): string =>
+  s
+    .replaceAll('/', '/ ')
+    // A pinned action SHA in an unnamed step's name (`Run actions/checkout@<40 hex>`) reads as a secret too.
+    .replace(/[A-Za-z0-9+]{24,}/g, (m) => (/\d/.test(m) && /[a-z]/i.test(m) ? `${m.slice(0, 10)}…` : m));
+
+/** The entry written when the journal refuses the full one: nothing in it comes from a title or a step name. */
+export function minimalText(j: Job): string {
+  const owner = j.pet ? ` For ${j.pet}${j.change && j.change !== 'solo' ? ` on ${j.change}` : ''}.` : '';
+  return `Lab job ${j.state}: petedio-iac run ${j.id}, attempt ${j.attempt}.${owner} The journal refused the full entry; read it with list_lab_jobs.`;
+}
 
 /**
  * The journal entry for an ended run. Titles, states and step names only, as GitHub shows them publicly. It names
