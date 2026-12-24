@@ -46,6 +46,8 @@ function world(opts: { primed?: boolean; queueState?: unknown; seen?: string; no
     /** Runs the lists no longer return, but a read by id still finds. */
     hidden: [] as FakeRun[],
     jobsStatus: 200,
+    missing: '' as string,
+    pageSize: 1_000,
     journalDelay: 0,
     fail: '' as string,
     journalOk: true,
@@ -65,8 +67,11 @@ function world(opts: { primed?: boolean; queueState?: unknown; seen?: string; no
       return r ? Response.json(r) : new Response('gone', { status: 404 });
     }
     const wf = /\/actions\/workflows\/([^/]+)\/runs$/.exec(u.pathname);
-    const list = w.runs.filter((r) => (wf ? r.path.endsWith(`/${wf[1]}`) : r.status === u.searchParams.get('status')));
-    return Response.json({ total_count: list.length, workflow_runs: list });
+    if (wf && wf[1] === w.missing) return new Response('no', { status: 404 });
+    const since = u.searchParams.get('created')?.slice(2);
+    const list = w.runs.filter((r) => (wf ? r.path.endsWith(`/${wf[1]}`) && (!since || r.created_at.slice(0, 19) >= since) : r.status === u.searchParams.get('status')));
+    const page = Number(u.searchParams.get('page') ?? 1);
+    return Response.json({ total_count: list.length, workflow_runs: list.slice((page - 1) * w.pageSize, page * w.pageSize) });
   }) as unknown as typeof fetch;
   const tracker = new JobTracker({
     repo: 'PeteDio-Labs/petedio-iac',
@@ -122,7 +127,7 @@ describe('JobTracker', () => {
     expect(s.jobs.map((j) => [j.id, j.state])).toEqual([[3, 'waiting'], [1, 'running']]);
     expect(s.counts.running).toBe(1);
     expect(s.counts.waiting).toBe(1);
-    expect(s.examined.queries).toBe(11);
+    expect(s.examined.queries).toBe(13);
     expect(s.examined.runs).toBeGreaterThanOrEqual(3);
     expect(s.jobs[1]!.pet).toBe('PET-1258');
     expect(s.jobs[1]!.change).toBe('CHG-0030');
@@ -153,6 +158,57 @@ describe('JobTracker', () => {
     expect(tracker.snapshot().jobs[0]!.state).toBe('cancelled');
     expect(tracker.snapshot().examined.refreshed).toBe(1);
     expect(w.entries.map((e) => e.tags[1])).toEqual(['job-cancelled']);
+  });
+
+  test('a run approved more than a day after it started is still written when it ends', async () => {
+    const { w, tracker } = world();
+    const old = iso(T0 - 30 * 3_600_000);
+    w.runs = [run(120, { status: 'waiting', created_at: old, updated_at: old })];
+    await tracker.tick();
+    w.hidden = [run(120, { status: 'completed', conclusion: 'success', created_at: old, updated_at: iso(T0) })];
+    w.runs = [];
+    await tracker.tick();
+    expect(w.entries.map((e) => e.tags[1])).toEqual(['job-succeeded']);
+    expect(tracker.snapshot().jobs).toHaveLength(1);
+  });
+
+  test('a re-run of a run older than a day is listed while it runs', async () => {
+    const { w, tracker } = world();
+    const old = iso(T0 - 30 * 3_600_000);
+    w.runs = [run(130, { status: 'in_progress', run_attempt: 2, created_at: old })];
+    await tracker.tick();
+    expect(tracker.snapshot().jobs[0]!.state).toBe('running');
+  });
+
+  test('reads every page of a busy workflow', async () => {
+    const { w, tracker } = world();
+    w.pageSize = 100;
+    w.runs = Array.from({ length: 150 }, (_, i) => run(1_000 + i, { status: 'completed', conclusion: 'success' }));
+    await tracker.tick();
+    expect(tracker.snapshot().jobs).toHaveLength(150);
+  });
+
+  test('a lab workflow file that is gone is named, and the other lists are still read', async () => {
+    const { w, tracker } = world();
+    w.missing = 'keys.yml';
+    w.runs = [run(140)];
+    await tracker.tick();
+    const s = tracker.snapshot();
+    expect(s.lastError).toBeNull();
+    expect(s.warnings).toEqual(['no workflow keys.yml in the repository']);
+    expect(s.jobs).toHaveLength(1);
+  });
+
+  test('a passing error on a jobs read is tried again before the entry is written', async () => {
+    const { w, tracker } = world();
+    w.jobsStatus = 502;
+    w.runs = [run(150, { status: 'completed', conclusion: 'failure' })];
+    w.jobs.set(150, [{ name: 'run', conclusion: 'failure', steps: [{ name: 'Apply', conclusion: 'failure' }] }]);
+    await tracker.tick();
+    expect(w.entries).toHaveLength(0);
+    w.jobsStatus = 200;
+    await tracker.tick();
+    expect(w.entries[0]!.text).toContain('step "Apply"');
   });
 
   test('two passes at once write one entry', async () => {

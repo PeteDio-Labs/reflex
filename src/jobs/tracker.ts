@@ -42,6 +42,8 @@ const REFRESH_PER_PASS = 10;
 const PAGES_MAX = 3;
 /** Failed runs whose jobs are read per pass, so a burst of failures cannot spend the token's rate. */
 const DETAIL_PER_PASS = 5;
+/** Passes a failed run's jobs read is tried before its entry is written without the failed step. */
+const JOBS_TRIES = 3;
 /** Ended runs remembered, so a restart does not write their entries again. */
 const SEEN_MAX = 2_000;
 
@@ -92,6 +94,8 @@ export interface JobsSnapshot {
   lastError: string | null;
   /** Whether ended runs are written to the journal. `off` means no journal address is set. */
   journal: 'on' | 'off';
+  /** What the last pass could not read without failing it, such as a lab workflow file that is gone. */
+  warnings: string[];
   /** What the last pass examined. */
   examined: { queries: number; runs: number; refreshed: number; detailed: number };
   counts: Record<JobState, number>;
@@ -183,6 +187,11 @@ export class JobTracker {
   private seen = new Set<string>();
   private primed: boolean;
   private busy = false;
+  /** When each unfinished run was last read by id, so the oldest goes first. */
+  private refreshedAt = new Map<number, number>();
+  /** Failed jobs reads per end, so a passing error is tried again and a lasting one ends. */
+  private jobsTries = new Map<string, number>();
+  private warnings: string[] = [];
   private readAt: number | null = null;
   private lastError: string | null = null;
   private examined = { queries: 0, runs: 0, refreshed: 0, detailed: 0 };
@@ -217,9 +226,11 @@ export class JobTracker {
       const since = new Date(this.now() - KEEP_MS).toISOString().slice(0, 19);
       const listed = new Set<number>();
       // One list per lab workflow, so a busy workflow elsewhere in the repo never pushes a lab run off the page.
-      for (const wf of LAB_WORKFLOWS) await this.list(`/actions/workflows/${wf}/runs?created=%3E%3D${since}`, examined, listed);
-      // A run that waits at a tap past a day is still listed.
-      await this.list('/actions/runs?status=waiting', examined, listed);
+      const warnings: string[] = [];
+      for (const wf of LAB_WORKFLOWS) await this.list(`/actions/workflows/${wf}/runs?created=%3E%3D${since}`, examined, listed, warnings);
+      // A run that waits at a tap past a day, or a re-run of an old run, is still listed.
+      for (const status of ['waiting', 'queued', 'in_progress']) await this.list(`/actions/runs?status=${status}`, examined, listed, warnings);
+      this.warnings = warnings;
       examined.refreshed = await this.refreshUnlisted(listed);
       this.prune();
       examined.detailed = await this.detailFailures();
@@ -235,9 +246,14 @@ export class JobTracker {
     }
   }
 
-  private async list(base: string, examined: JobsSnapshot['examined'], listed: Set<number>): Promise<void> {
+  private async list(base: string, examined: JobsSnapshot['examined'], listed: Set<number>, warnings: string[]): Promise<void> {
     for (let page = 1; page <= PAGES_MAX; page++) {
       const res = await this.gh(`${base}${base.includes('?') ? '&' : '?'}per_page=100&page=${page}`);
+      // A workflow file that is gone must not stop the other lists. The snapshot names it.
+      if (res.status === 404 && base.startsWith('/actions/workflows/')) {
+        warnings.push(`no workflow ${base.split('/')[3]} in the repository`);
+        return;
+      }
       if (!res.ok) throw new Error(`GitHub answered HTTP ${res.status} for ${base.split('?')[0]}`);
       const body = (await res.json()) as { workflow_runs?: GhRun[]; total_count?: number };
       if (!Array.isArray(body.workflow_runs)) throw new Error(`GitHub's answer for ${base.split('?')[0]} holds no workflow_runs`);
@@ -255,31 +271,42 @@ export class JobTracker {
 
   /** A tracked run that has not ended and that no list returned is read by id, so it never freezes. */
   private async refreshUnlisted(listed: Set<number>): Promise<number> {
-    let n = 0;
-    for (const r of [...this.runs.values()]) {
-      if (n >= REFRESH_PER_PASS) break;
-      if (r.status === 'completed' || listed.has(r.id)) continue;
-      n += 1;
-      const res = await this.gh(`/actions/runs/${r.id}`);
-      if (res.status === 404) {
-        this.runs.delete(r.id);
-        continue;
+    const due = [...this.runs.values()]
+      .filter((r) => r.status !== 'completed' && !listed.has(r.id))
+      .sort((a, b) => (this.refreshedAt.get(a.id) ?? 0) - (this.refreshedAt.get(b.id) ?? 0))
+      .slice(0, REFRESH_PER_PASS);
+    for (const r of due) {
+      this.refreshedAt.set(r.id, this.now());
+      try {
+        const res = await this.gh(`/actions/runs/${r.id}`);
+        if (res.status === 404) {
+          this.runs.delete(r.id);
+          continue;
+        }
+        // One run that cannot be read now is read again later; it must not fail the pass.
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        this.runs.set(r.id, (await res.json()) as GhRun);
+      } catch (e) {
+        this.d.log.error(`[Jobs] run ${r.id} could not be read: ${(e as Error).message.slice(0, 120)}`);
       }
-      if (!res.ok) throw new Error(`GitHub answered HTTP ${res.status} for run ${r.id}`);
-      this.runs.set(r.id, (await res.json()) as GhRun);
     }
-    return n;
+    return due.length;
   }
 
-  /** Forget ended runs older than KEEP_MS, and unfinished ones older than KEEP_UNFINISHED_MS. */
+  /**
+   * Forget an ended run a day after it ended, once its entry is written, and an unfinished run three days after it
+   * was created. Age from the end, so a run approved a day after its start is still written.
+   */
   private prune(): void {
     const now = this.now();
     for (const [id, r] of this.runs) {
-      const age = now - Date.parse(r.created_at);
-      if ((r.status === 'completed' && age > KEEP_MS) || age > KEEP_UNFINISHED_MS) this.runs.delete(id);
+      const ended = r.status === 'completed' && this.seen.has(endKey(r)) && now - Date.parse(r.updated_at) > KEEP_MS;
+      if (ended || now - Date.parse(r.created_at) > KEEP_UNFINISHED_MS) this.runs.delete(id);
     }
     const live = new Set([...this.runs.values()].map(endKey));
     for (const key of this.failed.keys()) if (!live.has(key)) this.failed.delete(key);
+    for (const key of this.jobsTries.keys()) if (!live.has(key)) this.jobsTries.delete(key);
+    for (const id of this.refreshedAt.keys()) if (!this.runs.has(id)) this.refreshedAt.delete(id);
   }
 
   private async detailFailures(): Promise<number> {
@@ -289,11 +316,19 @@ export class JobTracker {
       const key = endKey(r);
       if (stateOf(r, this.now()) !== 'failed' || this.failed.has(key)) continue;
       n += 1;
-      const res = await this.gh(`/actions/runs/${r.id}/attempts/${attemptOf(r)}/jobs?per_page=100`);
-      if (!res.ok) {
-        // One run's jobs that cannot be read must not hold every other run's entry.
-        this.d.log.error(`[Jobs] GitHub answered HTTP ${res.status} for the jobs of run ${r.id}`);
-        this.failed.set(key, { job: `jobs unreadable (HTTP ${res.status})`, step: null });
+      let res: Response | null = null;
+      try {
+        res = await this.gh(`/actions/runs/${r.id}/attempts/${attemptOf(r)}/jobs?per_page=100`);
+      } catch (e) {
+        this.d.log.error(`[Jobs] the jobs of run ${r.id} could not be read: ${(e as Error).message.slice(0, 120)}`);
+      }
+      if (!res?.ok) {
+        // A gone run is final. Anything else is tried again, up to JOBS_TRIES passes, then written without its step,
+        // so one run's jobs never hold its entry, or any other, for long.
+        const tries = (this.jobsTries.get(key) ?? 0) + 1;
+        this.jobsTries.set(key, tries);
+        const status = res?.status ?? 0;
+        if (status === 404 || status === 410 || tries >= JOBS_TRIES) this.failed.set(key, { job: `jobs unreadable (HTTP ${status || 'no answer'})`, step: null });
         continue;
       }
       const jobs = ((await res.json()) as { jobs?: GhJob[] }).jobs ?? [];
@@ -311,7 +346,8 @@ export class JobTracker {
       const state = stateOf(r, this.now());
       const key = endKey(r);
       if (!ENDED.has(state) || this.seen.has(key)) continue;
-      // With no journal there is nowhere to write, and the snapshot says `journal: off`.
+      // With no journal there is nowhere to write, and the snapshot says `journal: off`. Ends in that time are not
+      // written later: a thread reads /v1/jobs for them.
       if (!this.primed || !this.d.journal) {
         this.seen.add(key);
         changed = true;
@@ -394,6 +430,7 @@ export class JobTracker {
       readAt: this.readAt === null ? null : new Date(this.readAt).toISOString(),
       lastError: this.lastError,
       journal: this.d.journal ? 'on' : 'off',
+      warnings: this.warnings,
       examined: this.examined,
       counts,
       jobs,
