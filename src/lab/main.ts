@@ -42,6 +42,7 @@ import { runLogDigest } from './logDigest.js';
 import { askQwenTool } from './tools/askQwen.js';
 import { cortexStatusTool, embedTool, transcribeTool } from './tools/labModels.js';
 import { askClaudeTool, claudeBatchReadTool, claudeBatchSubmitTool, claudeUsageTool } from './tools/askClaude.js';
+import { busInboxTool } from './tools/busInbox.js';
 import { catchUpTool, journalAppendTool, journalReadTool, noteReadTool, noteWriteTool, notesListTool } from './tools/hippocampus.js';
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
 import { glanceTool } from './tools/glance.js';
@@ -404,6 +405,7 @@ if (cfg.mcp) {
   // The Codex review tools join the MCP only. `tools` also feeds the /lab model loop, which must not be able to start a review.
   const mcpTools = new Map(tools);
   if (cfg.hippocampus) for (const t of [catchUpTool(cfg.hippocampus), journalReadTool(cfg.hippocampus), journalAppendTool(cfg.hippocampus), notesListTool(cfg.hippocampus), noteReadTool(cfg.hippocampus), noteWriteTool(cfg.hippocampus), reviewsTool(cfg.hippocampus)]) mcpTools.set(t.name, t);
+  if (cfg.hippocampus) mcpTools.set('bus_inbox', busInboxTool(cfg.hippocampus));
   // Qwen for a session with no LAN. Only with the gateway: with none there is no audited path, so the tool is absent.
   if (cfg.llmGateway) mcpTools.set('ask_qwen', askQwenTool(cfg.llmGateway));
   // PET-1077: the Cortex pool read, and the embedding and Whisper doors. The doors need their own bearer, so they stay out until it is set.
