@@ -33,19 +33,19 @@ describe('backups', () => {
     fetch: fake((u) =>
       u.pathname.includes('heartbeat')
         ? json({ heartbeatList: Object.fromEntries(Object.entries(beats).map(([id, b]) => [id, [b]])) })
-        : json({ publicGroupList: [{ monitorList: [{ id: 1, name: 'backups-pve02' }, { id: 2, name: 'backups-pve03' }] }] }),
+        : json({ publicGroupList: [{ monitorList: [{ id: 1, name: 'backups-pve02' }, { id: 2, name: 'backups-pve03' }, { id: 3, name: 'backups-pve01' }] }] }),
     ),
   });
   const fresh = { status: 1, time: '2026-12-24 11:00:00.000' };
 
-  test('passes when both nodes reported in time', async () => {
-    expect(await oks(backupsCheck(kuma({ 1: fresh, 2: fresh }), now))).toEqual([true]);
+  test('passes when every node reported in time', async () => {
+    expect(await oks(backupsCheck(kuma({ 1: fresh, 2: fresh, 3: fresh }), now))).toEqual([true]);
   });
 
   test('fails on a down monitor, an old report and no report', async () => {
-    expect(await oks(backupsCheck(kuma({ 1: fresh, 2: { ...fresh, status: 0 } }), now))).toEqual([false]);
-    expect(await oks(backupsCheck(kuma({ 1: fresh, 2: { status: 1, time: '2026-12-22 11:00:00.000' } }), now))).toEqual([false]);
-    expect(await oks(backupsCheck(kuma({ 1: fresh }), now))).toEqual([false]);
+    expect(await oks(backupsCheck(kuma({ 1: fresh, 2: { ...fresh, status: 0 }, 3: fresh }), now))).toEqual([false]);
+    expect(await oks(backupsCheck(kuma({ 1: fresh, 2: { status: 1, time: '2026-12-22 11:00:00.000' }, 3: fresh }), now))).toEqual([false]);
+    expect(await oks(backupsCheck(kuma({ 1: fresh, 2: fresh }), now))).toEqual([false]);
   });
 });
 

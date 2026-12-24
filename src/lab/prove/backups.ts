@@ -5,19 +5,19 @@
  * ⚠ DO NOT COUNT BACKUP VOLUMES THROUGH THE PROXMOX API. Lab-agent's token is read-only, and Proxmox hides
  * backup volumes from it, so every guest reads as having none (seen live 2026-12-24).
  *
- * pve01 has a job and no health monitor, so its guests are not covered. A copy is not a proven restore.
+ * A copy is not a proven restore.
  */
 import { readKuma, type KumaConfig } from '../tools/kuma.js';
 import { step, type Check, type Step } from './types.js';
 
-export const BACKUP_MONITORS = ['backups-pve02', 'backups-pve03'] as const;
+export const BACKUP_MONITORS = ['backups-pve01', 'backups-pve02', 'backups-pve03'] as const;
 /** The run is daily, and the monitor itself goes down after 26 hours without a push. */
 export const MAX_AGE_HOURS = 26;
 
 export function backupsCheck(kuma: KumaConfig, now: () => Date = () => new Date()): Check {
   return async () => {
     const steps: Step[] = [];
-    await step(steps, `pve02 and pve03 reported their archives on the share within ${MAX_AGE_HOURS} hours`, async () => {
+    await step(steps, `every node reported their archives on the share within ${MAX_AGE_HOURS} hours`, async () => {
       const monitors = await readKuma(kuma);
       const bad: string[] = [];
       const seen = BACKUP_MONITORS.map((name) => {
