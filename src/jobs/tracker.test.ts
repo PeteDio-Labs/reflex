@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { endedTags, endedText, JobTracker, parseStamp, STALE_MS, STALE_RUNNING_MS, stateOf } from './tracker.js';
+import { endedTags, endedText, JobTracker, minimalText, parseStamp, STALE_MS, STALE_RUNNING_MS, stateOf } from './tracker.js';
 
 const T0 = Date.parse('2026-12-24T20:00:00Z');
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -50,7 +50,9 @@ function world(opts: { primed?: boolean; queueState?: unknown; seen?: string; no
     pageSize: 1_000,
     journalDelay: 0,
     fail: '' as string,
-    journalOk: true,
+    journalOk: true as boolean | 'refused',
+    /** The journal refuses any text matching this, as its secret scan does. */
+    refuse: null as RegExp | null,
     entries: [] as Array<{ text: string; tags: string[] }>,
     paths: [] as string[],
     statePath,
@@ -78,7 +80,8 @@ function world(opts: { primed?: boolean; queueState?: unknown; seen?: string; no
     token: async () => 'fake-token',
     journal: opts.noJournal ? null : async (text, tags) => {
       if (w.journalDelay) await Bun.sleep(w.journalDelay);
-      if (!w.journalOk) return false;
+      if (w.journalOk !== true) return w.journalOk;
+      if (w.refuse?.test(text)) return 'refused';
       w.entries.push({ text, tags });
       return true;
     },
@@ -266,6 +269,18 @@ describe('JobTracker', () => {
     expect(tracker.snapshot().jobs).toHaveLength(0);
   });
 
+  test('a refused entry is written again in its minimal form, once', async () => {
+    const { w, tracker } = world();
+    w.refuse = /token/;
+    w.runs = [run(210, { status: 'completed', conclusion: 'failure' })];
+    w.jobs.set(210, [{ name: 'run', conclusion: 'failure', steps: [{ name: 'Mint token: ok-done', conclusion: 'failure' }] }]);
+    await tracker.tick();
+    await tracker.tick();
+    expect(w.entries).toHaveLength(1);
+    expect(w.entries[0]!.text).toStartWith('Lab job failed: petedio-iac run 210, attempt 1. For PET-1258 on CHG-0030.');
+    expect(w.entries[0]!.tags).toContain('pet-1258');
+  });
+
   test('two passes at once write one entry', async () => {
     const { w, tracker } = world();
     w.runs = [run(80, { status: 'completed', conclusion: 'success' })];
@@ -372,7 +387,7 @@ describe('JobTracker', () => {
     expect(existsSync(w.statePath)).toBe(true);
     w.runs.push(run(51, { status: 'completed', conclusion: 'success' }));
     await tracker.tick();
-    expect(w.entries.map((e) => e.text.includes('/51'))).toEqual([true]);
+    expect(w.entries.map((e) => e.text.includes('run 51.'))).toEqual([true]);
   });
 
   test('names the apply queue a run belongs to, from the queue state, read only', async () => {
@@ -390,6 +405,26 @@ describe('the journal entry', () => {
       event: 'workflow_dispatch', change: 'solo', pet: 'PET-9', queue: null, created: '', updated: '', minutes: 2, failed: { job: 'run', step: null }, url: 'https://x/1',
     };
     expect(endedTags(job)).toEqual(['job-ended', 'job-failed', 'pet-9']);
-    expect(endedText(job)).toBe('Lab job failed: lab-action lab_verify all [solo PET-9] (lab-action.yml, 2 min). Failed: run. For PET-9. https://x/1');
+    expect(endedText(job)).toBe('Lab job failed: lab-action lab_verify all [solo PET-9] (lab-action.yml, 2 min). Failed: run. For PET-9. petedio-iac run 1.');
+  });
+
+  test('passes the journal secret scan: no run of 48 URL-safe characters, even for a long playbook path', () => {
+    // The journal refuses /(?:[A-Fa-f0-9]{40,}|[A-Za-z0-9+/_-]{48,}={0,2})/ (hippocampus src/scrub.ts); a run URL tripped it live.
+    const scan = /(?:[A-Fa-f0-9]{40,}|[A-Za-z0-9+/_-]{48,}={0,2})/;
+    const job = {
+      id: 51665281769, attempt: 1, workflow: 'lab-action.yml', title: 'lab-action playbook_apply services/configure-very-long-service-name-gateway-252.yml [CHG-0002 PET-1076 qc3c5359c2135]',
+      state: 'failed' as const, status: 'completed', conclusion: 'failure', event: 'workflow_dispatch', change: 'CHG-0002', pet: 'PET-1076', queue: 'gpu-1', created: '', updated: '', minutes: 6,
+      failed: { job: 'run', step: 'Run the action' }, url: 'https://github.com/PeteDio-Labs/petedio-iac/actions/runs/51665281769',
+    };
+    const text = endedText(job);
+    expect(scan.test(text)).toBe(false);
+    // The 40-character pattern, against a pinned SHA in an unnamed step's name.
+    const forty = /(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40}(?![A-Za-z0-9+/])/;
+    const pinned = endedText({ ...job, failed: { job: 'run', step: 'Run actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10' } });
+    expect(forty.test(pinned) || scan.test(pinned)).toBe(false);
+    expect(pinned).toContain('checkout@df4cb1c069…');
+    expect(minimalText(job)).toBe('Lab job failed: petedio-iac run 51665281769, attempt 1. For PET-1076 on CHG-0002. The journal refused the full entry; read it with list_lab_jobs.');
+    expect(text).toContain('petedio-iac run 51665281769');
+    expect(text).toContain('services/ configure-very-long-service-name-gateway-252.yml');
   });
 });
