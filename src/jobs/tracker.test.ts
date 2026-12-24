@@ -2,13 +2,14 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { endedTags, endedText, JobTracker, parseStamp, STALE_MS, stateOf } from './tracker.js';
+import { endedTags, endedText, JobTracker, parseStamp, STALE_MS, STALE_RUNNING_MS, stateOf } from './tracker.js';
 
 const T0 = Date.parse('2026-12-24T20:00:00Z');
 const iso = (ms: number) => new Date(ms).toISOString();
 
 interface FakeRun {
   id: number;
+  run_attempt?: number;
   path: string;
   display_title: string;
   status: string;
@@ -32,7 +33,7 @@ const run = (id: number, over: Partial<FakeRun> = {}): FakeRun => ({
   ...over,
 });
 
-function world(opts: { primed?: boolean; queueState?: unknown; seen?: string } = {}) {
+function world(opts: { primed?: boolean; queueState?: unknown; seen?: string; noJournal?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'jobs-'));
   const statePath = join(dir, 'job-tracker.json');
   const queueStatePath = join(dir, 'apply-queue.json');
@@ -42,6 +43,10 @@ function world(opts: { primed?: boolean; queueState?: unknown; seen?: string } =
     now: T0,
     runs: [] as FakeRun[],
     jobs: new Map<number, unknown[]>(),
+    /** Runs the lists no longer return, but a read by id still finds. */
+    hidden: [] as FakeRun[],
+    jobsStatus: 200,
+    journalDelay: 0,
     fail: '' as string,
     journalOk: true,
     entries: [] as Array<{ text: string; tags: string[] }>,
@@ -51,21 +56,23 @@ function world(opts: { primed?: boolean; queueState?: unknown; seen?: string } =
   const fetchImpl = (async (url: string | URL) => {
     const u = new URL(String(url));
     w.paths.push(u.pathname + u.search);
-    if (w.fail && u.search.includes(w.fail)) return new Response('no', { status: 502 });
-    const m = /\/actions\/runs\/(\d+)\/jobs/.exec(u.pathname);
-    if (m) return Response.json({ jobs: w.jobs.get(Number(m[1])) ?? [] });
-    const q = u.searchParams;
-    const list = w.runs.filter((r) => {
-      if (q.get('status')) return r.status === q.get('status');
-      if (q.get('event') !== r.event) return false;
-      return q.get('branch') ? r.event === 'push' : true;
-    });
-    return Response.json({ workflow_runs: list });
+    if (w.fail && (u.pathname + u.search).includes(w.fail)) return new Response('no', { status: 502 });
+    const jobsOf = /\/actions\/runs\/(\d+)\/attempts\/\d+\/jobs$/.exec(u.pathname);
+    if (jobsOf) return w.jobsStatus === 200 ? Response.json({ jobs: w.jobs.get(Number(jobsOf[1])) ?? [] }) : new Response('gone', { status: w.jobsStatus });
+    const one = /\/actions\/runs\/(\d+)$/.exec(u.pathname);
+    if (one) {
+      const r = [...w.runs, ...w.hidden].find((x) => x.id === Number(one[1]));
+      return r ? Response.json(r) : new Response('gone', { status: 404 });
+    }
+    const wf = /\/actions\/workflows\/([^/]+)\/runs$/.exec(u.pathname);
+    const list = w.runs.filter((r) => (wf ? r.path.endsWith(`/${wf[1]}`) : r.status === u.searchParams.get('status')));
+    return Response.json({ total_count: list.length, workflow_runs: list });
   }) as unknown as typeof fetch;
   const tracker = new JobTracker({
     repo: 'PeteDio-Labs/petedio-iac',
     token: async () => 'fake-token',
-    journal: async (text, tags) => {
+    journal: opts.noJournal ? null : async (text, tags) => {
+      if (w.journalDelay) await Bun.sleep(w.journalDelay);
       if (!w.journalOk) return false;
       w.entries.push({ text, tags });
       return true;
@@ -97,7 +104,8 @@ describe('stateOf', () => {
     expect(at('completed', 'skipped')).toBe('ended');
     expect(at('waiting', null, 10 * STALE_MS)).toBe('waiting');
     expect(at('in_progress', null)).toBe('running');
-    expect(at('in_progress', null, STALE_MS + 1)).toBe('stale');
+    expect(at('in_progress', null, STALE_MS + 1)).toBe('running');
+    expect(at('in_progress', null, STALE_RUNNING_MS + 1)).toBe('stale');
     expect(at('queued', null, STALE_MS + 1)).toBe('stale');
     expect(at('something_new', null)).toBe('stale');
   });
@@ -106,7 +114,7 @@ describe('stateOf', () => {
 describe('JobTracker', () => {
   test('lists lab runs only, with their state, and counts what it read', async () => {
     const { w, tracker } = world();
-    w.runs = [run(1), run(2, { path: '.github/workflows/validate.yml' }), run(3, { status: 'waiting' })];
+    w.runs = [run(1), run(2, { path: '.github/workflows/validate.yml' }), run(3, { status: 'waiting' }), run(4, { path: '.github/workflows/terraform.yml', event: 'pull_request' })];
     await tracker.tick();
     const s = tracker.snapshot();
     expect(s.lastError).toBeNull();
@@ -114,19 +122,76 @@ describe('JobTracker', () => {
     expect(s.jobs.map((j) => [j.id, j.state])).toEqual([[3, 'waiting'], [1, 'running']]);
     expect(s.counts.running).toBe(1);
     expect(s.counts.waiting).toBe(1);
-    expect(s.examined.queries).toBe(4);
+    expect(s.examined.queries).toBe(11);
     expect(s.examined.runs).toBeGreaterThanOrEqual(3);
     expect(s.jobs[1]!.pet).toBe('PET-1258');
     expect(s.jobs[1]!.change).toBe('CHG-0030');
   });
 
-  test('a failed read is an error with a time, never an empty list that looks fine', async () => {
+  test('a failed read is an error, and readAt marks only a pass that read every list', async () => {
     const { w, tracker } = world();
     w.fail = 'status=waiting';
     await tracker.tick();
-    const s = tracker.snapshot();
-    expect(s.lastError).toContain('HTTP 502');
-    expect(s.readAt).not.toBeNull();
+    expect(tracker.snapshot().lastError).toContain('HTTP 502');
+    expect(tracker.snapshot().readAt).toBeNull();
+    w.fail = '';
+    await tracker.tick();
+    expect(tracker.snapshot().readAt).toBe(iso(T0));
+    w.now = T0 + 60_000;
+    w.fail = 'status=waiting';
+    await tracker.tick();
+    expect(tracker.snapshot().readAt).toBe(iso(T0));
+  });
+
+  test('a run that drops off every list is read by its id, so its end still shows', async () => {
+    const { w, tracker } = world();
+    w.runs = [run(70, { status: 'waiting' })];
+    await tracker.tick();
+    w.hidden = [run(70, { status: 'completed', conclusion: 'cancelled' })];
+    w.runs = [];
+    await tracker.tick();
+    expect(tracker.snapshot().jobs[0]!.state).toBe('cancelled');
+    expect(tracker.snapshot().examined.refreshed).toBe(1);
+    expect(w.entries.map((e) => e.tags[1])).toEqual(['job-cancelled']);
+  });
+
+  test('two passes at once write one entry', async () => {
+    const { w, tracker } = world();
+    w.runs = [run(80, { status: 'completed', conclusion: 'success' })];
+    w.journalDelay = 20;
+    await Promise.all([tracker.tick(), tracker.tick()]);
+    expect(w.entries).toHaveLength(1);
+  });
+
+  test('a re-run is a new end, and does not show the first attempt failure', async () => {
+    const { w, tracker } = world();
+    w.runs = [run(90, { status: 'completed', conclusion: 'failure' })];
+    w.jobs.set(90, [{ name: 'run', conclusion: 'failure', steps: [{ name: 'Apply', conclusion: 'failure' }] }]);
+    await tracker.tick();
+    w.runs = [run(90, { status: 'completed', conclusion: 'success', run_attempt: 2 })];
+    await tracker.tick();
+    const j = tracker.snapshot().jobs[0]!;
+    expect(j.attempt).toBe(2);
+    expect(j.failed).toBeNull();
+    expect(w.entries.map((e) => e.tags[1])).toEqual(['job-failed', 'job-succeeded']);
+    expect(w.entries[1]!.text).toContain('attempt 2');
+  });
+
+  test('jobs that cannot be read hold no other entry', async () => {
+    const { w, tracker } = world();
+    w.jobsStatus = 404;
+    w.runs = [run(100, { status: 'completed', conclusion: 'failure' }), run(101, { status: 'completed', conclusion: 'success' })];
+    await tracker.tick();
+    expect(tracker.snapshot().lastError).toBeNull();
+    expect(w.entries).toHaveLength(2);
+    expect(tracker.snapshot().jobs.find((j) => j.id === 100)!.failed!.job).toContain('HTTP 404');
+  });
+
+  test('with no journal the snapshot says so', async () => {
+    const { w, tracker } = world({ noJournal: true });
+    w.runs = [run(110, { status: 'completed', conclusion: 'success' })];
+    await tracker.tick();
+    expect(tracker.snapshot().journal).toBe('off');
   });
 
   test('a run that ends writes one journal entry tagged for its PET, and never twice', async () => {
@@ -169,7 +234,7 @@ describe('JobTracker', () => {
 
   test('a cancelled run and a run on a dead runner still show, from GitHub, with no push from the runner', async () => {
     const { w, tracker } = world();
-    w.runs = [run(30, { status: 'completed', conclusion: 'cancelled' }), run(31, { updated_at: iso(T0 - STALE_MS - 60_000) })];
+    w.runs = [run(30, { status: 'completed', conclusion: 'cancelled' }), run(31, { status: 'queued', updated_at: iso(T0 - STALE_MS - 60_000) })];
     await tracker.tick();
     const s = tracker.snapshot();
     expect(s.jobs.find((j) => j.id === 30)!.state).toBe('cancelled');
@@ -210,7 +275,7 @@ describe('JobTracker', () => {
 describe('the journal entry', () => {
   test('carries no more than GitHub shows publicly', () => {
     const job = {
-      id: 1, workflow: 'lab-action.yml', title: 'lab-action lab_verify all [solo PET-9]', state: 'failed' as const, status: 'completed', conclusion: 'failure',
+      id: 1, attempt: 1, workflow: 'lab-action.yml', title: 'lab-action lab_verify all [solo PET-9]', state: 'failed' as const, status: 'completed', conclusion: 'failure',
       event: 'workflow_dispatch', change: 'solo', pet: 'PET-9', queue: null, created: '', updated: '', minutes: 2, failed: { job: 'run', step: null }, url: 'https://x/1',
     };
     expect(endedTags(job)).toEqual(['job-ended', 'job-failed', 'pet-9']);

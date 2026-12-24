@@ -42,10 +42,10 @@ export function listJobsTool(cfg: JobsToolConfig): LabTool {
     async run({ state, pet, limit }: z.infer<typeof input>) {
       const url = new URL(cfg.url);
       if (state?.length) url.searchParams.set('state', state.join(','));
-      // The PET filter runs here, after the cut, so ask for the most and cut again.
-      url.searchParams.set('limit', String(pet ? 100 : limit));
+      if (pet) url.searchParams.set('pet', pet);
+      url.searchParams.set('limit', String(limit));
       const res = await fetchWithTimeout(cfg.fetch ?? fetch, url.toString(), { method: 'GET', headers: { authorization: `Bearer ${cfg.token}` } }, 8_000, 'reflex /v1/jobs');
-      let body: { error?: string; detail?: string; readAt?: string; lastError?: string | null; examined?: unknown; counts?: unknown; matched?: number; jobs?: Array<{ pet: string | null }> };
+      let body: { error?: string; detail?: string; readAt?: string; lastError?: string | null; journal?: string; examined?: unknown; counts?: unknown; matched?: number; jobs?: unknown[] };
       try {
         body = (await res.json()) as typeof body;
       } catch {
@@ -53,10 +53,10 @@ export function listJobsTool(cfg: JobsToolConfig): LabTool {
       }
       if (!res.ok) throw new LabToolError(`reflex /v1/jobs answered HTTP ${res.status}: ${body.error ?? ''} ${body.detail ?? ''}`.trim().slice(0, 300));
       if (!Array.isArray(body.jobs)) throw new LabToolError('reflex /v1/jobs carries no jobs list');
-      const jobs = pet ? body.jobs.filter((j) => j.pet === pet).slice(0, limit) : body.jobs;
+      const jobs = body.jobs;
       return {
         source: `reflex /v1/jobs at ${cfg.url}, read from GitHub at ${body.readAt ?? 'unknown'}`,
-        data: { readAt: body.readAt ?? null, lastError: body.lastError ?? null, examined: body.examined ?? null, counts: body.counts ?? null, matched: pet ? jobs.length : (body.matched ?? jobs.length), jobs },
+        data: { readAt: body.readAt ?? null, lastError: body.lastError ?? null, journal: body.journal ?? null, examined: body.examined ?? null, counts: body.counts ?? null, matched: body.matched ?? jobs.length, jobs },
       };
     },
   };

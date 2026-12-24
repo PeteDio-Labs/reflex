@@ -8,14 +8,15 @@ const TOKEN = 'test-lab-ask-token';
 const auth = { authorization: `Bearer ${TOKEN}` };
 
 const job = (id: number, state: Job['state']): Job => ({
-  id, workflow: 'lab-action.yml', title: `t${id}`, state, status: 'completed', conclusion: null, event: 'workflow_dispatch',
+  id, attempt: 1, workflow: 'lab-action.yml', title: `t${id}`, state, status: 'completed', conclusion: null, event: 'workflow_dispatch',
   change: 'CHG-0030', pet: 'PET-1258', queue: null, created: '', updated: '', minutes: 1, failed: null, url: `u${id}`,
 });
 
 const snap = (over: Partial<JobsSnapshot> = {}): JobsSnapshot => ({
   readAt: '2026-12-24T20:00:00.000Z',
   lastError: null,
-  examined: { queries: 4, runs: 3, detailed: 0 },
+  journal: 'on',
+  examined: { queries: 11, runs: 3, refreshed: 0, detailed: 0 },
   counts: { queued: 0, waiting: 1, running: 0, stale: 0, succeeded: 1, failed: 1, cancelled: 0, ended: 0 },
   jobs: [job(3, 'failed'), job(2, 'waiting'), job(1, 'succeeded')],
   ...over,
@@ -45,11 +46,14 @@ describe('GET /v1/jobs', () => {
     const some = (await request(app(snap())).get('/j?state=failed,waiting,bogus&limit=1').set(auth).expect(200)).body;
     expect(some.matched).toBe(2);
     expect(some.jobs.map((j: Job) => j.id)).toEqual([3]);
+    const none = (await request(app(snap())).get('/j?pet=PET-9').set(auth).expect(200)).body;
+    expect(none.matched).toBe(0);
   });
 
   it('still answers after a failed pass, with the error and the time of the last read', async () => {
     const body = (await request(app(snap({ lastError: 'HTTP 502' }))).get('/j').set(auth).expect(200)).body;
     expect(body.lastError).toBe('HTTP 502');
+    expect(body.ok).toBe(false);
     expect(body.readAt).toBe('2026-12-24T20:00:00.000Z');
   });
 });

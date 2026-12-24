@@ -11,11 +11,12 @@
  * a tap and a failure Pedro must act on keep their own paths.
  *
  * ⚠ GITHUB IS THE SOURCE, NOT THE RUNNER. A runner that dies or a run that is cancelled cannot report its
- * own end. GitHub can, so nothing here waits on a runner to push. A run GitHub still calls `in_progress` or
- * `queued` past STALE_MS is marked `stale`, which says "look", never "failed".
+ * own end. GitHub can, so nothing here waits on a runner to push. A run GitHub still calls `queued` past
+ * STALE_MS, or `in_progress` past STALE_RUNNING_MS, is marked `stale`, which says "look", never "failed". A
+ * tracked run that drops off every list is read by its id, so it never freezes in a stale state.
  *
- * ⚠ A FAILED READ IS AN ERROR, NEVER AN EMPTY LIST. The snapshot carries `lastError` and when it last read,
- * and the route refuses a tracker that has never read.
+ * ⚠ A FAILED READ IS AN ERROR, NEVER AN EMPTY LIST. `readAt` moves only on a pass that read every list, the
+ * snapshot carries `lastError`, and the route refuses a tracker that has never read in full.
  *
  * ⚠ NO SECRET LEAVES. It keeps titles, states, times, job and step names and URLs, all of which GitHub shows
  * on the public repository's Actions page. It reads no log.
@@ -26,8 +27,19 @@ import { GITHUB_API, githubHeaders } from '../vendors/github.js';
 const TIMEOUT_MS = 15_000;
 /** A run is kept this long after it was created. A run still waiting at a tap is kept until it ends. */
 export const KEEP_MS = 24 * 3_600_000;
-/** GitHub calls a run in_progress or queued this long after its last update: something is wrong. */
+/** GitHub calls a run queued this long after its last update: no runner took it. */
 export const STALE_MS = 45 * 60_000;
+/**
+ * GitHub calls a run in_progress this long after its last update. `updated_at` moves only when a job changes state,
+ * so one long apply would trip a short limit. A dead runner is failed by GitHub itself within minutes.
+ */
+export const STALE_RUNNING_MS = 3 * 3_600_000;
+/** An unfinished run is dropped this long after it was created, whatever GitHub says. */
+const KEEP_UNFINISHED_MS = 3 * 24 * 3_600_000;
+/** Tracked unfinished runs that no list returned, read one by one per pass. */
+const REFRESH_PER_PASS = 10;
+/** Pages read per workflow per pass. A lab workflow with more than 300 runs a day is not a lab workflow. */
+const PAGES_MAX = 3;
 /** Failed runs whose jobs are read per pass, so a burst of failures cannot spend the token's rate. */
 const DETAIL_PER_PASS = 5;
 /** Ended runs remembered, so a restart does not write their entries again. */
@@ -47,13 +59,13 @@ export const LAB_WORKFLOWS = new Set([
   'terraform.yml',
 ]);
 
-/** The four reads each pass: dispatched and scheduled runs, applies on push to main, and every run at a tap. */
-const QUERIES = ['event=workflow_dispatch', 'event=schedule', 'event=push&branch=main', 'status=waiting'];
 
 export type JobState = 'queued' | 'waiting' | 'running' | 'stale' | 'succeeded' | 'failed' | 'cancelled' | 'ended';
 
 export interface Job {
   id: number;
+  /** GitHub's run attempt: a re-run keeps the id and raises this. */
+  attempt: number;
   workflow: string;
   title: string;
   state: JobState;
@@ -74,18 +86,21 @@ export interface Job {
 }
 
 export interface JobsSnapshot {
-  /** When the last pass finished, or null before the first. */
+  /** When the last pass that read every list finished, or null before the first. */
   readAt: string | null;
-  /** The last pass's error, or null when it read every query. */
+  /** The last pass's error, or null when it read every list. */
   lastError: string | null;
+  /** Whether ended runs are written to the journal. `off` means no journal address is set. */
+  journal: 'on' | 'off';
   /** What the last pass examined. */
-  examined: { queries: number; runs: number; detailed: number };
+  examined: { queries: number; runs: number; refreshed: number; detailed: number };
   counts: Record<JobState, number>;
   jobs: Job[];
 }
 
 interface GhRun {
   id: number;
+  run_attempt?: number;
   name?: string;
   path?: string;
   display_title?: string;
@@ -106,8 +121,8 @@ interface GhJob {
 export interface TrackerDeps {
   repo: string;
   token: () => Promise<string>;
-  /** Writes one journal entry. False means it was not written, so it is tried on the next pass. */
-  journal: (text: string, tags: string[]) => Promise<boolean>;
+  /** Writes one journal entry. False means it was not written, so it is tried on the next pass. Null: no journal is set. */
+  journal: ((text: string, tags: string[]) => Promise<boolean>) | null;
   /** The tracker's own file: which ended runs it has written. */
   statePath: string;
   /** The apply queue's state file, read only, to name the queue a run belongs to. Empty when there is none. */
@@ -144,7 +159,7 @@ export function stateOf(r: Pick<GhRun, 'status' | 'conclusion' | 'updated_at'>, 
     case 'waiting':
       return 'waiting';
     case 'in_progress':
-      return now - Date.parse(r.updated_at) > STALE_MS ? 'stale' : 'running';
+      return now - Date.parse(r.updated_at) > STALE_RUNNING_MS ? 'stale' : 'running';
     case 'queued':
     case 'pending':
     case 'requested':
@@ -156,23 +171,28 @@ export function stateOf(r: Pick<GhRun, 'status' | 'conclusion' | 'updated_at'>, 
 }
 
 const workflowOf = (r: GhRun): string => (r.path ?? '').split('/').pop() ?? '';
+const attemptOf = (r: GhRun): number => r.run_attempt ?? 1;
+/** One ended attempt: a re-run is a new end. */
+const endKey = (r: GhRun): string => `${r.id}:${attemptOf(r)}`;
 const ENDED: ReadonlySet<JobState> = new Set(['succeeded', 'failed', 'cancelled', 'ended']);
 
 export class JobTracker {
   private runs = new Map<number, GhRun>();
-  private failed = new Map<number, { job: string; step: string | null }>();
-  private seen = new Set<number>();
+  /** Keyed by endKey, so a re-run never shows the first attempt's failure. */
+  private failed = new Map<string, { job: string; step: string | null }>();
+  private seen = new Set<string>();
   private primed: boolean;
+  private busy = false;
   private readAt: number | null = null;
   private lastError: string | null = null;
-  private examined = { queries: 0, runs: 0, detailed: 0 };
+  private examined = { queries: 0, runs: 0, refreshed: 0, detailed: 0 };
 
   constructor(private readonly d: TrackerDeps) {
     // With no file this is the first start: the runs that ended before it are recorded as seen, not written.
     this.primed = existsSync(d.statePath);
     if (this.primed) {
-      const raw = JSON.parse(readFileSync(d.statePath, 'utf8')) as { seen?: number[] };
-      for (const id of raw.seen ?? []) this.seen.add(id);
+      const raw = JSON.parse(readFileSync(d.statePath, 'utf8')) as { seen?: string[] };
+      for (const key of raw.seen ?? []) this.seen.add(String(key));
     }
   }
 
@@ -188,58 +208,98 @@ export class JobTracker {
     });
   }
 
-  /** One pass: read, detail new failures, write the entries for runs that ended. Never throws. */
+  /** One pass: read, refresh, detail new failures, write the entries for runs that ended. Never throws, never overlaps. */
   async tick(): Promise<void> {
-    const examined = { queries: 0, runs: 0, detailed: 0 };
+    if (this.busy) return;
+    this.busy = true;
+    const examined = { queries: 0, runs: 0, refreshed: 0, detailed: 0 };
     try {
       const since = new Date(this.now() - KEEP_MS).toISOString().slice(0, 19);
-      for (const q of QUERIES) {
-        const created = q.startsWith('status=') ? '' : `&created=%3E%3D${since}`;
-        const res = await this.gh(`/actions/runs?${q}${created}&per_page=100`);
-        if (!res.ok) throw new Error(`GitHub answered HTTP ${res.status} for the ${q} runs`);
-        const body = (await res.json()) as { workflow_runs?: GhRun[] };
-        if (!Array.isArray(body.workflow_runs)) throw new Error(`GitHub's ${q} answer holds no workflow_runs`);
-        examined.queries += 1;
-        for (const r of body.workflow_runs) {
-          examined.runs += 1;
-          if (LAB_WORKFLOWS.has(workflowOf(r))) this.runs.set(r.id, r);
-        }
-      }
+      const listed = new Set<number>();
+      // One list per lab workflow, so a busy workflow elsewhere in the repo never pushes a lab run off the page.
+      for (const wf of LAB_WORKFLOWS) await this.list(`/actions/workflows/${wf}/runs?created=%3E%3D${since}`, examined, listed);
+      // A run that waits at a tap past a day is still listed.
+      await this.list('/actions/runs?status=waiting', examined, listed);
+      examined.refreshed = await this.refreshUnlisted(listed);
       this.prune();
       examined.detailed = await this.detailFailures();
       await this.writeEnded();
       this.lastError = null;
+      this.readAt = this.now();
     } catch (e) {
       this.lastError = (e as Error).message.slice(0, 200);
       this.d.log.error(`[Jobs] pass failed: ${this.lastError}`);
+    } finally {
+      this.examined = examined;
+      this.busy = false;
     }
-    this.examined = examined;
-    this.readAt = this.now();
   }
 
-  /** Forget runs older than KEEP_MS, except one that has not ended. */
-  private prune(): void {
-    const cut = this.now() - KEEP_MS;
-    for (const [id, r] of this.runs) {
-      if (Date.parse(r.created_at) < cut && r.status === 'completed') {
-        this.runs.delete(id);
-        this.failed.delete(id);
+  private async list(base: string, examined: JobsSnapshot['examined'], listed: Set<number>): Promise<void> {
+    for (let page = 1; page <= PAGES_MAX; page++) {
+      const res = await this.gh(`${base}${base.includes('?') ? '&' : '?'}per_page=100&page=${page}`);
+      if (!res.ok) throw new Error(`GitHub answered HTTP ${res.status} for ${base.split('?')[0]}`);
+      const body = (await res.json()) as { workflow_runs?: GhRun[]; total_count?: number };
+      if (!Array.isArray(body.workflow_runs)) throw new Error(`GitHub's answer for ${base.split('?')[0]} holds no workflow_runs`);
+      examined.queries += 1;
+      for (const r of body.workflow_runs) {
+        examined.runs += 1;
+        // Pull request CI of a lab workflow (terraform validate) is not a lab job.
+        if (!LAB_WORKFLOWS.has(workflowOf(r)) || r.event === 'pull_request') continue;
+        this.runs.set(r.id, r);
+        listed.add(r.id);
       }
+      if (body.workflow_runs.length < 100 || page * 100 >= (body.total_count ?? 0)) return;
     }
+  }
+
+  /** A tracked run that has not ended and that no list returned is read by id, so it never freezes. */
+  private async refreshUnlisted(listed: Set<number>): Promise<number> {
+    let n = 0;
+    for (const r of [...this.runs.values()]) {
+      if (n >= REFRESH_PER_PASS) break;
+      if (r.status === 'completed' || listed.has(r.id)) continue;
+      n += 1;
+      const res = await this.gh(`/actions/runs/${r.id}`);
+      if (res.status === 404) {
+        this.runs.delete(r.id);
+        continue;
+      }
+      if (!res.ok) throw new Error(`GitHub answered HTTP ${res.status} for run ${r.id}`);
+      this.runs.set(r.id, (await res.json()) as GhRun);
+    }
+    return n;
+  }
+
+  /** Forget ended runs older than KEEP_MS, and unfinished ones older than KEEP_UNFINISHED_MS. */
+  private prune(): void {
+    const now = this.now();
+    for (const [id, r] of this.runs) {
+      const age = now - Date.parse(r.created_at);
+      if ((r.status === 'completed' && age > KEEP_MS) || age > KEEP_UNFINISHED_MS) this.runs.delete(id);
+    }
+    const live = new Set([...this.runs.values()].map(endKey));
+    for (const key of this.failed.keys()) if (!live.has(key)) this.failed.delete(key);
   }
 
   private async detailFailures(): Promise<number> {
     let n = 0;
     for (const r of this.runs.values()) {
       if (n >= DETAIL_PER_PASS) break;
-      if (stateOf(r, this.now()) !== 'failed' || this.failed.has(r.id)) continue;
+      const key = endKey(r);
+      if (stateOf(r, this.now()) !== 'failed' || this.failed.has(key)) continue;
       n += 1;
-      const res = await this.gh(`/actions/runs/${r.id}/jobs?filter=latest&per_page=100`);
-      if (!res.ok) throw new Error(`GitHub answered HTTP ${res.status} for the jobs of run ${r.id}`);
+      const res = await this.gh(`/actions/runs/${r.id}/attempts/${attemptOf(r)}/jobs?per_page=100`);
+      if (!res.ok) {
+        // One run's jobs that cannot be read must not hold every other run's entry.
+        this.d.log.error(`[Jobs] GitHub answered HTTP ${res.status} for the jobs of run ${r.id}`);
+        this.failed.set(key, { job: `jobs unreadable (HTTP ${res.status})`, step: null });
+        continue;
+      }
       const jobs = ((await res.json()) as { jobs?: GhJob[] }).jobs ?? [];
       const job = jobs.find((j) => j.conclusion === 'failure') ?? jobs.find((j) => j.conclusion && j.conclusion !== 'success' && j.conclusion !== 'skipped');
       const step = job?.steps?.find((s) => s.conclusion === 'failure')?.name ?? null;
-      this.failed.set(r.id, job ? { job: job.name.slice(0, 80), step: step ? step.slice(0, 80) : null } : { job: 'no failed job named', step: null });
+      this.failed.set(key, job ? { job: job.name.slice(0, 80), step: step ? step.slice(0, 80) : null } : { job: 'no failed job named', step: null });
     }
     return n;
   }
@@ -249,16 +309,18 @@ export class JobTracker {
     let changed = false;
     for (const r of [...this.runs.values()].sort((a, b) => a.id - b.id)) {
       const state = stateOf(r, this.now());
-      if (!ENDED.has(state) || this.seen.has(r.id)) continue;
-      if (!this.primed) {
-        this.seen.add(r.id);
+      const key = endKey(r);
+      if (!ENDED.has(state) || this.seen.has(key)) continue;
+      // With no journal there is nowhere to write, and the snapshot says `journal: off`.
+      if (!this.primed || !this.d.journal) {
+        this.seen.add(key);
         changed = true;
         continue;
       }
-      if (state === 'failed' && !this.failed.has(r.id)) continue;
+      if (state === 'failed' && !this.failed.has(key)) continue;
       const job = this.toJob(r);
       if (!(await this.d.journal(endedText(job), endedTags(job)))) continue;
-      this.seen.add(r.id);
+      this.seen.add(key);
       changed = true;
     }
     if (!this.primed) {
@@ -269,7 +331,8 @@ export class JobTracker {
   }
 
   private save(): void {
-    const seen = [...this.seen].sort((a, b) => b - a).slice(0, SEEN_MAX);
+    const byId = (k: string) => Number(k.split(':')[0]);
+    const seen = [...this.seen].sort((a, b) => byId(b) - byId(a)).slice(0, SEEN_MAX);
     this.seen = new Set(seen);
     const tmp = `${this.d.statePath}.tmp`;
     const fd = openSync(tmp, 'w', 0o600);
@@ -304,6 +367,7 @@ export class JobTracker {
     const end = ENDED.has(state) ? Date.parse(r.updated_at) : now;
     return {
       id: r.id,
+      attempt: attemptOf(r),
       workflow: workflowOf(r),
       title,
       state,
@@ -316,7 +380,7 @@ export class JobTracker {
       created: r.created_at,
       updated: r.updated_at,
       minutes: Math.max(0, Math.round((end - Date.parse(r.created_at)) / 60_000)),
-      failed: this.failed.get(r.id) ?? null,
+      failed: this.failed.get(endKey(r)) ?? null,
       url: r.html_url,
     };
   }
@@ -329,6 +393,7 @@ export class JobTracker {
     return {
       readAt: this.readAt === null ? null : new Date(this.readAt).toISOString(),
       lastError: this.lastError,
+      journal: this.d.journal ? 'on' : 'off',
       examined: this.examined,
       counts,
       jobs,
@@ -340,7 +405,8 @@ export class JobTracker {
 export function endedText(j: Job): string {
   const failed = j.failed ? ` Failed: ${j.failed.job}${j.failed.step ? `, step "${j.failed.step}"` : ''}.` : '';
   const owner = j.pet ? ` For ${j.pet}${j.change && j.change !== 'solo' ? ` on ${j.change}` : ''}${j.queue ? `, apply queue ${j.queue}` : ''}.` : ' It names no PET item.';
-  return `Lab job ${j.state}: ${j.title} (${j.workflow}, ${j.minutes} min).${failed}${owner} ${j.url}`;
+  const attempt = j.attempt > 1 ? `, attempt ${j.attempt}` : '';
+  return `Lab job ${j.state}: ${j.title} (${j.workflow}${attempt}, ${j.minutes} min).${failed}${owner} ${j.url}`;
 }
 
 export function endedTags(j: Job): string[] {

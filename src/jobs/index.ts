@@ -18,13 +18,16 @@ let tracker: JobTracker | null = null;
 /** The running tracker, or null when it is off. */
 export const jobTracker = (): JobTracker | null => tracker;
 
-/** The journal write for an ended run. With no address the log is the only record, and the run counts as written. */
-export function journalWriter(env: JobTrackerEnv, fetchImpl: typeof fetch = fetch): (text: string, tags: string[]) => Promise<boolean> {
+/** The journal write for an ended run, or null with no journal address: the snapshot then says `journal: off`. */
+export function journalWriter(env: JobTrackerEnv, fetchImpl: typeof fetch = fetch): ((text: string, tags: string[]) => Promise<boolean>) | null {
   const baseUrl = (env.DESK_LEDGER_URL ?? '').trim();
   const token = (env.DESK_LEDGER_TOKEN ?? '').trim();
+  if (!baseUrl || !token) {
+    logger.warn('[Jobs] no journal: DESK_LEDGER_URL or DESK_LEDGER_TOKEN is unset, so no thread hears an ended run');
+    return null;
+  }
   return async (text, tags) => {
     logger.info(`[Jobs] ${tags.join(' ')}`);
-    if (!baseUrl || !token) return true;
     try {
       const res = await fetchImpl(new URL('/v1/journal', baseUrl).toString(), {
         method: 'POST',

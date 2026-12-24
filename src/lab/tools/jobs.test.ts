@@ -16,12 +16,13 @@ const jobs = [
 ];
 
 describe('list_lab_jobs', () => {
-  test('sends the bearer and the state filter, and filters by PET', async () => {
-    const { seen, t } = tool(200, { readAt: 'x', lastError: null, matched: 2, counts: {}, jobs });
+  test('sends the bearer and the state and PET filters', async () => {
+    const { seen, t } = tool(200, { readAt: 'x', lastError: null, matched: 1, counts: {}, jobs: [jobs[0]] });
     const out = await t.run(t.input.parse({ state: ['failed'], pet: 'PET-1258', limit: 5 }));
     expect(seen[0]!.auth).toBe('Bearer ask');
     expect(seen[0]!.url).toContain('state=failed');
-    expect(seen[0]!.url).toContain('limit=100');
+    expect(seen[0]!.url).toContain('pet=PET-1258');
+    expect(seen[0]!.url).toContain('limit=5');
     expect((out.data as { jobs: unknown[]; matched: number }).jobs).toEqual([jobs[0]]);
     expect((out.data as { matched: number }).matched).toBe(1);
     expect(out.source).toContain('read from GitHub at x');
