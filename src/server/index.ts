@@ -36,6 +36,7 @@ import { createPostHandler, discordPoster } from './routes/post.js';
 import { keepNotifyReport, reportsDm } from '../reports/index.js';
 import { codexReviewHandler } from './routes/codexReview.js';
 import { trackerHandler } from './routes/tracker.js';
+import { ChangesFile, lookupHandler, NeedsFile } from './routes/lookups.js';
 import { createProveAlertHandler } from './routes/prove.js';
 import { size as openIncidents, heldCount } from './alertStore.js';
 import { deskHealth } from '../desk/index.js';
@@ -105,6 +106,10 @@ export function createApp(client: Client, synapseGateway: SynapseGateway | null 
 
   // ── What waits on Pedro, read from petedio-pm's tracker, for Pulse's get_glance ─
   app.get('/v1/tracker', asyncHandler(trackerHandler()));
+
+  // ── Needs-me list and change progress, for Pulse's list_needs and change_progress ─
+  app.get('/v1/needs', asyncHandler(lookupHandler('tracker/needs.json', NeedsFile)));
+  app.get('/v1/changes', asyncHandler(lookupHandler('tracker/changes.json', ChangesFile)));
 
   // ── A silent alert drill for Pulse's run_check: no DM, fixed input ─
   app.post('/v1/prove/alert', asyncHandler(createProveAlertHandler(client, triagerFromEnv())));

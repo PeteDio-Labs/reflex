@@ -81,14 +81,14 @@ export function cutTracker(text: string): TrackerCut {
 }
 
 /** The file's text, or null when the file is absent. */
-export type TrackerReader = () => Promise<string | null>;
+export type TrackerReader = (path?: string) => Promise<string | null>;
 
-function deskReader(): TrackerReader | null {
+export function deskReader(): TrackerReader | null {
   const github = getDeskGithub();
-  return github ? () => github.fileText(TRACKER_REPO, TRACKER_PATH, 'main') : null;
+  return github ? (path = TRACKER_PATH) => github.fileText(TRACKER_REPO, path, 'main') : null;
 }
 
-function authorized(req: Request, expected: string): boolean {
+export function authorized(req: Request, expected: string): boolean {
   const got = (req.header('authorization') ?? '').replace(/^Bearer\s+/i, '');
   // Byte lengths, not string lengths: timingSafeEqual throws on buffers of unequal size.
   const a = Buffer.from(got);

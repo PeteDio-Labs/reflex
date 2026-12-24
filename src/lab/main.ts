@@ -45,6 +45,7 @@ import { askClaudeTool, claudeBatchReadTool, claudeBatchSubmitTool, claudeUsageT
 import { catchUpTool, journalAppendTool, journalReadTool, noteReadTool, noteWriteTool, notesListTool } from './tools/hippocampus.js';
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
 import { glanceTool } from './tools/glance.js';
+import { changeProgressTool, needsTool } from './tools/lookups.js';
 import { reviewsTool } from './tools/reviews.js';
 import { PlaneClient } from './tools/plane.js';
 import { askDoctorTool } from './tools/doctor.js';
@@ -428,6 +429,13 @@ if (cfg.mcp) {
     jobs: cfg.plane ? { plane: new PlaneClient({ ...cfg.plane, identifiers: [cfg.glanceJobsProject] }), identifier: cfg.glanceJobsProject } : null,
   });
   mcpTools.set(glance.name, glance);
+  // What waits on Pedro and how far each change is (CHG-0037), with the same bearer get_glance holds.
+  if (cfg.askToken) {
+    for (const t of [needsTool, changeProgressTool]) {
+      const tool = t({ trackerUrl: cfg.trackerUrl, token: cfg.askToken });
+      mcpTools.set(tool.name, tool);
+    }
+  }
   const probe = httpProbeTool();
   mcpTools.set(probe.name, probe);
   const preview = previewChangeTool();
