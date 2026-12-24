@@ -94,18 +94,19 @@ export function createPostHandler(poster: Poster, gate: RepeatGate = new RepeatG
     try {
       const text = `**${from}**\n${message}\n-# ref ${id}`;
       let sent: { messageId: string } | null = null;
-      const hasButtons = Boolean(taps?.length || actions?.length);
-      // Buttons need Reflex's bot (the Synapse poster sends plain text, and Reflex receives the tap), so a post with buttons stays on Reflex.
-      if (parsed.data.bot === 'synapse' && synapse && !hasButtons) {
+      const opts = taps?.length || actions?.length ? { ...(taps?.length ? { taps } : {}), ...(actions?.length ? { actions, alertId: id } : {}) } : undefined;
+      const post = (p: Poster) => (opts ? p.post(text, opts) : p.post(text));
+      // A press goes to the app that sent the card. Quick actions go to Synapse only while it can receive them.
+      if (parsed.data.bot === 'synapse' && synapse && (!actions?.length || synapse.takesActions?.())) {
         try {
-          sent = await synapse.post(text);
+          sent = await post(synapse);
           via = 'synapse';
         } catch (err) {
           // Never lose a ping: Reflex's own bot carries it, and the log says why Synapse did not.
           logger.warn(`/v1/post: Synapse could not send (${err instanceof Error ? err.message : 'unknown'}), falling back to Reflex (${id})`);
         }
       }
-      sent ??= await (hasButtons ? poster.post(text, { ...(taps?.length ? { taps } : {}), ...(actions?.length ? { actions, alertId: id } : {}) }) : poster.post(text));
+      sent ??= await post(poster);
       record('posted');
       logger.info(`/v1/post posted from ${from} as ${sent.messageId} via ${via} (${id})`);
       res.json({ ok: true, id, outcome: 'posted' satisfies Outcome, messageId: sent.messageId, via });

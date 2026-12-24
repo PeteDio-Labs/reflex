@@ -160,13 +160,32 @@ describe('the hub', () => {
       expect(res.body.outcome).toBe('recorded');
       expect(synapse.post).not.toHaveBeenCalled();
     });
-    it('keeps a post with link buttons on Reflex, which is the bot that draws them', async () => {
-      const reflex = { post: vi.fn(async () => ({ messageId: 'r4' })) };
-      const synapse = { post: vi.fn() };
+    it('sends link buttons through Synapse, which needs no listener for them', async () => {
+      const synapse = { post: vi.fn(async () => ({ messageId: 's3' })) };
       const taps = [{ label: 'Open', url: 'https://x.dev/a' }];
-      const res = await send(app(reflex, undefined, synapse), { ...ask, taps }).expect(200);
+      const res = await send(app({ post: vi.fn() }, undefined, synapse), { ...ask, taps }).expect(200);
+      expect(res.body).toMatchObject({ via: 'synapse' });
+      expect(synapse.post).toHaveBeenCalledWith(expect.any(String), { taps });
+    });
+    const actions = [{ id: 'go', label: 'Go' }];
+    it('sends quick actions through Synapse while it can receive the press', async () => {
+      const synapse = { post: vi.fn(async () => ({ messageId: 's4' })), takesActions: () => true };
+      const res = await send(app({ post: vi.fn() }, undefined, synapse), { ...ask, actions }).expect(200);
+      expect(res.body).toMatchObject({ via: 'synapse' });
+      expect(synapse.post).toHaveBeenCalledWith(expect.any(String), { actions, alertId: res.body.id });
+    });
+    it('keeps quick actions on Reflex while Synapse cannot receive the press', async () => {
+      const reflex = { post: vi.fn(async () => ({ messageId: 'r4' })) };
+      const synapse = { post: vi.fn(), takesActions: () => false };
+      const res = await send(app(reflex, undefined, synapse), { ...ask, actions }).expect(200);
       expect(res.body).toMatchObject({ via: 'reflex' });
       expect(synapse.post).not.toHaveBeenCalled();
+    });
+    it('falls back to Reflex with the same buttons when Discord refuses Synapse', async () => {
+      const reflex = { post: vi.fn(async () => ({ messageId: 'r5' })) };
+      const synapse = { post: vi.fn(async () => { throw new Error('Synapse send answered HTTP 403, Discord code 50278'); }), takesActions: () => true };
+      const res = await send(app(reflex, undefined, synapse), { ...ask, actions }).expect(200);
+      expect(reflex.post).toHaveBeenCalledWith(expect.any(String), { actions, alertId: res.body.id });
     });
   });
 

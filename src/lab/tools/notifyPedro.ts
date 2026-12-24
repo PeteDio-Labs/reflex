@@ -94,8 +94,8 @@ export function notifyPedroTool(notifyUrl: string, token: string, fetchImpl: typ
         res = await fetchImpl(url, {
           method: 'POST',
           headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-          // Buttons need Reflex's own bot, which receives the tap; the Synapse bot sends plain text only.
-          body: JSON.stringify({ from: SENDER, message, severity: 'page', key: postKey, ...(actions && actions.length ? { actions } : { bot: 'synapse' }) }),
+          // Claude's cards and their buttons come from Synapse; the hub falls back to Reflex when it cannot.
+          body: JSON.stringify({ from: SENDER, message, severity: 'page', key: postKey, bot: 'synapse', ...(actions && actions.length ? { actions } : {}) }),
           signal: AbortSignal.timeout(15_000),
         });
       } catch (err) {

@@ -13,7 +13,8 @@
 import { Client, GatewayIntentBits, Partials } from 'discord.js';
 import { config } from './config.js';
 import { registerCommands } from './commands/registerCommands.js';
-import { createInteractionHandler } from './events/interactionCreate.js';
+import { createInteractionHandler, onHubButtonOnly } from './events/interactionCreate.js';
+import { startSynapseGateway } from './hub/synapseGateway.js';
 import { createDmHandler } from './media/dmHandler.js';
 import { createPresenter } from './media/present.js';
 import { startMetricsServer } from './metrics/server.js';
@@ -105,7 +106,9 @@ export async function start(): Promise<void> {
   // /health, so the K8s readiness probe can pass independently.
   if (config.httpServer.enabled) {
     try {
-      await startHttpServer(client);
+      // Synapse listens for presses on its own cards (CHG-0014). With no token, there is nothing to start.
+      const synapse = config.discord.synapseBotToken ? startSynapseGateway(config.discord.synapseBotToken, onHubButtonOnly) : null;
+      await startHttpServer(client, synapse);
       logger.info(`[HTTP] Listening on port ${config.httpServer.port}`);
     } catch (error) {
       logger.error('[HTTP] Failed to start server:', error);

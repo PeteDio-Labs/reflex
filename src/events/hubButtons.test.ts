@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import express from 'express';
 import request from 'supertest';
 import { MessageFlags } from 'discord.js';
-import { createInteractionHandler } from './interactionCreate.js';
+import { createInteractionHandler, onHubButtonOnly } from './interactionCreate.js';
 import { createPostHandler } from '../server/routes/post.js';
 import { readAnswers } from '../server/alertLog.js';
 import { alertTool } from '../lab/tools/alerts.js';
@@ -50,6 +50,16 @@ describe('hub buttons', () => {
     const a = readAnswers(ID);
     expect(a).toEqual([{ id: ID, action: 'approve', at: expect.any(String) }]);
     expect(readAnswers('AL-00000')).toEqual([]);
+  });
+
+  it("Synapse's handler records a hub tap, and ignores every other button and command", async () => {
+    const other = tap('media:approve:1');
+    await onHubButtonOnly(other.interaction);
+    await onHubButtonOnly({ isButton: () => false, isChatInputCommand: () => true, commandName: 'update' } as never);
+    expect(other.reply).not.toHaveBeenCalled();
+    expect(other.deferUpdate).not.toHaveBeenCalled();
+    await onHubButtonOnly(tap(hubCustomId(ID, 'approve')).interaction);
+    expect(readAnswers(ID).map((x) => x.action)).toEqual(['approve']);
   });
 
   it('refuses anyone but the owner, ephemerally, and records nothing', async () => {
