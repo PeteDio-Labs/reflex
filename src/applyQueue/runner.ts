@@ -32,6 +32,20 @@ const STUCK_MS = 10 * 60_000;
 const HELD_MS = 30 * 60_000;
 /** The petedio-iac workflows that apply to the lab or AWS behind the lab-write tap. */
 const LAB_WRITE = new Set(['lab-action.yml', 'aws-apply.yml', 'vault-config-apply.yml', 'vault-config-protected-apply.yml', 'deploy-offsite-watchdog.yml']);
+/** Targets lab-action.yml keeps in the `lab-write` group with the other apply workflows. Keep the two lists the same. */
+const SHARED_GROUP = new Set([
+  'base/patch-guests.yml',
+  'base/apt-hygiene.yml',
+  'base/configure-timezone.yml',
+  'proxmox/restart-guests.yml',
+  'proxmox/configure-storage-nodes.yml',
+  'proxmox/configure-pve03-gpu.yml',
+  'proxmox/configure-decoy-net.yml',
+]);
+const APPLY_TITLE = /^lab-action playbook_apply (\S+) \[/;
+/** True when a run sits, or would sit, in the `lab-write` group. */
+const inSharedGroup = (r: { path?: string; display_title?: string }): boolean =>
+  !r.path?.includes('lab-action.yml') || SHARED_GROUP.has(APPLY_TITLE.exec(r.display_title ?? '')?.[1] ?? '');
 /** lab-action runs that apply nothing. */
 const READ_ONLY = /^lab-action (lab_verify|lab_updates|lab_probe|repo_vars|playbook_check) /;
 
@@ -168,29 +182,39 @@ export class ApplyQueueRunner {
   private async pass(): Promise<void> {
     await this.tellFailures();
     let inFlight = false;
+    let stuckPending = false;
     for (const rec of Object.values(this.state).flatMap((records) => Object.values(records))) {
       if (rec.state !== 'started') continue;
-      const atTap = await this.settle(rec);
-      if ((rec.state as string) === 'started' && !atTap) inFlight = true;
+      const status = await this.settle(rec);
+      if ((rec.state as string) === 'started' && status !== 'waiting') inFlight = true;
+      if ((rec.state as string) === 'started' && status === 'pending') stuckPending = true;
     }
     await this.tellFailures();
     const queues = await this.queues();
     // Never a second apply while one is queued or running, whatever the file now says.
-    if (inFlight) return;
+    if (inFlight) {
+      // Our own run sits behind one that waits at its tap, so say which, after the usual wait.
+      const holder = stuckPending ? (await this.unfinishedApplies()).find((r) => r.status === 'waiting' && inSharedGroup(r)) : undefined;
+      if (holder) await this.holdFor(holder);
+      return;
+    }
     let unfinished: Run[] | undefined;
     for (const q of queues) {
       const records = Object.hasOwn(this.state, q.id) ? this.state[q.id]! : {};
       // Any failed record halts the queue, a step since edited away included.
       if (Object.values(records).some((r) => r.state === 'failed')) continue;
+      // A started step that reached here waits at its tap, so its whole queue waits, however the file was edited.
+      if (Object.values(records).some((r) => r.state === 'started')) continue;
       const next = q.steps.find((s) => records[stepKey(s)]?.state !== 'done');
-      // A started step that reached here waits at its tap, so its queue waits with it.
-      if (!next || records[stepKey(next)]?.state === 'started') continue;
+      if (!next) continue;
       unfinished ??= await this.unfinishedApplies();
       const busy = unfinished.find((r) => r.status === 'queued' || r.status === 'in_progress');
       if (busy) return this.holdFor(busy);
       this.held = null;
       // A second run for one target could cancel the first, or apply an older commit after a newer one.
-      if (unfinished.some((r) => r.display_title?.startsWith(`lab-action playbook_apply ${next.target} [`))) continue;
+      if (unfinished.some((r) => APPLY_TITLE.exec(r.display_title ?? '')?.[1] === next.target)) continue;
+      // The same holds for the whole `lab-write` group, which keeps only one pending run.
+      if (SHARED_GROUP.has(next.target) && unfinished.some(inSharedGroup)) continue;
       this.state[q.id] = records;
       await this.dispatch(q, next, records, new Set(queues.map((x) => x.id)));
       break;
@@ -220,23 +244,24 @@ export class ApplyQueueRunner {
       this.d.log.info(`[ApplyQueue] waiting behind run ${run.id}`);
     }
     if (this.held.told || this.now() - this.held.since < HELD_MS) return;
-    await this.d.notify(`Apply queue is waiting behind another run. Check or cancel it:\n${run.html_url}`);
+    const ask = run.status === 'waiting' ? 'Tap or cancel it' : 'Check or cancel it';
+    await this.d.notify(`Apply queue is waiting behind another run. ${ask}:\n${run.html_url}`);
     this.held.told = true;
   }
 
-  /** True when the run waits at its tap, where it holds no runner. */
-  private async settle(rec: StepRecord): Promise<boolean> {
+  /** The run's status, or nothing when there is no run to wait on. */
+  private async settle(rec: StepRecord): Promise<string | undefined> {
     const res = await this.gh(rec.runId ? `/actions/runs/${rec.runId}` : `/actions/workflows/${this.d.settings.workflow}/runs?event=workflow_dispatch&per_page=100`);
     if (rec.runId && res.status === 404) {
       this.fail(rec, 'its run was deleted on GitHub');
-      return false;
+      return;
     }
     if (!res.ok) throw new Error(`reading a run answered HTTP ${res.status}`);
     const body = (await res.json()) as Run & { workflow_runs?: Run[] };
     const run = rec.runId ? body : body.workflow_runs?.find((r) => r.display_title === rec.title);
     if (!run) {
       if (this.now() - rec.at > APPEAR_MS) this.fail(rec, 'its run never appeared on GitHub');
-      return false;
+      return;
     }
     if (rec.runId !== run.id) {
       rec.runId = run.id;
@@ -246,7 +271,7 @@ export class ApplyQueueRunner {
     if (run.status === 'completed') {
       if (run.conclusion !== 'success') {
         this.fail(rec, `the run ended ${run.conclusion ?? 'with no result'}`);
-        return false;
+        return;
       }
       rec.state = 'done';
       this.save();
@@ -256,7 +281,7 @@ export class ApplyQueueRunner {
       rec.told = 'tap';
       this.save();
     }
-    return run.status === 'waiting';
+    return run.status;
   }
 
   private async dispatch(q: Queue, s: QueueStep, records: Record<string, StepRecord>, inFile: ReadonlySet<string>): Promise<void> {
