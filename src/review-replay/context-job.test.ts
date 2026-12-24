@@ -36,7 +36,7 @@ describe('context job (PET-1237)', () => {
     expect(calls).toBe(0);
   });
 
-  it('saves a run that fails twice as failed, so no restart asks it a third time', async () => {
+  it('saves a run that fails twice as failed, but never one of parts14, whose lane comes and goes', async () => {
     let calls = 0;
     const deps: ContextJobDeps = {
       gateway: { url: 'http://g', token: 't' } as never,
@@ -53,9 +53,9 @@ describe('context job (PET-1237)', () => {
       },
     };
     await runContextJob(deps);
-    expect(await runContextJob(deps)).toEqual({ done: 5, wanted: 5 });
+    expect(await runContextJob(deps)).toEqual({ done: 4, wanted: 5 });
     await runContextJob(deps);
-    expect(calls).toBe(10);
+    expect(calls).toBe(11);
   });
 });
 

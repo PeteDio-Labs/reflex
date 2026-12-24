@@ -7,7 +7,8 @@
  * the gateway serves qwen3-gpu:14b, the model triage already loads there. Every arm sends one call at a time, at the
  * back of the queue, with a pause.
  * ⚠ ONE TIME, AND IT SURVIVES A RESTART. Each finished run is saved beside the desk state. A run that fails twice is
- * saved as `failed`, so no restart asks it again. A start with every run saved calls no model.
+ * saved as `failed`, so no restart asks it again. A start with every run saved calls no model. `parts14` is the
+ * exception: its lane comes and goes, so a failure there is never saved, and it stops until the next start.
  * ⚠ THE LOG HOLDS WORDS AND COUNTS ONLY. A reply stays in no log and no file.
  */
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -81,6 +82,8 @@ export async function runContextJob(d: ContextJobDeps): Promise<{ done: number; 
   };
   const have = new Set(state.rows.map((r) => `${r.id} ${r.arm} ${r.run}`));
   let failures = 0;
+  // The laptop lane leaves the pool while its card codes or draws, and the laptop sleeps. That is no verdict on a case.
+  let laptopAway = false;
   outer: for (const c of list) {
     const todo = ARMS.flatMap((arm) => Array.from({ length: runs }, (_, i) => ({ arm, run: i + 1 }))).filter((t) => !have.has(`${c.id} ${t.arm} ${t.run}`));
     if (!todo.length) continue;
@@ -97,6 +100,7 @@ export async function runContextJob(d: ContextJobDeps): Promise<{ done: number; 
       continue;
     }
     for (const t of todo) {
+      if (t.arm === 'parts14' && laptopAway) continue;
       const key = `${c.id} ${t.arm} ${t.run}`;
       const { prompts, omitted } = contextPrompts(t.arm, diff, (p) => files.get(p) ?? null, tools[c.id]);
       // Counted before the call, so a restart in the middle of one counts too.
@@ -113,8 +117,16 @@ export async function runContextJob(d: ContextJobDeps): Promise<{ done: number; 
         failures = 0;
       } catch (err) {
         d.log.warn(`context test: ${key} failed: ${(err as Error).message.slice(0, 160)}`);
-        failures++;
-        if (state.attempts[key]! >= MAX_ATTEMPTS) verdict = 'failed';
+        if (t.arm === 'parts14') {
+          // Not counted and never saved as failed: the next start asks again.
+          laptopAway = true;
+          state.attempts[key]!--;
+          save();
+          d.log.warn('context test: parts14 waits for the next start');
+        } else {
+          failures++;
+          if (state.attempts[key]! >= MAX_ATTEMPTS) verdict = 'failed';
+        }
         await Bun.sleep(d.pauseMs ?? 30_000);
       }
       if (verdict) {
