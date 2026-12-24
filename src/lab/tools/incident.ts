@@ -26,6 +26,8 @@ const EVENT_CHARS = 400;
 const ERROR_CHARS = 200;
 export const RATE_MAX = 20;
 const RATE_WINDOW_MS = 60 * 60 * 1000;
+// change.* is the record of a change: opened, merged or closed. A run, an apply or an alert still reaches the model.
+const CHANGE_RECORD = /"kind":\s*"change\./;
 const LEVELS = 'level=~"error|err|crit|alert|emerg"';
 
 const SYSTEM =
@@ -90,6 +92,10 @@ export function explainIncidentTool(loki: LokiConfig, gateway: GatewaySettings, 
       const read = `Loki, ${host}, ${span}: ${count('event(s)', events.lines.length, data.events.length, EVENT_LINES)} and ${count('error line(s)', errors.lines.length, data.errors.length, ERROR_LINES)}`;
       if (!events.lines.length && !errors.lines.length) {
         return { source: `${read}; no model was asked`, data: { explanation: null, ...data } };
+      }
+      // The model reads a change's title as a failure, so change records alone are answered here.
+      if (!errors.lines.length && events.lines.every((l) => CHANGE_RECORD.test(l.line))) {
+        return { source: `${read}; only change records and no error lines, so no model was asked`, data: { explanation: null, ...data } };
       }
       const show = (l: { at: string; line: string }) => `${l.at} ${l.line}`;
       const prompt = `Host: ${host}\nWindow: ${span}\n\nEVENTS\n${data.events.map(show).join('\n') || 'none'}\n\nERROR LINES\n${data.errors.map(show).join('\n') || 'none'}`;
