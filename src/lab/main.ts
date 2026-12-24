@@ -57,6 +57,11 @@ import { mediaCheck } from './prove/media.js';
 import { backupsCheck } from './prove/backups.js';
 import { vaultCheck } from './prove/vault.js';
 import { siteCheck } from './prove/site.js';
+import { memoryCheck } from './prove/memory.js';
+import { modelsCheck } from './prove/models.js';
+import { trackerCheck } from './prove/tracker.js';
+import { telemetryCheck } from './prove/telemetry.js';
+import { signinCheck } from './prove/signin.js';
 import { proposeActionTool } from './tools/propose.js';
 import { gitAuthFromToken, repoReadToken } from './tools/githubToken.js';
 
@@ -451,6 +456,11 @@ if (cfg.mcp) {
       backups: backupsCheck(cfg.kuma),
       vault: vaultCheck(cfg.vault, secrets),
       site: siteCheck(),
+      memory: memoryCheck(hippocampus),
+      models: modelsCheck(cfg.llmGateway, cfg.ollama.numCtx),
+      tracker: trackerCheck(cfg.plane ?? null),
+      telemetry: telemetryCheck(cfg.prometheus ?? null, cfg.loki),
+      signin: signinCheck(),
     },
     record: hippocampus
       ? async (text) => {
