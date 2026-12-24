@@ -39,6 +39,14 @@ describe('list_needs', () => {
     expect(d.stale).toBe(false);
   });
 
+  it('lists a run once when a written tap step covers its ticket', async () => {
+    needs.items.push(item('strike', 'tap', 'https://x.test/def'));
+    const d = await data(callTool(needsTool(reflex({ status: 200, body: { jobs: waiting } })), {}));
+    needs.items.pop();
+    expect(d.items.map((i: { step: string | null }) => i.step)).toEqual(['seed', 'strike']);
+    expect(d.items[1].ready_run).toBe(`${RUN}222`);
+  });
+
   it('keeps every tap and says so when the job list cannot be read', async () => {
     const d = await data(callTool(needsTool(reflex({ status: 503, body: { error: 'tracker_off' } }, NOW + 3_600_000)), {}));
     expect(d.items).toHaveLength(2);

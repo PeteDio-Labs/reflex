@@ -92,7 +92,12 @@ export function needsTool(cfg: LookupsConfig): LabTool {
           return !gone;
         });
         const listed = new Set(items.map((i) => i.link));
-        for (const i of items) if (i.kind === 'tap' && i.step !== null) i.ready_run = taps.runs.find((r) => r.pet && i.pets.includes(r.pet))?.url;
+        for (const i of items) {
+          if (i.kind !== 'tap' || i.step === null) continue;
+          i.ready_run = taps.runs.find((r) => r.pet && i.pets.includes(r.pet))?.url;
+          // The written step already points at this run, so it is not listed a second time.
+          if (i.ready_run) listed.add(i.ready_run);
+        }
         const added = taps.runs
           .filter((r) => !listed.has(r.url))
           .map((r) => ({ order: 0, step: null, what: `Approve the waiting run: ${r.title}`.slice(0, 200), kind: 'tap', pets: r.pet ? [r.pet] : [], changes: r.change?.startsWith('CHG-') ? [r.change] : [], link: r.url, check: 'waiting at its tap, read live', ready_run: undefined }));
