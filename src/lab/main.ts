@@ -47,6 +47,7 @@ import { catchUpTool, journalAppendTool, journalReadTool, noteReadTool, noteWrit
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
 import { glanceTool } from './tools/glance.js';
 import { listJobsTool } from './tools/jobs.js';
+import { changeProgressTool, needsTool } from './tools/lookups.js';
 import { reviewsTool } from './tools/reviews.js';
 import { PlaneClient } from './tools/plane.js';
 import { askDoctorTool } from './tools/doctor.js';
@@ -431,6 +432,13 @@ if (cfg.mcp) {
     jobs: cfg.plane ? { plane: new PlaneClient({ ...cfg.plane, identifiers: [cfg.glanceJobsProject] }), identifier: cfg.glanceJobsProject } : null,
   });
   mcpTools.set(glance.name, glance);
+  // What waits on Pedro and how far each change is (CHG-0037), with the same bearer get_glance holds.
+  if (cfg.askToken) {
+    for (const t of [needsTool, changeProgressTool]) {
+      const tool = t({ trackerUrl: cfg.trackerUrl, token: cfg.askToken });
+      mcpTools.set(tool.name, tool);
+    }
+  }
   // Every lab run and its state, from Reflex's job tracker, with the same bearer get_glance holds.
   if (cfg.askToken) {
     const jobs = listJobsTool({ url: new URL('/v1/jobs', cfg.trackerUrl).toString(), token: cfg.askToken });

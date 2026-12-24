@@ -496,6 +496,14 @@ The job count reads `LAB_GLANCE_JOBS_PROJECT` (default `JOBS`) with `LAB_PLANE_T
 ten minutes, and returns a count only. `get_plane_item` still reads `LAB_PLANE_PROJECTS` alone. The
 Plane user behind the token must be a member of that project, or the section reports unread.
 
+## Status lookups (`list_needs`, `change_progress`)
+
+Both are pull only and MCP only (`CHG-0037`). `list_needs` returns what waits on Pedro in order, and
+`change_progress` returns each open change, or one change with its tickets. `petedio-pm`'s tracker job
+writes `tracker/needs.json` and `tracker/changes.json` each ten minutes. Reflex serves them on
+`GET /v1/needs` and `GET /v1/changes`, with `LAB_ASK_TOKEN` as the bearer. The tools lay the waiting runs
+from `GET /v1/jobs` over the file. When that read fails, they keep every tap and say it was not read live.
+
 ## Prove-it checks (`run_check`)
 
 `run_check` on the lab MCP proves that a service does its job, by doing what a person would do with it
