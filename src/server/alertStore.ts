@@ -117,6 +117,9 @@ function load(): void {
   try {
     const parsed = JSON.parse(readFileSync(path, 'utf8')) as { batches?: AlertBatch[]; holds?: Hold[] };
     for (const batch of parsed.batches ?? []) {
+      // No message id means the process stopped before Discord took the DM. A kept entry would count as
+      // open, and the reconcile sweep skips an open monitor, so nothing would ever announce it.
+      if (!batch.messageId) continue;
       batches.set(batch.id, batch);
       for (const [monitor, state] of Object.entries(batch.monitors)) {
         if (!state.recoveredAt) batchOf.set(monitor, batch.id);

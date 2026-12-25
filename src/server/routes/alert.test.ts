@@ -405,6 +405,20 @@ describe('a maintenance window', () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  it('waits for the reconcile sweep on restart before it announces an overdue hold', async () => {
+    const { addHold } = await import('../alertStore.js');
+    addHold({ monitor: 'vault', since: Date.now() - 1000, deadlineAt: Date.now() - 10, window: 'w', detail: 'd' });
+    const kuma = config.alerts.reconcileKumaUrl;
+    config.alerts.reconcileKumaUrl = 'http://kuma';
+    try {
+      const { send } = setup();
+      await new Promise((r) => setTimeout(r, 80));
+      expect(send).toHaveBeenCalledTimes(0);
+    } finally {
+      config.alerts.reconcileKumaUrl = kuma;
+    }
+  });
+
   it('sends at once on restart when a persisted hold already passed its deadline', async () => {
     const { addHold } = await import('../alertStore.js');
     addHold({ monitor: 'plane', since: Date.now() - 600_000, deadlineAt: Date.now() - 1000, window: 'w', detail: 'timeout' });

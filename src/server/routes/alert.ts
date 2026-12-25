@@ -189,6 +189,9 @@ function seconds(ms: number): string {
   return `${Math.round(ms / 1000)}s`;
 }
 
+/** The first reconcile sweep runs 15 s after start and retries every 15 s until Discord is ready. */
+export const RESTORE_GRACE_MS = 45_000;
+
 export function createAlertHandler(
   client: Client,
   decider: MaintenanceDecider = scheduleDecider(config.alerts.maintenanceWindows),
@@ -451,8 +454,10 @@ export function createAlertHandler(
     timers.set(monitor, timer);
   }
 
-  // Restart while holding: a deadline already past sends at once (arm clamps to 0).
-  for (const hold of activeHolds()) arm(hold.monitor, hold.deadlineAt);
+  // Restart while holding: a deadline already past sends at once (arm clamps to 0). With the reconcile
+  // sweep on, it waits for the first sweep, which releases a hold whose UP was lost while Reflex was down.
+  const earliest = config.alerts.reconcileKumaUrl ? Date.now() + RESTORE_GRACE_MS : 0;
+  for (const hold of activeHolds()) arm(hold.monitor, Math.max(hold.deadlineAt, earliest));
 
   return async function alertHandler(req: Request, res: Response): Promise<void> {
     // ⚠ Bearer, not HMAC — see the module docstring. Compared with a length check
