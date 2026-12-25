@@ -265,6 +265,11 @@ jobs:
           secrets: |
             kv/data/services/ollama-proxy token | OLLAMA_PROXY_TOKEN
 
+      - name: Say whether the Ollama door token arrived
+        run: |
+          if [ -n "${OLLAMA_PROXY_TOKEN:-}" ]; then echo "Ollama door token: read from kv/services/ollama-proxy"
+          else echo "Ollama door token: not read (the path is absent or this role cannot read it), so no LLM_LANE_AUTH is passed"; fi
+
       # The Synapse bot's token (CHG-0014, PET-1004), optional in the same way and placed after the strict
       # step for the same reason. ⚠ IT MUST ARRIVE HERE TOO. The play rewrites /etc/pete-bot.env from its
       # extra vars on every deploy, so a push to main that omitted it would blank SYNAPSE_BOT_TOKEN and send
