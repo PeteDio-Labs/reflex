@@ -158,13 +158,13 @@ export function busInboxTool(cfg: HippocampusConfig): LabTool {
     async run({ who, item, hours, include_answered }: z.infer<typeof input>) {
       const now = new Date(cfg.now?.() ?? Date.now());
       const since = new Date(now.getTime() - (hours ?? 24) * 3_600_000).toISOString();
-      const r = await readEntries(cfg, BUS_READ_LIMIT, since);
+      const r = await readEntries(cfg, BUS_READ_LIMIT, { since, tag: 'bus' });
       const inbox = buildInbox(r.entries, now, { who, item, includeAnswered: include_answered ?? false });
       const waiting = inbox.asks.filter((a) => a.state !== 'answered');
       // The newest waiting ask decides: a fresh ask is worth a look in five minutes, an old one in half an hour.
       const suggestedCheckMinutes = waiting.length === 0 ? null : waiting.some((a) => a.waitedMinutes < OVERDUE_MINUTES) ? 5 : 30;
       return {
-        source: `${inbox.examined} journal entries read since ${since}${inbox.truncated ? ` (truncated: only the newest ${BUS_READ_LIMIT}, oldest read ${inbox.coversFrom})` : ''}; ${inbox.busEntries} bus entries, ${inbox.malformed} with no usable header; ${inbox.counts.open} open, ${inbox.counts.seen} seen, ${inbox.counts.answered} answered, ${inbox.counts.overdue} overdue`,
+        source: `${inbox.examined} bus-tagged journal entries read since ${since}${inbox.truncated ? ` (truncated: only the newest ${BUS_READ_LIMIT}, oldest read ${inbox.coversFrom})` : ''}; ${inbox.malformed} with no usable header; ${inbox.counts.open} open, ${inbox.counts.seen} seen, ${inbox.counts.answered} answered, ${inbox.counts.overdue} overdue`,
         data: { ...inbox, suggestedCheckMinutes },
       };
     },
