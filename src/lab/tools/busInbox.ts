@@ -160,6 +160,8 @@ export function busInboxTool(cfg: HippocampusConfig): LabTool {
       const since = new Date(now.getTime() - (hours ?? 24) * 3_600_000).toISOString();
       const r = await readEntries(cfg, BUS_READ_LIMIT, { since, tag: 'bus' });
       const inbox = buildInbox(r.entries, now, { who, item, includeAnswered: include_answered ?? false });
+      // The service says whether older entries remain, which a count at exactly the limit cannot.
+      inbox.truncated = r.more;
       const waiting = inbox.asks.filter((a) => a.state !== 'answered');
       // The newest waiting ask decides: a fresh ask is worth a look in five minutes, an old one in half an hour.
       const suggestedCheckMinutes = waiting.length === 0 ? null : waiting.some((a) => a.waitedMinutes < OVERDUE_MINUTES) ? 5 : 30;

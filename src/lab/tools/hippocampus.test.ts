@@ -40,10 +40,16 @@ describe('journal_read filter and paging (PET-1236)', () => {
     const t = journalReadTool(cfg(async () => json({ entries: Array.from({ length: 40 }, (_, i) => entry(i)), more: false })));
     const out = await t.run({ limit: 40 });
     const d = out.data as Out;
-    expect(JSON.stringify(d).length).toBeLessThan(13_000);
+    expect(Buffer.byteLength(JSON.stringify({ source: out.source, data: d }, null, 1))).toBeLessThan(16 * 1024);
     expect(d.entries[0]!.id).toBe('e39');
     expect(d.nextBefore).toBe(d.entries.at(-1)!.id);
     expect(out.source).toContain(`${40 - d.entries.length} more left out for size`);
+  });
+  it('counts bytes, so wide characters cannot overrun the cap, and keeps muse behind `space`', async () => {
+    const t = journalReadTool(cfg(async () => json({ entries: Array.from({ length: 40 }, (_, i) => ({ id: `e${i}`, at: '1', text: '€'.repeat(1500) })) })));
+    const out = await t.run({ limit: 40 });
+    expect(Buffer.byteLength(JSON.stringify(out, null, 1))).toBeLessThan(16 * 1024);
+    await expect(t.run({ tag: 'muse-chat' })).rejects.toThrow('with `space`');
   });
   it('gives a cursor when the service holds older entries', async () => {
     const t = journalReadTool(cfg(async () => json({ entries: [{ id: 'a', at: '1', text: 'x' }], more: true })));

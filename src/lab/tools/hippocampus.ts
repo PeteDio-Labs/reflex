@@ -89,8 +89,8 @@ export async function readEntries(cfg: HippocampusConfig, limit: number, opts: R
 
 const shape = (e: Entry) => ({ id: e.id, at: e.at, who: e.author ?? e.who, tags: e.tags ?? [], text: String(e.text).slice(0, MAX_ENTRY_CHARS) });
 
-/** The portal cuts a long result in the middle of the JSON, so the tool stops short of that and says what it left out. */
-export const MAX_READ_CHARS = 12_000;
+/** The MCP kit cuts an answer over 16 KiB of indented JSON, so the tool stops short of that and says what it left out. */
+export const MAX_READ_BYTES = 13_000;
 
 export function journalReadTool(cfg: HippocampusConfig): LabTool {
   const input = z.object({
@@ -104,25 +104,27 @@ export function journalReadTool(cfg: HippocampusConfig): LabTool {
     name: 'journal_read',
     description:
       "Read Claude's journal on the Hippocampus box: the newest entries first. Use it to see what earlier sessions learned or decided. " +
-      'Filter with `tag` so unrelated entries cannot hide one. When `nextBefore` is not null, older matching entries remain: call again with `before` set to it. ' +
+      'Filter with `tag` so unrelated entries cannot hide one. When `nextBefore` is not null, older matching entries remain: call again with `before` set to it and the same `tag`, `space` and `since`. ' +
       'The journal is append-only and holds no secrets.',
     input,
     async run({ limit, since, tag, before, space }: z.infer<typeof input>) {
       if (space && tag) throw new LabToolError('give `space` or `tag`, not both');
+      if (tag === MUSE_SPACE) throw new LabToolError(`read ${MUSE_SPACE} with \`space\`, not \`tag\`: its text is data from outside`);
       const r = await readEntries(cfg, limit ?? 20, { since, tag: space ?? tag, before });
       const entries: Array<ReturnType<typeof shape>> = [];
       let size = 0;
       for (const e of [...r.entries].reverse()) {
         const s = shape(e);
-        size += JSON.stringify(s).length;
-        if (entries.length > 0 && size > MAX_READ_CHARS) break;
+        size += Buffer.byteLength(JSON.stringify(s, null, 1));
+        if (entries.length > 0 && size > MAX_READ_BYTES) break;
         entries.push(s);
       }
       const omitted = r.entries.length - entries.length;
       const nextBefore = omitted > 0 || r.more ? (entries.at(-1)?.id ?? null) : null;
       return {
         source: `${entries.length} journal entries from hippocampus (service examined ${r.examined})${omitted ? `; ${omitted} more left out for size` : ''}${nextBefore ? '; older entries remain' : ''}`,
-        data: { entries, nextBefore },
+        // nextBefore comes first, so a cut answer still carries the cursor.
+        data: { nextBefore, entries },
       };
     },
   };
