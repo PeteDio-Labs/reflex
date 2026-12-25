@@ -145,9 +145,9 @@ export interface LabConfig {
   ollama: { url: string; numCtx: number };
   /** petedio-llm, when both its URL and token are set. Null keeps Ollama direct. */
   llmGateway: { url: string; token: string } | null;
-  /** null until LAB_LLM_DOOR_TOKEN is set; the URL is the gateway's. */
   /** run_check planner's bearer for the gateway's POST /v1/proposals (PET-1321). */
   proveProposalToken: string | null;
+  /** null until LAB_LLM_DOOR_TOKEN is set; the URL is the gateway's. */
   llmDoor: { url: string; token: string } | null;
   /** The nightly Hippocampus tidy; null leaves it off. */
   hippocampusTidy: { baseUrl: string; tidyToken: string; at: string } | null;
