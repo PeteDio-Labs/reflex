@@ -80,7 +80,7 @@ export interface ReadReviews {
 }
 
 export async function readReviews(cfg: HippocampusConfig, since?: string): Promise<ReadReviews> {
-  const { entries } = await readEntries(cfg, READ_LIMIT, since);
+  const { entries } = await readEntries(cfg, READ_LIMIT, { since });
   const tagged = entries.filter((e) => e.tags?.includes(REVIEW_TAG));
   const reviews = tagged.map(parseReview).filter((r): r is Review => r !== null);
   return { reviews, read: entries.length, tagged: tagged.length, unparsed: tagged.length - reviews.length, truncated: entries.length >= READ_LIMIT };
