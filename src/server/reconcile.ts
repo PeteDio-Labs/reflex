@@ -34,10 +34,16 @@ export interface ReconcileDeps {
   post: (body: unknown) => Promise<void>;
 }
 
-/** A held DOWN that still waits for its UP. A lost UP would send the DOWN at the deadline for a service that is up. */
-function stillHeld(name: string): boolean {
+/** The message of a replayed UP. It arrives when the sweep runs, so it says nothing about how long the outage took. */
+export const REPLAYED_UP = 'up (replayed)';
+
+/**
+ * A held DOWN that still waits for its UP. A lost UP would send the DOWN at the deadline for a service that is up.
+ * A hold that started after the Kuma read is newer than the snapshot, which cannot say it has recovered.
+ */
+function stillHeld(name: string, readAt: number): boolean {
   const hold = getHold(name);
-  return hold !== undefined && hold.upAt === undefined;
+  return hold !== undefined && hold.upAt === undefined && hold.since < readAt;
 }
 
 function stillOpen(name: string): boolean {
@@ -45,6 +51,7 @@ function stillOpen(name: string): boolean {
 }
 
 export async function reconcileOnce(cfg: KumaConfig, deps: ReconcileDeps): Promise<ReconcileSummary> {
+  const readAt = Date.now();
   const monitors = await (deps.read ?? readKuma)(cfg);
   const summary: ReconcileSummary = { read: monitors.length, down: 0, replayedDown: [], replayedUp: [], failed: 0 };
   const stillDown = new Set(
@@ -58,8 +65,8 @@ export async function reconcileOnce(cfg: KumaConfig, deps: ReconcileDeps): Promi
     if (isDown && !isInBatch(m.name) && !getHold(m.name)) {
       body = { heartbeat: { status: 0, msg: `${m.message || 'down'} (replayed: Kuma shows it down since ${m.since ?? 'unknown'})` }, monitor: { name: m.name } };
       summary.replayedDown.push(m.name);
-    } else if (m.status === 'up' && ((stillDown.has(m.name) && stillOpen(m.name)) || stillHeld(m.name))) {
-      body = { heartbeat: { status: 1, msg: 'up (replayed)' }, monitor: { name: m.name } };
+    } else if (m.status === 'up' && ((stillDown.has(m.name) && stillOpen(m.name)) || stillHeld(m.name, readAt))) {
+      body = { heartbeat: { status: 1, msg: REPLAYED_UP }, monitor: { name: m.name } };
       summary.replayedUp.push(m.name);
     }
     if (!body) continue;

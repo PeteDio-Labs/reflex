@@ -55,6 +55,20 @@ describe('reconcileOnce races (PET-1068)', () => {
     expect(posts).toHaveLength(0);
   });
 
+  it('does not release a hold that started after the Kuma read', async () => {
+    const posts: unknown[] = [];
+    await reconcileOnce(cfg, {
+      read: async () => {
+        const m = [mon('vault', 'up')];
+        await Bun.sleep(5);
+        addHold({ monitor: 'vault', since: Date.now(), deadlineAt: Date.now() + 1000, window: 'w', detail: 'd' });
+        return m;
+      },
+      post: async (b) => void posts.push(b),
+    });
+    expect(posts).toHaveLength(0);
+  });
+
   it('skips a DOWN whose incident opened during the sweep', async () => {
     const posts: unknown[] = [];
     const s = await reconcileOnce(cfg, {

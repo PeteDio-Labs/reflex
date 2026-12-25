@@ -234,6 +234,19 @@ describe('a DOWN whose send Discord refuses', () => {
     expect(isInBatch('vault')).toBe(true);
   });
 
+  it('keeps a monitor that a concurrent send showed, when its own send fails late', async () => {
+    const d = fakeDiscord();
+    const app = createApp(d.client);
+    let fail!: (e: Error) => void;
+    d.send.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+    const first = post(app, downPayload('vault')).then((r) => r);
+    while (d.send.mock.calls.length < 1) await Bun.sleep(1);
+    await post(app, downPayload('vault')).expect(200);
+    fail(new Error('503'));
+    expect((await first).status).toBe(502);
+    expect(isInBatch('vault')).toBe(true);
+  });
+
   it('keeps an announced monitor when a later beat cannot be shown', async () => {
     const d = fakeDiscord();
     const app = createApp(d.client);
@@ -371,6 +384,15 @@ describe('a maintenance window', () => {
     await new Promise((r) => setTimeout(r, 120));
     const up = await post(at('2026-09-23 06:50:00', 1, 'vault')).expect(200);
     expect(up.body).toMatchObject({ action: 'edited' });
+    const { stats } = await import('../baseline.js');
+    expect(stats('vault')).toBeNull();
+  });
+
+  it('does not train the deadline from a replayed UP', async () => {
+    const { post } = setup();
+    await post(at('2026-09-23 06:47:00', 0, 'vault')).expect(200);
+    const up = await post({ heartbeat: { status: 1, msg: 'up (replayed)' }, monitor: { name: 'vault' } }).expect(200);
+    expect(up.body).toMatchObject({ action: 'released' });
     const { stats } = await import('../baseline.js');
     expect(stats('vault')).toBeNull();
   });
