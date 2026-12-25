@@ -41,6 +41,16 @@ describe('trace publisher', () => {
     expect(headers['x-trace-sig']).toBe(createHmac('sha256', 's'.repeat(32)).update(`${headers['x-trace-ts']}.${body}`).digest('hex'));
   });
 
+  test('what is playing is never recorded, and a person’s name is never sent', async () => {
+    const { pub, sent } = setup();
+    const ok = async () => ({ source: 's', data: 1 });
+    const tools = pub.wrap(new Map([['get_now_playing', tool('get_now_playing', ok)], ['notify_pedro', tool('notify_pedro', ok)]]));
+    await tools.get('get_now_playing')!.run({});
+    await tools.get('notify_pedro')!.run({});
+    await pub.flush();
+    expect(JSON.parse(sent[0]!.body).traces.map((t: { steps: unknown[] }) => t.steps[0])).toEqual([{ tool: 'other', ok: true, ms: 0 }]);
+  });
+
   test('a name the model made up is sent as other', async () => {
     const { pub, sent } = setup();
     pub.ask({ turns: 2, incomplete: false, usage: { input: 10, output: 5 }, toolCalls: [{ name: 'list_guests', ok: true }, { name: 'ssh_secret_host', ok: false }] }, ['list_guests']);

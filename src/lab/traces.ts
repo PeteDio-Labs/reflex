@@ -18,6 +18,10 @@ export const MAX_BUFFER = 1000;
 const MAX_STEPS = 32;
 // The same rule the Lambda enforces.
 const PUBLIC_NAME = /^[a-z]+(_[a-z]+){0,5}$/;
+// Never recorded: it shows when someone looked at what is being watched.
+const UNRECORDED = new Set(['get_now_playing']);
+// Recorded as `other`: the name holds a person's name.
+const UNNAMED = new Set(['notify_pedro']);
 
 export interface Step {
   tool: string;
@@ -58,7 +62,7 @@ export function createTracePublisher(deps: TraceDeps) {
   let dropped = 0;
   let sending = false;
 
-  const publicName = (name: string): string => (known.has(name) && name.length <= 40 && PUBLIC_NAME.test(name) ? name : 'other');
+  const publicName = (name: string): string => (known.has(name) && !UNNAMED.has(name) && name.length <= 40 && PUBLIC_NAME.test(name) ? name : 'other');
 
   function push(trace: Omit<Trace, 'id' | 'at'>): void {
     // Cut to the hour, so a trace does not show the minute Pedro worked.
@@ -75,6 +79,7 @@ export function createTracePublisher(deps: TraceDeps) {
     wrap(tools: Map<string, LabTool>): Map<string, LabTool> {
       return new Map(
         [...tools].map(([key, tool]) => {
+          if (UNRECORDED.has(key)) return [key, tool];
           known.add(key);
           const run = async (input: unknown) => {
             const started = now();
@@ -97,7 +102,7 @@ export function createTracePublisher(deps: TraceDeps) {
       for (const name of tools) known.add(name);
       push({
         surface: 'ask',
-        steps: result.toolCalls.slice(0, MAX_STEPS).map((c) => ({ tool: publicName(c.name), ok: c.ok })),
+        steps: result.toolCalls.filter((c) => !UNRECORDED.has(c.name)).slice(0, MAX_STEPS).map((c) => ({ tool: publicName(c.name), ok: c.ok })),
         turns: whole(result.turns, 64),
         tokensIn: whole(result.usage.input, 10_000_000),
         tokensOut: whole(result.usage.output, 10_000_000),
