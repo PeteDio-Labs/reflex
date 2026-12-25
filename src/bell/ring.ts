@@ -15,6 +15,7 @@
 import { type PullComment } from '../desk/claude-review.js';
 
 /** A bus id is a short word, the same rule the bus inbox applies to a header field. */
+export const REPO_NAME = /^[A-Za-z0-9._-]{1,100}$/;
 export const BUS_ID = /^[A-Za-z0-9._-]{1,64}$/;
 export const CHAT_NUMBER = /^\d{4}$/;
 /** Repos whose PRs a chat may register. Threads write the registry, so a bare name from it is never enough. */
@@ -72,15 +73,33 @@ export function parseBellTarget(raw: string, repos: string[]): { repo: string; p
   return { repo: bell.repo, pr: bell.pr };
 }
 
+const inFlight = new Set<string>();
+
+/** One ring at a time per chat and id in this process. Two processes can still both post: GitHub has no compare-and-post. */
 export async function ring(chat: string, id: string, deps: RingDeps): Promise<RingOutcome> {
+  const key = `${chat}:${id}`;
+  if (inFlight.has(key)) return { outcome: 'refused', reason: 'a ring for this id is already running' };
+  inFlight.add(key);
+  try {
+    return await ringOnce(chat, id, deps);
+  } finally {
+    inFlight.delete(key);
+  }
+}
+
+async function ringOnce(chat: string, id: string, deps: RingDeps): Promise<RingOutcome> {
   if (!CHAT_NUMBER.test(chat)) return { outcome: 'refused', reason: 'a chat number is four digits' };
   if (!BUS_ID.test(id)) return { outcome: 'refused', reason: 'a bus id is a short word' };
-  const raw = await deps.github.readFile(deps.registryRepo ?? 'callosum', `chats/${chat}.json`);
+  const registry = deps.registryRepo ?? 'callosum';
+  if (!REPO_NAME.test(registry)) return { outcome: 'refused', reason: 'the registry repo name is not valid' };
+  const raw = await deps.github.readFile(registry, `chats/${chat}.json`);
   if (raw === null) return { outcome: 'no-pr', reason: `chat ${chat} is not in the registry` };
   const target = parseBellTarget(raw, deps.repos ?? BELL_REPOS);
   if ('reason' in target) return { outcome: 'no-pr', reason: target.reason };
   const seen = await deps.github.listComments(target.repo, target.pr);
-  if (seen.some((c) => c.body.includes(marker(id)))) return { outcome: 'repeat', ...target };
-  await deps.github.comment(target.repo, target.pr, bellText(chat, id));
+  // Only a bot's own exact text counts: on a public repo anyone can type the marker to silence a ring.
+  const text = bellText(chat, id);
+  if (seen.some((c) => c.author.endsWith('[bot]') && c.body === text)) return { outcome: 'repeat', ...target };
+  await deps.github.comment(target.repo, target.pr, text);
   return { outcome: 'rung', ...target };
 }

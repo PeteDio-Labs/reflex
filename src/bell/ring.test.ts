@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { bellText, marker, ring, type BellGithub } from './ring.js';
+import { bellText, ring, type BellGithub } from './ring.js';
 
 function fake(files: Record<string, string>, comments: string[] = []) {
   const posted: Array<{ repo: string; n: number; body: string }> = [];
   const gh: BellGithub = {
     readFile: async (_r, p) => files[p] ?? null,
-    listComments: async () => comments.map((body) => ({ author: 'x', body, htmlUrl: '', updatedAt: '' })),
+    listComments: async () => comments.map((body) => ({ author: 'github-actions[bot]', body, htmlUrl: '', updatedAt: '' })),
     comment: async (repo, n, body) => {
       posted.push({ repo, n, body });
     },
@@ -24,10 +24,20 @@ describe('ring', () => {
     expect(posted[0]!.body).toContain('b-1');
   });
   test('rings once per bus id', async () => {
-    const { gh, posted } = fake({ 'chats/0022.json': entry({ bell: { repo: 'reflex', pr: 363 } }) }, [`hello\n${marker('b-1')}`]);
+    const { gh, posted } = fake({ 'chats/0022.json': entry({ bell: { repo: 'reflex', pr: 363 } }) }, [bellText('0022', 'b-1')]);
     expect((await ring('0022', 'b-1', { github: gh })).outcome).toBe('repeat');
     expect(posted).toHaveLength(0);
     expect((await ring('0022', 'b-2', { github: gh })).outcome).toBe('rung');
+  });
+  test('a marker typed by a person does not silence the ring', async () => {
+    const { gh, posted } = fake({ 'chats/0022.json': entry({ bell: { repo: 'reflex', pr: 363 } }) });
+    const forged: BellGithub = { ...gh, listComments: async () => [{ author: 'mallory', body: bellText('0022', 'b-1'), htmlUrl: '', updatedAt: '' }] };
+    expect((await ring('0022', 'b-1', { github: forged })).outcome).toBe('rung');
+    expect(posted).toHaveLength(1);
+  });
+  test('a bad registry repo name is refused', async () => {
+    const { gh } = fake({});
+    expect((await ring('0022', 'b-1', { github: gh, registryRepo: '../x' })).outcome).toBe('refused');
   });
   test('a chat with no registered PR rings nothing', async () => {
     const { gh, posted } = fake({ 'chats/0022.json': entry({}) });

@@ -6,7 +6,7 @@ function setup(texts: Array<[string, string]>, outcome = 'rung') {
   const calls: Array<{ url: string; body: string; auth: string | null }> = [];
   const f = (async (url: string, init?: RequestInit) => {
     if (String(url).includes('/v1/journal')) {
-      const entries = texts.map(([id, text], i) => ({ id: `e${i}`, at: '2026-12-25T04:00:00Z', text, tags: ['bus'] }));
+      const entries = texts.map(([, text], i) => ({ id: `e${i}`, at: '2026-12-25T04:00:00Z', text, tags: ['bus'] }));
       return new Response(JSON.stringify({ entries, examined: entries.length, tag: 'bus', more: false }));
     }
     calls.push({ url: String(url), body: String(init?.body), auth: new Headers(init?.headers).get('authorization') });
@@ -49,6 +49,29 @@ describe('bell watch', () => {
         ? new Response(JSON.stringify({ entries: [{ id: 'e', at: '2026-12-25T04:00:00Z', text: hdr('b-1', 'chat-0022'), tags: ['bus'] }], tag: 'bus' }))
         : new Response('no', { status: 502 })) as unknown as typeof fetch;
     await expect(runBellWatch({ hippocampus: { baseUrl: 'http://h', token: 't', fetch: f }, notifyUrl: 'http://r/v1/notify', notifyToken: 't', fetch: f }, new Set())).rejects.toThrow('HTTP 502');
+  });
+  test('one failed ring does not stop the rest, and the run still throws', async () => {
+    const calls: string[] = [];
+    const f = (async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/v1/journal')) {
+        const entries = [['b-1', 'chat-0022'], ['b-2', 'chat-0007']].map(([id, to], i) => ({ id: `e${i}`, at: '2026-12-25T04:00:00Z', text: hdr(id!, to!), tags: ['bus'] }));
+        return new Response(JSON.stringify({ entries, tag: 'bus', more: false }));
+      }
+      calls.push(String(init?.body));
+      return calls.length === 1 ? new Response('no', { status: 502 }) : new Response(JSON.stringify({ outcome: 'rung' }));
+    }) as unknown as typeof fetch;
+    await expect(runBellWatch({ hippocampus: { baseUrl: 'http://h', token: 't', fetch: f }, notifyUrl: 'http://r/v1/notify', notifyToken: 't', fetch: f }, new Set())).rejects.toThrow('1 of 2 rings failed');
+    expect(calls).toHaveLength(2);
+  });
+  test('more than a page is read, and a window it cannot finish throws', async () => {
+    let n = 0;
+    const f = (async (url: string) => {
+      n++;
+      const entries = [{ id: `e${n}`, at: '2026-12-25T04:00:00Z', text: 'x', tags: ['bus'] }];
+      return new Response(JSON.stringify({ entries, tag: 'bus', before: new URL(String(url)).searchParams.get('before'), more: true }));
+    }) as unknown as typeof fetch;
+    await expect(runBellWatch({ hippocampus: { baseUrl: 'http://h', token: 't', fetch: f }, notifyUrl: 'http://r/v1/notify', notifyToken: 't', fetch: f }, new Set())).rejects.toThrow('would miss some');
+    expect(n).toBe(6);
   });
   test('the URL must end in /v1/notify', () => {
     expect(() => bellUrlFrom('http://r/other')).toThrow();

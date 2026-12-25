@@ -30,8 +30,8 @@ export function createBellHandler(github: () => BellGithub | null) {
     }
     try {
       const out = await ring(parsed.data.chat, parsed.data.id, { github: gh, registryRepo: process.env.BELL_REGISTRY_REPO?.trim() || undefined });
-      // Ids and numbers only. Never a body.
-      logger.info(`[Bell] chat ${parsed.data.chat} ${parsed.data.id}: ${out.outcome}`);
+      // Ids, numbers and a fixed reason. Never a body.
+      logger.info(`[Bell] chat ${parsed.data.chat} ${parsed.data.id}: ${out.outcome}${'reason' in out ? ` (${out.reason})` : ''}`);
       res.json(out);
     } catch (err) {
       logger.error(`[Bell] chat ${parsed.data.chat} ${parsed.data.id} failed: ${err instanceof Error ? err.message : String(err)}`);
