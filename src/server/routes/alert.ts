@@ -343,6 +343,7 @@ export function createAlertHandler(
   async function sendDown(dm: DMChannel, monitor: string, detail: string, note?: string, since?: number) {
     // A slow Loki must not hold a DOWN: wait one second at most, and use what the cache holds.
     if (changes) await Promise.race([changes.refresh(), new Promise((r) => setTimeout(r, 1000))]);
+    const announced = isInBatch(monitor);
     const { batch, action } = recordDown(monitor, { since });
     if (note) setNote(batch.id, monitor, note);
     if (action === 'edit' && batch.messageId && (await editBatch(dm, batch, detail))) {
@@ -354,7 +355,15 @@ export function createAlertHandler(
     const text = changes?.get() ?? '';
     const embed = renderBatch(batch, detail, Date.now(), text);
     const log = snapshotBatch(batch, detail, embed);
-    const sent = await dm.send({ embeds: [embed] });
+    let sent: Awaited<ReturnType<DMChannel['send']>>;
+    try {
+      sent = await dm.send({ embeds: [embed] });
+    } catch (err) {
+      // A monitor that no message shows must not count as open: the reconcile sweep skips an open one, so
+      // nothing would ever announce it. One that an earlier message already shows keeps its entry.
+      if (!announced || !batch.messageId) discardDown(monitor);
+      throw err;
+    }
     log();
     attachMessage(batch.id, dm.id, sent.id);
     alertDms.inc({ action: 'sent', status: 'success' });
@@ -407,12 +416,7 @@ export function createAlertHandler(
         alertDecisions.inc({ decision: 'deadline', outcome: 'recovered_late' });
         return;
       }
-      try {
-        await sendDown(dm, monitor, hold.detail, note, hold.since);
-      } catch (err) {
-        discardDown(monitor);
-        throw err;
-      }
+      await sendDown(dm, monitor, hold.detail, note, hold.since);
       takeHold(monitor);
       logger.info(`[alert] decision=deadline monitor=${monitor} window="${hold.window}" deadlineMs=${hold.deadlineAt - hold.since} outcome=alerted`);
       alertDecisions.inc({ decision: 'deadline', outcome: 'alerted' });

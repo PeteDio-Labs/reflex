@@ -8,7 +8,8 @@
  * Every `intervalMs`, and once at start, this reads what Kuma shows now and compares it with the alert
  * store:
  *   - a monitor that is down in Kuma and has no open incident or hold gets a synthetic DOWN;
- *   - a monitor that is up in Kuma and sits in an open incident, still down, gets a synthetic UP.
+ *   - a monitor that is up in Kuma and sits in an open incident, still down, or in a hold with no UP, gets a
+ *     synthetic UP.
  * Both go through the ordinary `/v1/alert` route on this process, so holds, grouping and edit-in-place
  * apply unchanged. The sweep reports what it read, and a failed read throws instead of looking like
  * "nothing to replay".
@@ -33,6 +34,12 @@ export interface ReconcileDeps {
   post: (body: unknown) => Promise<void>;
 }
 
+/** A held DOWN that still waits for its UP. A lost UP would send the DOWN at the deadline for a service that is up. */
+function stillHeld(name: string): boolean {
+  const hold = getHold(name);
+  return hold !== undefined && hold.upAt === undefined;
+}
+
 function stillOpen(name: string): boolean {
   return activeBatches().some((b) => b.monitors[name] && b.monitors[name]!.recoveredAt === undefined);
 }
@@ -51,7 +58,7 @@ export async function reconcileOnce(cfg: KumaConfig, deps: ReconcileDeps): Promi
     if (isDown && !isInBatch(m.name) && !getHold(m.name)) {
       body = { heartbeat: { status: 0, msg: `${m.message || 'down'} (replayed: Kuma shows it down since ${m.since ?? 'unknown'})` }, monitor: { name: m.name } };
       summary.replayedDown.push(m.name);
-    } else if (m.status === 'up' && stillDown.has(m.name) && stillOpen(m.name)) {
+    } else if (m.status === 'up' && ((stillDown.has(m.name) && stillOpen(m.name)) || stillHeld(m.name))) {
       body = { heartbeat: { status: 1, msg: 'up (replayed)' }, monitor: { name: m.name } };
       summary.replayedUp.push(m.name);
     }

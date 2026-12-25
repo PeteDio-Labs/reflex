@@ -7,7 +7,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'bun:test';
 import request from 'supertest';
 import { createApp } from '../index.js';
-import { reset, heldCount, activeBatches } from '../alertStore.js';
+import { reset, heldCount, activeBatches, isInBatch } from '../alertStore.js';
 import { config } from '../../config.js';
 import { parseWindows } from '../decider.js';
 import { resetBaseline } from '../baseline.js';
@@ -207,6 +207,41 @@ describe('when Discord refuses', () => {
     const { client: good, send } = fakeDiscord();
     await request(createApp(good)).post('/v1/alert').set('authorization', `Bearer ${TOKEN}`).send(downPayload('vault')).expect(200);
     expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a DOWN whose send Discord refuses', () => {
+  const post = (app: ReturnType<typeof createApp>, body: object) => request(app).post('/v1/alert').set('authorization', `Bearer ${TOKEN}`).send(body);
+
+  it('keeps no open incident, so the sweep and the next DOWN can announce it', async () => {
+    const d = fakeDiscord();
+    const app = createApp(d.client);
+    d.send.mockRejectedValueOnce(new Error('503: Service Unavailable'));
+    await post(app, downPayload('vault')).expect(502);
+    expect(isInBatch('vault')).toBe(false);
+    await post(app, downPayload('vault')).expect(200);
+    expect(d.send).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops only the monitor that joined when neither the edit nor the send lands', async () => {
+    const d = fakeDiscord();
+    const app = createApp(d.client);
+    await post(app, downPayload('vault')).expect(200);
+    d.edit.mockRejectedValueOnce(new Error('503'));
+    d.send.mockRejectedValueOnce(new Error('503'));
+    await post(app, downPayload('plane')).expect(502);
+    expect(isInBatch('plane')).toBe(false);
+    expect(isInBatch('vault')).toBe(true);
+  });
+
+  it('keeps an announced monitor when a later beat cannot be shown', async () => {
+    const d = fakeDiscord();
+    const app = createApp(d.client);
+    await post(app, downPayload('vault')).expect(200);
+    d.edit.mockRejectedValueOnce(new Error('503'));
+    d.send.mockRejectedValueOnce(new Error('503'));
+    await post(app, downPayload('vault')).expect(502);
+    expect(isInBatch('vault')).toBe(true);
   });
 });
 
