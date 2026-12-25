@@ -2,8 +2,8 @@
  * The GPU planner: one fixed goal goes through Thalamus's POST /v1/proposals, the whole state machine, and comes
  * back with a ticket per ask. The route files nothing, so the check leaves nothing behind.
  *
- * ⚠ NOT WIRED. The deploy passes no proposal token, so this reads `not_run`. The first full run waits on Pedro's
- * decision (CHG-0031). Wiring it is LAB_PROVE_PROPOSAL_TOKEN and the gateway URL in main.ts's settings.
+ * It reads `not_run` until lab-agent has LAB_PROVE_PROPOSAL_TOKEN (petedio-iac seed-llm-proposal-token.sh, then
+ * a deploy). A run holds two GPUs for over a minute, and nothing runs it unless a session asks.
  */
 import { fetchWithTimeout } from '../tools/types.js';
 import { step, type Check, type Step } from './types.js';
@@ -26,7 +26,7 @@ interface Proposal {
 
 export function plannerCheck(cfg: PlannerCheckConfig | null): Check {
   return async () => {
-    if (!cfg) return { notRun: 'the planner check is not wired up: its first full run waits on a decision (CHG-0031)' };
+    if (!cfg) return { notRun: 'lab-agent has no proposal token: run petedio-iac scripts/seed-llm-proposal-token.sh, then deploy (PET-1321)' };
     const steps: Step[] = [];
     let body: Proposal = {};
     const ran = await step(steps, 'a full run answers', async () => {
