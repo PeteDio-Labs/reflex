@@ -30,6 +30,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
   // Vault has no labUrl on purpose: it serves a private CA, which a plain fetch rejects, so a probe here would read down while Vault is up.
   { name: 'vault', hostname: 'vault (CT 223)', dataClass: 'replicated', pinned: true },
   { name: 'plane', hostname: 'plane (CT 235)', dataClass: 'replicated', pinned: true, labUrl: 'http://192.168.50.235:8080/' },
-  { name: 'ollama', hostname: 'ollama (CT 246)', dataClass: 'stateless', pinned: true, labUrl: 'http://192.168.50.246:11434/api/tags' },
+  // The token door on 246 answers /api/version with no token, so this probe holds no credential (PET-1342).
+  { name: 'ollama', hostname: 'ollama (CT 246)', dataClass: 'stateless', pinned: true, labUrl: 'http://192.168.50.246:11444/api/version' },
   { name: 'prometheus', hostname: 'prometheus (CT 240)', dataClass: 'snapshot', pinned: true },
 ];
