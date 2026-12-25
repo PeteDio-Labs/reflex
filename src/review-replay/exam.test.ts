@@ -60,4 +60,29 @@ describe('reviewer exam (CHG-0040)', () => {
     expect(lines.join('\n')).toContain('qwen: blocked 1 of 1 buggy changes and named the bug in 1');
     expect(lines.join('\n')).toContain('(1 of 2 runs)');
   });
+
+  it('spends no attempt on a refused call, and stops asking that reviewer until the next start', async () => {
+    let haiku = 0;
+    let capped = true;
+    const deps: ExamJobDeps = {
+      gateway: { url: 'http://g', token: 't' } as never,
+      path: join(mkdtempSync(join(tmpdir(), 'exam-')), 's.json'),
+      pauseMs: 0,
+      cases: [bug, { ...bug, id: 'c' }],
+      log: { info: () => {}, warn: () => {} },
+      fetchImpl: (async () => new Response(diff)) as unknown as typeof fetch,
+      ask: async (_g, reviewer) => {
+        if (reviewer === 'haiku' && capped) {
+          haiku++;
+          throw new Error('llm gateway answered 429: budget_blocked');
+        }
+        return 'VERDICT: CLEAN';
+      },
+    };
+    expect(await runExamJob(deps)).toEqual({ done: 2, wanted: 4 });
+    expect(await runExamJob(deps)).toEqual({ done: 2, wanted: 4 });
+    expect(haiku).toBe(2);
+    capped = false;
+    expect(await runExamJob(deps)).toEqual({ done: 4, wanted: 4 });
+  });
 });

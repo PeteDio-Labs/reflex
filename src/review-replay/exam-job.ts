@@ -3,7 +3,8 @@
  * It reads public repositories over HTTPS with no credential and no App quota.
  *
  * ⚠ EACH RESULT IS SAVED, so a restart asks nothing twice. A run that fails twice is left out and counted as
- * missing in the log. The gateway refuses a hosted call past the monthly cap, and this job does not retry around it.
+ * missing in the log. A call the gateway refused or never received costs nothing: it uses no attempt, and that
+ * reviewer waits for the next start. So a spent hosted cap or a sleeping lane drops no case.
  * ⚠ THE LOG HOLDS WORDS AND COUNTS ONLY. A reply stays in no log and no file.
  */
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -14,6 +15,8 @@ import type { ReplayPrompt } from './split.js';
 
 const MAX_FAILURES = 5;
 const MAX_ATTEMPTS = 2;
+/** Refused (the cap, a full queue, no lane) or never sent. A timeout is not here: a hosted call may still bill. */
+const NOTHING_SPENT = /\b(429|502|503)\b|budget|ask failed/i;
 
 export interface ExamJobDeps {
   gateway: GatewaySettings;
@@ -70,8 +73,9 @@ export async function runExamJob(d: ExamJobDeps): Promise<{ done: number; wanted
   };
   const have = new Set(state.rows.map((r) => `${r.id} ${r.reviewer}`));
   let failures = 0;
+  const down = new Set<Reviewer>();
   for (const c of list) {
-    const todo = REVIEWERS.filter((r) => !have.has(`${c.id} ${r}`) && (state.attempts[`${c.id} ${r}`] ?? 0) < MAX_ATTEMPTS);
+    const todo = REVIEWERS.filter((r) => !down.has(r) && !have.has(`${c.id} ${r}`) && (state.attempts[`${c.id} ${r}`] ?? 0) < MAX_ATTEMPTS);
     if (!todo.length) continue;
     let diff: string;
     try {
@@ -100,8 +104,16 @@ export async function runExamJob(d: ExamJobDeps): Promise<{ done: number; wanted
         failures = 0;
         d.log.info(`review exam: ${key} expect ${c.expect} got ${result.verdict}${result.named ? ', named the bug' : ''} (${state.rows.length} of ${wanted})`);
       } catch (err) {
+        const why = (err as Error).message.slice(0, 160);
+        d.log.warn(`review exam: ${key} failed: ${why}`);
+        if (NOTHING_SPENT.test(why)) {
+          state.attempts[key]!--;
+          save();
+          down.add(reviewer);
+          d.log.warn(`review exam: ${reviewer} waits for the next start`);
+          continue;
+        }
         failures++;
-        d.log.warn(`review exam: ${key} failed: ${(err as Error).message.slice(0, 160)}`);
         await Bun.sleep(d.pauseMs ?? 30_000);
       }
     }
