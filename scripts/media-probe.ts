@@ -26,11 +26,13 @@ import { readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { ask, MEDIA_SYSTEM_PROMPT } from '../src/lab/agent.js';
 import { ollamaCaller } from '../src/lab/ollama.js';
+import { installLaneAuth } from '../src/utils/laneAuth.js';
 import { callTool, inputJsonSchema } from '../src/lab/tools/index.js';
 import { TRACERR_SPECS, tracerrTools } from '../src/lab/tools/tracerr.js';
 import { bazarrFindTool, bazarrStatusTool } from '../src/lab/tools/bazarr.js';
 import { proposeActionTool } from '../src/lab/tools/propose.js';
 
+installLaneAuth(); // the door's bearer (PET-1342)
 const BASE = (process.env.MTRACE_URL ?? 'http://192.168.50.237:8237').replace(/\/$/, '');
 const OLLAMA = process.env.OLLAMA_URL ?? 'http://192.168.50.246:11434';
 const MODEL = process.env.LAB_MODEL ?? 'qwen3:8b';

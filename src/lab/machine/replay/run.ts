@@ -5,6 +5,7 @@
  */
 import { gatewayFromEnv } from '../../../clients/llmGateway.js';
 import { ollamaCaller } from '../../ollama.js';
+import { installLaneAuth } from '../../../utils/laneAuth.js';
 import { CASES, THRESHOLDS } from './cases.js';
 import { evaluate, runReplay } from './score.js';
 import { READ_INTENTS } from '../intents.js';
@@ -15,6 +16,7 @@ import { evaluateBriefs, runBriefReplay } from './briefScore.js';
 import { SCENE_CASES, SCENE_THRESHOLDS } from './sceneCases.js';
 import { evaluateScenes, runSceneReplay } from './sceneScore.js';
 
+installLaneAuth(); // the door's bearer (PET-1342)
 const url = process.env.LAB_OLLAMA_URL ?? 'http://192.168.50.246:11434';
 const model = process.env.LAB_MODEL ?? 'qwen3:8b';
 const gateway = gatewayFromEnv(process.env.LLM_GATEWAY_URL, process.env.LLM_GATEWAY_TOKEN, process.env.LLM_GATEWAY_JOBS);

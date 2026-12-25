@@ -13,6 +13,7 @@
  * A week with no PR prints "no PRs read" and no summary; GitHub failing exits non-zero.
  */
 import { weekStart } from '../src/reports/merged.js';
+import { installLaneAuth } from '../src/utils/laneAuth.js';
 import { lintSummary, ollamaSummarizer, summaryPrompt, WEEKLY_MODEL, type WeekPr } from '../src/reports/weekly.js';
 
 function arg(name: string, fallback: string): string {
@@ -52,6 +53,7 @@ async function mergedIn(week: string): Promise<WeekPr[]> {
   return out;
 }
 
+installLaneAuth(); // the door's bearer (PET-1342)
 const summarize = ollamaSummarizer(ollama);
 const lines: string[] = [`# Weekly summary sample (${WEEKLY_MODEL} at ${ollama})`, '', `Runs per week: ${runs}. Generated ${new Date().toISOString()}.`, ''];
 let failures = 0;
