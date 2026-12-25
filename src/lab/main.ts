@@ -479,13 +479,13 @@ if (cfg.mcp) {
   // Pedro 2026-12-21: a session can ping him through the hub. Same bearer the drift check holds; it opens /v1/notify and /v1/post only.
   mcpTools.set('notify_pedro', notifyPedroTool(cfg.drift.notifyUrl, cfg.drift.notifyToken));
   if (renderQueue) mcpTools.set('render_scene', renderSceneTool(renderQueue));
-  // The prove-it checks. Reflex listens on this host, at the origin the tracker is read from. The planner gets no config until its first run is decided.
+  // The prove-it checks. Reflex listens on this host, at the origin the tracker is read from. The planner stays not_run until the deploy passes its token.
   const hippocampus = cfg.hippocampus;
   const proveRunner = new ProveRunner({
     checks: {
       recall: recallCheck(cfg.search),
       reflex: reflexCheck({ baseUrl: new URL(cfg.trackerUrl).origin, askToken: cfg.askToken, loki: cfg.loki }),
-      planner: plannerCheck(null),
+      planner: plannerCheck(cfg.llmGateway && cfg.proveProposalToken ? { gatewayUrl: cfg.llmGateway.url, token: cfg.proveProposalToken } : null),
       media: mediaCheck(cfg.tracerr ?? null),
       backups: backupsCheck(cfg.kuma),
       vault: vaultCheck(cfg.vault, secrets),
