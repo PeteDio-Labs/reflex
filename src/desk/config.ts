@@ -54,6 +54,8 @@ export interface DeskSettings {
   qwenShadow?: boolean;
   /** CHG-0027: repos whose branch has a merge queue. The desk adds a PR to the queue there instead of merging. */
   queueRepos?: Set<string>;
+  /** Logins whose `Merge desk: queue at <sha>` comment is read (PET-1289). Empty or absent reads none. */
+  queueRequesters?: ReadonlySet<string>;
   /** CHG-0027: the hosted model that reviews tier 1 heads through llm-gateway. Absent or null is off. */
   hostedReview?: { provider: 'haiku' | 'sonnet' | 'opus'; dailyMax: number; afterMs: number } | null;
   codex: {
@@ -106,6 +108,7 @@ export interface DeskEnv {
   DESK_QWEN_MODEL?: string;
   DESK_QWEN_SHADOW?: string;
   DESK_QUEUE_REPOS?: string;
+  DESK_QUEUE_REQUESTERS?: string;
   DESK_HOSTED_REVIEW?: string;
   DESK_HOSTED_DAILY_MAX?: string;
   DESK_HOSTED_AFTER_MS?: string;
@@ -165,6 +168,9 @@ export function loadDeskSettings(
   const claudeReviewers = list(env.DESK_CLAUDE_REVIEWERS);
   const badReviewer = claudeReviewers.find((a) => !LOGIN.test(a));
   if (badReviewer) return bad(`DESK_CLAUDE_REVIEWERS holds "${badReviewer}", which is not a GitHub login`);
+  const queueRequesters = list(env.DESK_QUEUE_REQUESTERS);
+  const badRequester = queueRequesters.find((a) => !LOGIN.test(a));
+  if (badRequester) return bad(`DESK_QUEUE_REQUESTERS holds "${badRequester}", which is not a GitHub login`);
 
   const appId = (env.DESK_APP_ID ?? '').trim();
   const installationId = (env.DESK_INSTALLATION_ID ?? '').trim();
@@ -254,6 +260,7 @@ export function loadDeskSettings(
       fallback,
       qwenShadow: shadow === 'on',
       queueRepos: new Set(list(env.DESK_QUEUE_REPOS)),
+      queueRequesters: new Set(queueRequesters.map((a) => a.toLowerCase())),
       hostedReview: hostedOn ? { provider: hosted as 'haiku' | 'sonnet' | 'opus', dailyMax, afterMs: hostedAfterMs } : null,
       codex: { target: codexTarget, keyPath: codexKey, knownHostsPath: knownHosts, timeoutMs },
     },

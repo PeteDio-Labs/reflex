@@ -30,6 +30,7 @@ import type { DeskSettings } from './config.js';
 import type { GitHubApp } from './github.js';
 import type { DeskStore, Outgoing } from './store.js';
 import { reviewTypeLabel, reviewTypeOf } from './review-type.js';
+import { queueRequestOf, requestRefusal } from './queue-request.js';
 import type { ReviewLedger } from './review-ledger.js';
 import { HOSTED_MAX_DIFF_CHARS, hostedComment, type HostedReviewer } from './hosted.js';
 
@@ -434,12 +435,13 @@ export class MergeDesk {
     const seen = store.get(repo, n);
     if (seen.queuedSha && !seen.queuedAt) store.update(repo, n, { queuedAt: new Date().toISOString() });
     const claudeMode = settings.claudeReviewers.size > 0;
+    const requesters = settings.queueRepos?.has(repo) ? (settings.queueRequesters ?? new Set<string>()) : new Set<string>();
     const [defaultBranch, files, reviews, comments, checks, unresolvedThreads] = await Promise.all([
       this.defaultBranch(repo),
       github.listFiles(repo, n),
       github.listReviews(repo, n),
       // Read only when Claude reviews are on, so the Codex-only gate makes the same calls as before.
-      claudeMode ? github.listComments(repo, n) : Promise.resolve([]),
+      claudeMode || requesters.size ? github.listComments(repo, n) : Promise.resolve([]),
       github.checks(repo, pull.headSha),
       github.unresolvedThreads(repo, n),
     ]);
@@ -458,6 +460,7 @@ export class MergeDesk {
       classification,
       codex: codexReviews(reviews),
       claude: claudeMode ? claudeReviews(reviews, comments, settings.claudeReviewers) : [],
+      queueRequest: queueRequestOf(comments, requesters),
       claudeMode,
       checks,
       requiredChecks,
@@ -525,12 +528,45 @@ export class MergeDesk {
       this.recordCodex(repo, n, f);
       const d = decide(f);
       await this.act(repo, f, d);
+      // Not awaited without a request: an extra tick would change when the desk's own queue jobs finish.
+      if (f.queueRequest) await this.answerQueueRequest(repo, n, f, d);
       this.shadowQwen(repo, n, f, d);
       this.askHosted(repo, n, f, d);
       return d;
     } finally {
       this.busy.delete(key);
     }
+  }
+
+  /** A thread asked for this head to go in the merge queue (PET-1289). Adds it or says why not, once. */
+  private async answerQueueRequest(repo: string, n: number, f: Facts, d: Decision): Promise<void> {
+    const { store, log, settings } = this.deps;
+    const req = f.queueRequest;
+    if (!req || settings.mode !== 'on') return;
+    if (store.get(repo, n).queueRequestDone === req.id || f.pull.state !== 'open') return;
+    const done = () => store.update(repo, n, { queueRequestDone: req.id });
+    const who = `${repo}#${n} at ${short(req.sha)}, asked by ${req.author} (${req.askedBy}) in ${req.url}`;
+    // Already added, by this request or by the desk's own decision.
+    if (store.get(repo, n).mergeQueuedSha === req.sha) {
+      log.info(`merge desk: queue request for ${who}: already in the queue`);
+      done();
+      return;
+    }
+    // The desk decided to merge and `act` could not add it; it has said why.
+    if (d.kind === 'merge' && d.sha === req.sha) {
+      done();
+      return;
+    }
+    const verdict = requestRefusal({ ...f, memory: store.get(repo, n) }, req.sha);
+    log.info(`merge desk: queue request for ${who}: ${verdict.kind}${verdict.kind === 'add' ? '' : `, ${verdict.why}`}`);
+    if (verdict.kind === 'retry') return;
+    // Marked first: a failure after this point is reported, and a new comment asks again.
+    done();
+    if (verdict.kind === 'refuse') {
+      await this.report(repo, n, { comment: `Merge desk: not queueing \`${short(req.sha)}\`: ${verdict.why}. To ask again, post a new request.` });
+      return;
+    }
+    await this.merge(repo, f, req.sha, `asked for by ${req.author} (${req.askedBy})`, verdict.by, true);
   }
 
   private link(repo: string, f: Facts): string {
@@ -954,7 +990,7 @@ export class MergeDesk {
     });
   }
 
-  private async merge(repo: string, f: Facts, sha: string, how: string, by: 'codex' | 'qwen' | 'ci' | 'claude' = 'codex'): Promise<{ ok: boolean; message: string }> {
+  private async merge(repo: string, f: Facts, sha: string, how: string, by: 'codex' | 'qwen' | 'ci' | 'claude' = 'codex', requested = false): Promise<{ ok: boolean; message: string }> {
     const { github, store } = this.deps;
     const n = f.pull.number;
     const evidence = `tier ${f.classification.tier}; review type ${reviewTypeLabel(f.classification.tier, by)}; ${by === 'codex' ? `Codex ${f.codex.find((r) => r.commitId === sha)?.verdict ?? 'unknown'}` : by === 'claude' ? `Claude review: No blocking findings (${f.claude?.find((r) => sha.toLowerCase().startsWith(r.sha))?.url ?? 'link unknown'})` : by === 'qwen' ? 'Codex out, Qwen VERDICT: CLEAN' : 'Codex out, CI only (tier 0)'} at ${short(sha)}; ${f.checks.passed}/${f.checks.total} checks passed${gateNote(f)}; 0 open threads`;
@@ -968,7 +1004,8 @@ export class MergeDesk {
     };
     // A thread may have queued a Codex second opinion after facts() read the memory. Read it again
     // right before the approval, so a mark saved in that window still holds the merge.
-    if (by === 'claude' && store.get(repo, n).secondOpinionAt) {
+    // A requested head passed `requestRefusal`, which lets Claude stand in only while Codex is out.
+    if (by === 'claude' && !requested && store.get(repo, n).secondOpinionAt) {
       this.deps.log.info(`merge desk: ${repo}#${n} got a Codex second opinion while the desk decided; waiting for Codex`);
       return { ok: false, message: 'A Codex second opinion was queued for this PR, so it waits for Codex.' };
     }
@@ -985,7 +1022,7 @@ export class MergeDesk {
         if (!(await github.inMergeQueue(repo, n).catch(() => false))) return fail(String(err));
       }
       // The queue merges later, on its own checks. The desk records the add, not a merge.
-      store.update(repo, n, { mergeQueuedSha: sha, mergeQueued: { tier: f.classification.tier, by } });
+      store.update(repo, n, { mergeQueuedSha: sha, mergeQueued: { tier: f.classification.tier, by, ...(requested ? { requested } : {}) } });
       await this.report(repo, n, { comment: `Merge desk: added \`${short(sha)}\` to the merge queue (${how}; ${evidence}).` });
       return { ok: true, message: `Added ${short(sha)} to the merge queue.` };
     }

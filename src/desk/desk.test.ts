@@ -946,6 +946,68 @@ describe('merge queue repos (CHG-0027)', () => {
   });
 });
 
+describe('queue requests (PET-1289)', () => {
+  const OUT = { queuedSha: HEAD, queueFailedSha: HEAD, queueFailedAt: new Date().toISOString(), queueHeldUntil: new Date(Date.now() + 3_600_000).toISOString() };
+  const comment = (body: string, at = '2026-10-16T02:00:00Z') => ({ author: 'bot', body, htmlUrl: `https://github.com/c/${at}`, updatedAt: at });
+  const ask = comment(`Merge desk: queue at ${HEAD}\nAsked by: chat-0004`);
+  const review = comment(`Claude review: No blocking findings at ${HEAD.slice(0, 12)}`, '2026-10-16T01:00:00Z');
+  const tier2 = () => {
+    gh.files = [{ path: 'main.tf' }];
+    gh.reviews = [];
+    gh.requiredChecks = async () => ['validate'] as never;
+    gh.checks = async () => ({ total: 1, passed: 1, pending: [], failed: [], skipped: [], passedNames: ['validate'] });
+    gh.issueComments = [{ ...review, author: 'reviewer' }, ask];
+  };
+  const deskWith = (store: DeskStore, over: Partial<DeskSettings> = {}) =>
+    makeDesk({ queueRepos: new Set([REPO]), queueRequesters: new Set(['bot']), claudeReviewers: new Set(['reviewer']), ...over }, store);
+
+  it('adds a tier 2 head on a stand-in review while Codex is out, once, and keeps it there', async () => {
+    tier2();
+    const store = new DeskStore(':memory:');
+    store.update(REPO, 5, OUT);
+    const desk = deskWith(store);
+    await desk.poll();
+    await desk.poll();
+    expect(gh.enqueued).toEqual([HEAD]);
+    expect(gh.queued).toBe(true);
+    expect(gh.merges).toEqual([]);
+    expect(gh.comments.filter((c) => c.includes('asked for by bot (chat-0004)'))).toHaveLength(1);
+  });
+
+  it('takes a requested head out when its review turns to changes requested', async () => {
+    tier2();
+    const store = new DeskStore(':memory:');
+    store.update(REPO, 5, OUT);
+    const desk = deskWith(store);
+    await desk.poll();
+    gh.issueComments = [{ ...review, author: 'reviewer', body: `Claude review: Changes requested at ${HEAD.slice(0, 12)}` }, ask];
+    await desk.poll();
+    expect(gh.queued).toBe(false);
+  });
+
+  it('says why once when it refuses', async () => {
+    tier2();
+    const desk = deskWith(new DeskStore(':memory:'));
+    queueOk = false;
+    await desk.evaluate(REPO, 5);
+    await desk.evaluate(REPO, 5);
+    expect(gh.enqueued).toEqual([]);
+    expect(gh.comments.filter((c) => c.includes('not queueing'))).toHaveLength(1);
+  });
+
+  it('reads no request with an empty list, with no queue on the repo, or in a dry run', async () => {
+    for (const over of [{ queueRequesters: new Set<string>() }, { queueRepos: new Set<string>() }, { mode: 'dry-run' as const }]) {
+      tier2();
+      const store = new DeskStore(':memory:');
+      store.update(REPO, 5, OUT);
+      await deskWith(store, over).evaluate(REPO, 5);
+      expect(gh.enqueued).toEqual([]);
+      expect(gh.merges).toEqual([]);
+      expect(gh.comments.filter((c) => c.includes('queueing'))).toEqual([]);
+    }
+  });
+});
+
 it('reads the hosted mark only on the second line', () => {
   const allowed = new Set(['a']);
   const quoted = claudeReviewOf('a', `Claude review: Changes requested at ${HEAD.slice(0, 12)}\nThe desk writes ${HOSTED_MARK} in its comment.`, 'u', '2026-10-16T01:00:00Z', allowed)!;

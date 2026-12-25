@@ -22,6 +22,7 @@ import type { CheckSummary, PullDetail } from './github.js';
 import type { Classification } from './classify.js';
 import { effortFor, type CodexReview, type Effort } from './codex.js';
 import { claudeOnHead, type ClaudeReview } from './claude-review.js';
+import { standingReview } from './queue-request.js';
 
 export const HOLD_LABEL = 'merge-desk/hold';
 /** Two blocking Codex rounds, then a person looks (the codex-review skill's stop rule). */
@@ -67,7 +68,9 @@ export interface PrMemory {
   /** The head the desk put in a merge queue. It does not add it twice. */
   mergeQueuedSha?: string;
   /** What the desk needs when the queue merges that head, and whether it has said the queue dropped it. */
-  mergeQueued?: { tier: number; by: 'codex' | 'qwen' | 'ci' | 'claude'; dropped?: boolean };
+  mergeQueued?: { tier: number; by: 'codex' | 'qwen' | 'ci' | 'claude'; dropped?: boolean; requested?: boolean };
+  /** The last queue request comment the desk answered (PET-1289), so each is answered once. */
+  queueRequestDone?: string;
 }
 
 /** A failed Codex queue call is retried after this long, up to QUEUE_MAX_TRIES calls per head. */
@@ -103,6 +106,8 @@ export interface Facts {
   claude?: ClaudeReview[];
   /** True when DESK_CLAUDE_REVIEWERS is set: Claude's review is then the required one for tier 0 and 1. */
   claudeMode?: boolean;
+  /** A thread's request to queue one head (PET-1289); read only for a repo with a merge queue. */
+  queueRequest?: import('./queue-request.js').QueueRequest | null;
   checks: CheckSummary;
   /** Branch-protection required checks on the base branch; null or absent when unreadable. */
   requiredChecks?: string[] | null;
@@ -172,6 +177,12 @@ export function queueBlock(f: Facts): string | null {
   // The same rule as `decide`: once Codex is in the picture, Claude's verdict no longer counts. A
   // block that `decide` would ignore here would take the PR out and add it again on every poll.
   const secondOpinion = Boolean(f.memory.secondOpinionAt) || f.codex.length > 0;
+  // A requested head went in on a stand-in Claude review, so that review must still stand.
+  if (f.memory.mergeQueued?.requested) {
+    if (codex) return codex.verdict === 'escalate' ? 'Codex escalated the head to a person' : null;
+    const claude = standingReview(f.claude ?? [], sha);
+    return claude?.verdict === 'no-blocking' && !claude.hosted ? null : 'the Claude review of record no longer stands';
+  }
   if (!secondOpinion && claudeOnHead(f.claude ?? [], sha, f.pull.author)?.verdict === 'changes-requested') return 'Claude requested changes on the head';
   if (secondOpinion && !codex && f.memory.mergeQueued?.by === 'claude') return 'a Codex review was asked for and has not arrived';
   return null;
