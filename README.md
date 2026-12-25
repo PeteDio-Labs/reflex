@@ -261,7 +261,7 @@ configured". `lab-agent` refuses to start on a missing or malformed setting.
 
 ## Barrier: one key for an agent
 
-Barrier (`src/barrier/`, CHG-0032) is a door for an outside agent, such as Muse. The agent sends one bearer token, and Barrier offers only the read tools its permission list grants. The agent never holds a service key. Barrier is its own binary (`bun run build:barrier-binary`) for its own host, with its own read-only credentials. The `barrier` job in `deploy.yml` deploys it to LXC 225: on a dispatch with `barrier` set, or on every push once the repository variable `BARRIER_DEPLOY` is `on`. The host steps are in `petedio-iac` `docs/runbooks/barrier.md`.
+Barrier (`src/barrier/`, CHG-0032) is a door for an outside agent, such as Muse. The agent sends one bearer token, and Barrier offers only the read tools its permission list grants. The agent never holds a service key. Barrier is its own binary (`bun run build:barrier-binary`) for its own host, with its own read-only credentials. The `barrier` job in `deploy.yml` deploys it to LXC 225: on a dispatch with `barrier` set, or on every push once the repository variable `BARRIER_DEPLOY` is `on`. The host steps are in `petedio-iac` `docs/runbooks/barrier.md`. The permission list comes from `kv/services/barrier-grants`, which `keys.yml` in `petedio-iac` writes; until that path exists, the deploy uses the `grants` field in `kv/services/barrier`.
 
 | Setting | Meaning |
 |---|---|
