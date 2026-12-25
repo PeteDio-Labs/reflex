@@ -94,6 +94,8 @@ export interface DeskEnv {
   DESK_LEDGER_BACKFILL_DAYS?: string;
   /** CHG-0027: `off` stops the one-time context test (`review-replay/context-job.ts`). */
   DESK_CONTEXT_TEST?: string;
+  /** CHG-0040: `off` stops the one-time reviewer exam (`review-replay/exam-job.ts`). */
+  DESK_REVIEW_EXAM?: string;
   DESK_CLASSIFIER_REPO?: string;
   DESK_CLASSIFIER_PATH?: string;
   DESK_PYTHON?: string;
