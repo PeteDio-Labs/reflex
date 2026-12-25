@@ -272,6 +272,10 @@ The services are `health`, `media`, `search`, `plane` and `journal`. `BARRIER_SE
 
 To put it on the tailnet, run `tailscale serve` in front of the port on the host. Each caller gets 30 calls a minute, and each Plane key counts as one. The log carries the caller and tool names, never a token or an input.
 
+## The public trace view (PET-806)
+
+With `LAB_TRACE_URL` and `LAB_TRACE_SECRET` both set, Pulse sends a record of each lab MCP tool call and each `/v1/ask` answer to the ingest route of `petedio-iac` `environments/trace`, every five minutes. A record holds tool names, success, milliseconds, turns, token counts and the hour. It holds no question, answer, argument, error text or caller, and the media assistant is never recorded. A batch that AWS does not take is logged as `traces refused` or `traces not sent` and dropped. The deploy reads the key from `kv/services/trace-ingest`. The URL is `lab_agent_trace_url` in the play, in `petedio-iac`.
+
 ## The media assistant's Pulse side (PET-869)
 
 `POST /v1/media/ask` on Pulse takes `{"question", "history"}` (at most 12 turns) with the ask bearer
