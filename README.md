@@ -149,6 +149,8 @@ write, **Checks** and **Commit statuses** read, and **Metadata** read.
 
 ## Triage on Kuma alerts
 
+The Ollama door on CT 246 (ports 11444 and 11445) takes a bearer. Set `LLM_LANE_AUTH` to `origin=token,...` and every Ollama call to those two origins sends it, in pete-bot and lab-agent. Any other origin, or a malformed entry, stops the process.
+
 `src/server/triage.ts` holds the local-model triage: it asks an Ollama server (`TRIAGE_OLLAMA_URL`, `TRIAGE_MODEL`
 default `qwen3:8b`, `TRIAGE_TIMEOUT_MS` default 4000, clamped to 500 to 15000; with `LLM_GATEWAY_URL` and `LLM_GATEWAY_TOKEN` both set the call goes through llm-gateway as caller `kuma-triage`, and Ollama direct is only the fallback for an unreachable gateway; `TRIAGE_HOSTED_FALLBACK=haiku` asks Haiku through the gateway when the gateway reports that the local model failed, which sends the whole triage prompt (the system text, the monitor name and the probe message) to Anthropic, and the hint then reads "hosted model"; `/v1/alert` sends the DM first, then edits the hint in, serialised per incident message and dropped first when an incident outgrows the embed) whether you must act, strips links,
 markdown and mentions from the reply, and caps each field. The route stays plain when `TRIAGE_OLLAMA_URL` is unset, and the DM never waits for the model.

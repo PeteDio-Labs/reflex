@@ -10,6 +10,7 @@
  * Built as its own binary: `bun run build:lab-binary`.
  */
 import { ollamaCaller } from './ollama.js';
+import { installLaneAuth } from '../utils/laneAuth.js';
 import { loadLabConfig, type LabConfig } from './config.js';
 import { AccessVerifier } from './access.js';
 import { createMcpHandler } from './mcp.js';
@@ -73,6 +74,9 @@ function log(msg: string, fields: Record<string, unknown> = {}): void {
 }
 
 // One line naming the bad setting, then exit, so systemd's status shows why it stopped.
+// Before anything calls Ollama (PET-1342). A malformed value stops the start.
+installLaneAuth();
+
 let cfg: LabConfig;
 try {
   cfg = loadLabConfig(process.env);

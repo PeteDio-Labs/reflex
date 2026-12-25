@@ -248,6 +248,28 @@ jobs:
             kv/data/services/pete-bot lab_restart_installation_id | PB_LAB_RESTART_INSTALLATION_ID ;
             kv/data/services/pete-bot lab_restart_app_pem | PB_LAB_RESTART_APP_PEM
 
+      # The bearer for the Ollama door on 246 (PET-1342), optional in the same way. The play turns it into
+      # LLM_LANE_AUTH for pete-bot and lab-agent, so a deploy without it leaves both on the plain ports.
+      - name: Vault — the optional Ollama door token, absent is allowed
+        continue-on-error: true
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github # non-default mount — must be explicit or Vault 403s
+          role: pete-bot-cd
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: false
+          ignoreNotFound: true
+          secrets: |
+            kv/data/services/ollama-proxy token | OLLAMA_PROXY_TOKEN
+
+      - name: Say whether the Ollama door token arrived
+        run: |
+          if [ -n "${OLLAMA_PROXY_TOKEN:-}" ]; then echo "Ollama door token: read from kv/services/ollama-proxy"
+          else echo "Ollama door token: not read (the path is absent or this role cannot read it), so no LLM_LANE_AUTH is passed"; fi
+
       # The Synapse bot's token (CHG-0014, PET-1004), optional in the same way and placed after the strict
       # step for the same reason. ⚠ IT MUST ARRIVE HERE TOO. The play rewrites /etc/pete-bot.env from its
       # extra vars on every deploy, so a push to main that omitted it would blank SYNAPSE_BOT_TOKEN and send
@@ -670,6 +692,8 @@ jobs:
               "pete_bot_lab_restart_app_id":          os.environ.get("PB_LAB_RESTART_APP_ID", ""),
               "pete_bot_lab_restart_installation_id": os.environ.get("PB_LAB_RESTART_INSTALLATION_ID", ""),
               "pete_bot_lab_restart_app_pem":         os.environ.get("PB_LAB_RESTART_APP_PEM", ""),
+              # .get for the same reason. Empty renders no LLM_LANE_AUTH (PET-1342).
+              "ollama_proxy_token": os.environ.get("OLLAMA_PROXY_TOKEN", ""),
               # .get, not [] — with ignoreNotFound above, an absent field means the env
               # var is never set at all, and indexing would KeyError one layer below the
               # thing that was just made tolerant. Empty is the documented state.
