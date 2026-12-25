@@ -38,7 +38,8 @@ const askReviewer = (gateway: GatewaySettings, reviewer: Reviewer, p: ReplayProm
     gateway,
     {
       caller: 'review-replay',
-      ...(reviewer === 'qwen' ? { provider: 'ollama' as const, lane: '3060ti', numCtx: 16_384, maxTokens: 512 } : { provider: 'haiku' as const, maxTokens: 800 }),
+      // Haiku thinks before it answers and both count against the limit: at 800 it returned no text (HTTP 502).
+      ...(reviewer === 'qwen' ? { provider: 'ollama' as const, lane: '3060ti', numCtx: 16_384, maxTokens: 512 } : { provider: 'haiku' as const, maxTokens: 2048 }),
       priority: 9,
       system: p.system,
       prompt: p.prompt,
