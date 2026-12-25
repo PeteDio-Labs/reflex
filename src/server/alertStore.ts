@@ -116,13 +116,23 @@ function load(): void {
   if (!path || !existsSync(path)) return;
   try {
     const parsed = JSON.parse(readFileSync(path, 'utf8')) as { batches?: AlertBatch[]; holds?: Hold[] };
+    for (const hold of parsed.holds ?? []) holds.set(hold.monitor, hold);
     for (const batch of parsed.batches ?? []) {
+      // No message id means the process stopped before Discord took the DM. An open entry would never be
+      // announced, so each monitor still down becomes an overdue hold: it sends the DOWN, or the recovery.
+      if (!batch.messageId) {
+        for (const [monitor, state] of Object.entries(batch.monitors)) {
+          if (!state.recoveredAt && !holds.has(monitor)) {
+            holds.set(monitor, { monitor, since: state.since, deadlineAt: Date.now(), window: 'a Reflex restart', detail: '' });
+          }
+        }
+        continue;
+      }
       batches.set(batch.id, batch);
       for (const [monitor, state] of Object.entries(batch.monitors)) {
         if (!state.recoveredAt) batchOf.set(monitor, batch.id);
       }
     }
-    for (const hold of parsed.holds ?? []) holds.set(hold.monitor, hold);
     logger.info(`[alertStore] restored ${batches.size} open alert batches and ${holds.size} holds from ${path}`);
   } catch (err) {
     // A corrupt file must not stop the process that carries the alerts.

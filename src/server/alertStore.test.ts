@@ -159,6 +159,16 @@ describe('persistence', () => {
     expect(up.batch?.messageId).toBe('msg-42');
   });
 
+  it('holds as overdue a DOWN whose DM had not gone out when the process stopped', async () => {
+    const before = await freshStore();
+    before.recordDown('vault', { now: T0, windowMs: WINDOW });
+
+    const after = await freshStore();
+    expect(after.isInBatch('vault')).toBe(false);
+    expect(after.activeBatches()).toEqual([]);
+    expect(after.getHold('vault')).toMatchObject({ since: T0, window: 'a Reflex restart' });
+  });
+
   it('carries the heartbeat count across the restart', async () => {
     const before = await freshStore();
     const opened = before.recordDown('vault', { now: T0, windowMs: WINDOW });
