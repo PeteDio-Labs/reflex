@@ -147,6 +147,18 @@ ssh key that codex-248 forces to `codex-review-gate`, a pinned `known_hosts` for
 `python3` with PyYAML for the classifier. The App needs **Contents** and **Pull requests**
 write, **Checks** and **Commit statuses** read, and **Metadata** read.
 
+## Reviewer exam (CHG-0040)
+
+The exam asks whether the reviewers catch bugs that already got past review. `src/review-replay/exam-cases.json`
+holds 15 merged changes with a bug that a later commit fixed, and 15 with no known bug. Qwen (RTX 3060 Ti) and
+Haiku each read the diff of every case, with the title withheld, so a case costs no more than its diff. Reflex runs
+it once, two minutes after the desk starts, and saves each result beside the desk state.
+
+Read the scores with `lab_query_logs`, text `review exam result`. For each reviewer the line gives the buggy changes
+it blocked, how many of those replies named the bug, and the clean changes it blocked. "Named" means one blocking
+reply holds the bug's file name and one of the case's words, so it is a rough match. A clean case means no known bug,
+not proof of none. Haiku calls count against the monthly hosted cap. `DESK_REVIEW_EXAM=off` stops the exam.
+
 ## Triage on Kuma alerts
 
 The Ollama door on CT 246 (ports 11444 and 11445) takes a bearer. Set `LLM_LANE_AUTH` to `origin=token,...` and every Ollama call to those two origins sends it, in pete-bot and lab-agent. Any other origin, or a malformed entry, stops the process.
