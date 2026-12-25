@@ -441,6 +441,16 @@ export class GitHubApp {
     return raw.map((c) => c.commit.message.split('\n', 1)[0] ?? '');
   }
 
+  /** A text file on the default branch, or null when it does not exist. The bell reads the chat registry with it. */
+  async readFile(repo: string, path: string): Promise<string | null> {
+    const res = await this.request(`${this.repoPath(repo)}/contents/${path.split('/').map(encodeURIComponent).join('/')}`);
+    if (res.status === 404) return null;
+    if (!res.ok) throw new GitHubError(`reading ${repo}/${path}`, res.status, await short(res));
+    const body = (await res.json()) as { content?: string; encoding?: string };
+    if (body.encoding !== 'base64' || typeof body.content !== 'string') throw new Error(`reading ${repo}/${path}: not a file`);
+    return Buffer.from(body.content, 'base64').toString('utf8');
+  }
+
   async comment(repo: string, n: number, body: string): Promise<void> {
     await this.json(`commenting on ${repo}#${n}`, `${this.repoPath(repo)}/issues/${n}/comments`, {
       method: 'POST',
