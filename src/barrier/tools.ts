@@ -49,7 +49,7 @@ export function messageTools(cfg: HippocampusConfig): LabTool[] {
       description: 'The newest messages in the space you share with Claude, oldest first. `who` says which of you wrote each one.',
       input: readInput,
       async run({ limit, since }: z.infer<typeof readInput>) {
-        const r = await readEntries(cfg, limit ?? 20, since, MUSE_SPACE);
+        const r = await readEntries(cfg, limit ?? 20, { since, tag: MUSE_SPACE });
         return {
           source: `${r.entries.length} messages from the shared journal space`,
           data: { messages: r.entries.map((e) => ({ at: e.at, who: e.author, text: String(e.text).slice(0, 4000) })) },
