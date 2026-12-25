@@ -151,8 +151,8 @@ Asked by: <chat>
 ```
 
 The desk adds that head, or says once why not. It refuses a moved head, a hold label, a draft, a
-fork, a conflict, an open review thread, a required check that is not green, or a required list it
-cannot read. It also refuses changes requested by Codex or Claude, a Codex escalation and a head
+fork, a conflict, an open review thread, a failed or missing check, or a required list it cannot
+read. It waits while a check is pending. It also refuses changes requested by Codex or Claude, a Codex escalation and a head
 with no review of record. A Claude review counts for tier 2, or after a second opinion, only while
 the desk's record says Codex is out of quota for the head. Every thread shares one login, so the
 list is a convention and the PR author rule for Claude reviews does not apply.

@@ -68,7 +68,7 @@ export interface PrMemory {
   /** The head the desk put in a merge queue. It does not add it twice. */
   mergeQueuedSha?: string;
   /** What the desk needs when the queue merges that head, and whether it has said the queue dropped it. */
-  mergeQueued?: { tier: number; by: 'codex' | 'qwen' | 'ci' | 'claude'; dropped?: boolean; requested?: boolean };
+  mergeQueued?: { tier: number; by: 'codex' | 'qwen' | 'ci' | 'claude'; dropped?: boolean; requested?: boolean; secondOpinionAt?: string };
   /** The last queue request comment the desk answered (PET-1289), so each is answered once. */
   queueRequestDone?: string;
 }
@@ -179,6 +179,8 @@ export function queueBlock(f: Facts): string | null {
   const secondOpinion = Boolean(f.memory.secondOpinionAt) || f.codex.length > 0;
   // A requested head went in on a stand-in Claude review, so that review must still stand.
   if (f.memory.mergeQueued?.requested) {
+    // A second opinion asked for after the add holds it until Codex answers.
+    if (!codex && f.memory.secondOpinionAt !== f.memory.mergeQueued.secondOpinionAt) return 'a Codex review was asked for and has not arrived';
     if (codex) return codex.verdict === 'escalate' ? 'Codex escalated the head to a person' : null;
     const claude = standingReview(f.claude ?? [], sha);
     return claude?.verdict === 'no-blocking' && !claude.hosted ? null : 'the Claude review of record no longer stands';

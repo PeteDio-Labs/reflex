@@ -985,6 +985,31 @@ describe('queue requests (PET-1289)', () => {
     expect(gh.queued).toBe(false);
   });
 
+  it('takes a requested head out for a second opinion asked for after the add', async () => {
+    tier2();
+    const store = new DeskStore(':memory:');
+    store.update(REPO, 5, OUT);
+    const desk = deskWith(store);
+    await desk.poll();
+    store.update(REPO, 5, { secondOpinionAt: new Date().toISOString() });
+    await desk.poll();
+    expect(gh.queued).toBe(false);
+  });
+
+  it('answers a new request for a head the queue dropped', async () => {
+    tier2();
+    const store = new DeskStore(':memory:');
+    store.update(REPO, 5, OUT);
+    const desk = deskWith(store);
+    await desk.poll();
+    gh.queued = false;
+    await desk.poll();
+    gh.issueComments = [...gh.issueComments, comment(`Merge desk: queue at ${HEAD}`, '2026-10-16T03:00:00Z')];
+    await desk.poll();
+    expect(gh.enqueued).toEqual([HEAD]);
+    expect(gh.comments.join()).toContain('the queue dropped this head; push again');
+  });
+
   it('says why once when it refuses', async () => {
     tier2();
     const desk = deskWith(new DeskStore(':memory:'));

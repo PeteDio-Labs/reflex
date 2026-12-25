@@ -83,7 +83,7 @@ describe('requestRefusal', () => {
       [{ requiredChecks: null }, 'could not read'],
       [{ requiredChecks: [] }, 'could not read'],
       [{ checks: { total: 1, passed: 0, pending: [], failed: ['validate'], skipped: [] } }, 'failing'],
-      [{ checks: { total: 1, passed: 0, pending: ['validate'], failed: [], skipped: [] } }, 'pending'],
+      [{ checks: { total: 1, passed: 0, pending: ['validate'], failed: [], skipped: [] } }, 'retry:pending'],
       [{ checks: { total: 0, passed: 0, pending: [], failed: [], skipped: [] } }, 'did not run'],
       [{ codex: [codex('changes-requested')] }, 'Codex requested'],
       [{ codex: [codex('escalate')] }, 'escalated'],
@@ -98,6 +98,20 @@ describe('requestRefusal', () => {
 
   it('counts a review under the PR author login, since threads share it', () => {
     expect(why(facts({ claude: [claude({ author: 'author' })] }))).toBe('add:claude');
+  });
+
+  it('holds on a Qwen block and on a Codex block behind a Review again tap', () => {
+    const qwen = (verdict: string) => ({ qwen: { sha: HEAD, verdict, at: '2026-10-16T01:00:00Z' } }) as PrMemory;
+    expect(why(facts({ memory: qwen('block') }))).toStartWith('refuse:the Qwen');
+    expect(why(facts({ memory: qwen('running') }))).toStartWith('retry:');
+    expect(why(facts({ memory: qwen('clean') }))).toBe('add:claude');
+    const tapped = { ...out, requeueSha: HEAD, requeuedAt: '2026-10-16T03:00:00Z' };
+    expect(why(facts({ memory: tapped, codex: [codex('changes-requested')] }))).toContain('Codex requested');
+    expect(why(facts({ tier: 2, memory: tapped, codex: [codex('no-blocking')] }))).toBe('add:claude');
+  });
+
+  it('adds a clean Codex head after two earlier blocked rounds', () => {
+    expect(why(facts({ codex: [codex('changes-requested', 'b'.repeat(40)), codex('changes-requested', 'c'.repeat(40)), codex('no-blocking')] }))).toBe('add:codex');
   });
 
   it('waits while GitHub computes mergeability', () => {

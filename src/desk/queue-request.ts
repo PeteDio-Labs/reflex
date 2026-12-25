@@ -71,21 +71,25 @@ export function requestRefusal(f: Facts, sha: string): RequestVerdict {
 
   if (!f.requiredChecks?.length) return refuse('the desk could not read the required checks of the default branch');
   if (f.checks.failed.length) return refuse(`failing: ${f.checks.failed.join(', ')}`);
-  if (f.checks.pending.length) return refuse(`pending: ${f.checks.pending.join(', ')}`);
+  if (f.checks.pending.length) return { kind: 'retry', why: `pending: ${f.checks.pending.join(', ')}` };
   const gate = checkGate(f);
   if (gate.blocking.length) return refuse(`checks did not run: ${gate.blocking.join(', ')}`);
 
-  if (blockingRounds(f.codex).length >= MAX_ROUNDS + (memory.extraRounds ?? 0)) return refuse('Codex blocked it in two rounds, so a person looks');
-  const since = memory.requeueSha === sha ? Date.parse(memory.requeuedAt ?? '') || 0 : 0;
-  const codex = f.codex
-    .filter((r) => r.commitId === sha && Date.parse(r.submittedAt) > since)
-    .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))[0];
+  // Unfiltered, as `queueBlock` reads it: a "Review again" tap does not clear a block until Codex answers again.
+  const codex = f.codex.filter((r) => r.commitId === sha).sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))[0];
   if (codex?.verdict === 'changes-requested') return refuse('Codex requested changes on the head');
   if (codex?.verdict === 'escalate') return refuse('Codex escalated it to a person');
+  // A tap asked for a fresh verdict on this head, so the old clean one does not count.
+  const fresh = codex && !(memory.requeueSha === sha && Date.parse(codex.submittedAt) <= Date.parse(memory.requeuedAt ?? ''));
   const claude = standingReview(f.claude ?? [], sha);
   if (claude?.verdict === 'changes-requested') return refuse('Claude requested changes on the head');
-  if (codex) return { kind: 'add', by: 'codex' };
+  if (fresh) return { kind: 'add', by: 'codex' };
 
+  if (blockingRounds(f.codex).length >= MAX_ROUNDS + (memory.extraRounds ?? 0)) return refuse('Codex blocked it in two rounds, so a person looks');
+  // A Qwen pass that holds the head in `decide` holds it here too.
+  const qwen = memory.qwen?.sha === sha ? memory.qwen.verdict : undefined;
+  if (qwen === 'running') return { kind: 'retry', why: 'the Qwen review is running' };
+  if (qwen && qwen !== 'clean') return refuse(`the Qwen review of the head is ${qwen}`);
   if (!claude || claude.hosted) return refuse('there is no review of record on the head');
   const needsCodex = f.classification.tier >= 2 || Boolean(memory.secondOpinionAt) || f.codex.length > 0;
   if (needsCodex) {
