@@ -84,16 +84,17 @@ describe('bus_inbox tool', () => {
   const cfg = (f: (url: string) => Promise<Response>) => ({ baseUrl: 'http://h:8530', token: 'tok', fetch: f as unknown as typeof fetch, now: () => NOW.getTime() });
   it('reads the window, reports what it examined and suggests a check-in', async () => {
     let url = '';
-    const tool = busInboxTool(cfg(async (u) => { url = u; return new Response(JSON.stringify({ entries: [ask(5, 'a1')], examined: 1 })); }));
+    const tool = busInboxTool(cfg(async (u) => { url = u; return new Response(JSON.stringify({ entries: [ask(5, 'a1')], examined: 1, tag: 'bus' })); }));
     const out = await tool.run({ hours: 2 });
     expect(url).toContain('limit=500');
+    expect(url).toContain('tag=bus');
     expect(url).toContain(`since=${encodeURIComponent(new Date(NOW.getTime() - 2 * 3_600_000).toISOString())}`);
-    expect(out.source).toContain('1 journal entries read');
+    expect(out.source).toContain('1 bus-tagged journal entries read');
     expect(out.source).toContain('1 open');
     expect((out.data as { suggestedCheckMinutes: number }).suggestedCheckMinutes).toBe(5);
   });
   it('suggests nothing when nothing waits, and fails on a refused read', async () => {
-    const out = await busInboxTool(cfg(async () => new Response(JSON.stringify({ entries: [], examined: 0 })))).run({});
+    const out = await busInboxTool(cfg(async () => new Response(JSON.stringify({ entries: [], examined: 0, tag: 'bus' })))).run({});
     expect((out.data as { suggestedCheckMinutes: number | null }).suggestedCheckMinutes).toBeNull();
     await expect(busInboxTool(cfg(async () => new Response('', { status: 401 }))).run({})).rejects.toThrow('refused the token');
   });

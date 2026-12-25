@@ -27,6 +27,41 @@ describe('journal_read', () => {
   });
 });
 
+describe('journal_read filter and paging (PET-1236)', () => {
+  const entry = (i: number) => ({ id: `e${i}`, at: String(i), who: 'claude', text: 'x'.repeat(1500) });
+  type Out = { entries: Array<{ id: string }>; nextBefore: string | null };
+  it('passes tag and before through', async () => {
+    let url = '';
+    const t = journalReadTool(cfg(async (u) => { url = u; return json({ entries: [], tag: 'to-otto', before: 'abc-1', more: false }); }));
+    expect(((await t.run({ tag: 'to-otto', before: 'abc-1' })).data as Out).nextBefore).toBeNull();
+    expect(url).toBe('http://h:8530/v1/journal?limit=20&tag=to-otto&before=abc-1');
+  });
+  it('stops short of the size limit and says where to continue', async () => {
+    const t = journalReadTool(cfg(async () => json({ entries: Array.from({ length: 40 }, (_, i) => entry(i)), more: false })));
+    const out = await t.run({ limit: 40 });
+    const d = out.data as Out;
+    expect(Buffer.byteLength(JSON.stringify({ source: out.source, data: d }, null, 1))).toBeLessThan(16 * 1024);
+    expect(d.entries[0]!.id).toBe('e39');
+    expect(d.nextBefore).toBe(d.entries.at(-1)!.id);
+    expect(out.source).toContain(`${40 - d.entries.length} more left out for size`);
+  });
+  it('counts bytes, so wide characters cannot overrun the cap, and keeps muse behind `space`', async () => {
+    const t = journalReadTool(cfg(async () => json({ entries: Array.from({ length: 40 }, (_, i) => ({ id: `e${i}`, at: '1', text: '€'.repeat(1500) })) })));
+    const out = await t.run({ limit: 40 });
+    expect(Buffer.byteLength(JSON.stringify(out, null, 1))).toBeLessThan(16 * 1024);
+    await expect(t.run({ tag: 'muse-chat' })).rejects.toThrow('with `space`');
+  });
+  it('gives a cursor when the service holds older entries', async () => {
+    const t = journalReadTool(cfg(async () => json({ entries: [{ id: 'a', at: '1', text: 'x' }], more: true })));
+    expect(((await t.run({})).data as Out).nextBefore).toBe('a');
+  });
+  it('fails on a service that ignores the filter', async () => {
+    const t = journalReadTool(cfg(async () => json({ entries: [] })));
+    await expect(t.run({ before: 'abc-1' })).rejects.toThrow('older than this tool');
+    await expect(t.run({ tag: 'bus' })).rejects.toThrow('older than this tool');
+  });
+});
+
 describe('catch_up', () => {
   it('returns null digest on 404 and says so', async () => {
     const t = catchUpTool(cfg(async (url) => (url.includes('/v1/digest') ? new Response('', { status: 404 }) : json({ entries: [] }))));
