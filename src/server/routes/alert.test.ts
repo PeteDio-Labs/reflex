@@ -7,7 +7,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'bun:test';
 import request from 'supertest';
 import { createApp } from '../index.js';
-import { reset, heldCount, activeBatches } from '../alertStore.js';
+import { reset, heldCount, activeBatches, isInBatch } from '../alertStore.js';
 import { config } from '../../config.js';
 import { parseWindows } from '../decider.js';
 import { resetBaseline } from '../baseline.js';
@@ -210,6 +210,54 @@ describe('when Discord refuses', () => {
   });
 });
 
+describe('a DOWN whose send Discord refuses', () => {
+  const post = (app: ReturnType<typeof createApp>, body: object) => request(app).post('/v1/alert').set('authorization', `Bearer ${TOKEN}`).send(body);
+
+  it('keeps no open incident, so the sweep and the next DOWN can announce it', async () => {
+    const d = fakeDiscord();
+    const app = createApp(d.client);
+    d.send.mockRejectedValueOnce(new Error('503: Service Unavailable'));
+    await post(app, downPayload('vault')).expect(502);
+    expect(isInBatch('vault')).toBe(false);
+    await post(app, downPayload('vault')).expect(200);
+    expect(d.send).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops only the monitor that joined when neither the edit nor the send lands', async () => {
+    const d = fakeDiscord();
+    const app = createApp(d.client);
+    await post(app, downPayload('vault')).expect(200);
+    d.edit.mockRejectedValueOnce(new Error('503'));
+    d.send.mockRejectedValueOnce(new Error('503'));
+    await post(app, downPayload('plane')).expect(502);
+    expect(isInBatch('plane')).toBe(false);
+    expect(isInBatch('vault')).toBe(true);
+  });
+
+  it('keeps a monitor that a concurrent send showed, when its own send fails late', async () => {
+    const d = fakeDiscord();
+    const app = createApp(d.client);
+    let fail!: (e: Error) => void;
+    d.send.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+    const first = post(app, downPayload('vault')).then((r) => r);
+    while (d.send.mock.calls.length < 1) await Bun.sleep(1);
+    await post(app, downPayload('vault')).expect(200);
+    fail(new Error('503'));
+    expect((await first).status).toBe(502);
+    expect(isInBatch('vault')).toBe(true);
+  });
+
+  it('keeps an announced monitor when a later beat cannot be shown', async () => {
+    const d = fakeDiscord();
+    const app = createApp(d.client);
+    await post(app, downPayload('vault')).expect(200);
+    d.edit.mockRejectedValueOnce(new Error('503'));
+    d.send.mockRejectedValueOnce(new Error('503'));
+    await post(app, downPayload('vault')).expect(502);
+    expect(isInBatch('vault')).toBe(true);
+  });
+});
+
 describe('health', () => {
   it('answers without auth and reports what it is holding', async () => {
     const { client } = fakeDiscord();
@@ -336,6 +384,15 @@ describe('a maintenance window', () => {
     await new Promise((r) => setTimeout(r, 120));
     const up = await post(at('2026-09-23 06:50:00', 1, 'vault')).expect(200);
     expect(up.body).toMatchObject({ action: 'edited' });
+    const { stats } = await import('../baseline.js');
+    expect(stats('vault')).toBeNull();
+  });
+
+  it('does not train the deadline from a replayed UP', async () => {
+    const { post } = setup();
+    await post(at('2026-09-23 06:47:00', 0, 'vault')).expect(200);
+    const up = await post({ heartbeat: { status: 1, msg: 'up (replayed)' }, monitor: { name: 'vault' } }).expect(200);
+    expect(up.body).toMatchObject({ action: 'released' });
     const { stats } = await import('../baseline.js');
     expect(stats('vault')).toBeNull();
   });

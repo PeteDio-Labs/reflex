@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'bun:test';
 import { reconcileOnce } from './reconcile.js';
-import { reset, recordDown } from './alertStore.js';
+import { reset, recordDown, addHold } from './alertStore.js';
 import type { MonitorState } from '../lab/tools/kuma.js';
 
 const mon = (name: string, status: string): MonitorState => ({
@@ -29,6 +29,17 @@ describe('reconcileOnce (PET-1068)', () => {
     expect(posts[0]!.heartbeat.status).toBe(1);
   });
 
+  // The nightly backup restarts Reflex, so the UP that ends a held DOWN can arrive at a closed port.
+  it('replays a lost UP for a held DOWN, so the deadline does not report a service that is up', async () => {
+    addHold({ monitor: 'vault', since: 1, deadlineAt: 2, window: 'w', detail: 'd' });
+    addHold({ monitor: 'plane', since: 1, deadlineAt: 2, window: 'w', detail: 'd' });
+    const posts: { heartbeat: { status: number }; monitor: { name: string } }[] = [];
+    const s = await reconcileOnce(cfg, { read: async () => [mon('vault', 'up'), mon('plane', 'down')], post: async (b) => void posts.push(b as (typeof posts)[number]) });
+    expect(s.replayedUp).toEqual(['vault']);
+    expect(s.replayedDown).toEqual([]);
+    expect(posts.map((p) => [p.monitor.name, p.heartbeat.status])).toEqual([['vault', 1]]);
+  });
+
   it('counts a failed post and lets a failed read throw', async () => {
     const s = await reconcileOnce(cfg, { read: async () => [mon('vault', 'down')], post: async () => { throw new Error('502'); } });
     expect(s.failed).toBe(1);
@@ -37,6 +48,27 @@ describe('reconcileOnce (PET-1068)', () => {
 });
 
 describe('reconcileOnce races (PET-1068)', () => {
+  it('does not replay an UP for a hold that already recorded one', async () => {
+    addHold({ monitor: 'vault', since: 1, deadlineAt: 2, window: 'w', detail: 'd', upAt: 3 });
+    const posts: unknown[] = [];
+    await reconcileOnce(cfg, { read: async () => [mon('vault', 'up')], post: async (b) => void posts.push(b) });
+    expect(posts).toHaveLength(0);
+  });
+
+  it('does not release a hold that started after the Kuma read', async () => {
+    const posts: unknown[] = [];
+    await reconcileOnce(cfg, {
+      read: async () => {
+        const m = [mon('vault', 'up')];
+        await Bun.sleep(5);
+        addHold({ monitor: 'vault', since: Date.now(), deadlineAt: Date.now() + 1000, window: 'w', detail: 'd' });
+        return m;
+      },
+      post: async (b) => void posts.push(b),
+    });
+    expect(posts).toHaveLength(0);
+  });
+
   it('skips a DOWN whose incident opened during the sweep', async () => {
     const posts: unknown[] = [];
     const s = await reconcileOnce(cfg, {
