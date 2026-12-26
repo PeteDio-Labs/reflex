@@ -334,7 +334,7 @@ const mediaRequestInput = z.strictObject({
   title: z.string().min(1).max(200).optional().describe('The title to search for, such as "Dune". Leave it out when you pass tmdb_id'),
   tmdb_id: z.number().int().min(1).optional().describe('The id a search returned. With it, the title is requested'),
   kind: z.enum(['movie', 'series']).optional().describe('Required with tmdb_id'),
-  seasons: z.array(z.number().int().min(1).max(100)).min(1).max(30).optional().describe('Shows only: the season numbers to request'),
+  seasons: z.array(z.number().int().min(1).max(100)).min(1).max(10).optional().describe('Shows only: the season numbers to request'),
   dry_run: z.boolean().optional(),
 });
 
@@ -350,7 +350,8 @@ export function requestMediaTool(cfg: TracerrConfig): LabTool {
       'Request one new movie or show, which Radarr or Sonarr then downloads. First call it with title: it lists matches with their tmdb_id and requests nothing. Then call it with tmdb_id and kind (a show also needs seasons). Say it was requested only when the reply says seerr accepted it.',
     input: mediaRequestInput,
     async run(args: z.infer<typeof mediaRequestInput>) {
-      const text = await tracerrWrite(cfg, 'request_media', args, 'request media', 'barrier');
+      const text = // The lookup and the request can take 20 s each, and a timeout here would not say whether seerr filed it.
+      const text = await tracerrWrite({ timeoutMs: 55_000, ...cfg }, 'request_media', args, 'request media', 'barrier');
       return { source: 'tracerr request_media', data: { text: text.slice(0, 2000) } };
     },
   };
