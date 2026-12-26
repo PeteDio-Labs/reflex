@@ -7,6 +7,7 @@ import { mintRestartToken, restartCardConfigured } from '../clients/labAction.js
 import { config } from '../config.js';
 import { applyQueueStatePath, type ApplyQueueEnv } from '../applyQueue/index.js';
 import { logger } from '../utils/index.js';
+import { hubAlerter } from './alert.js';
 import { JobTracker, type JournalResult } from './tracker.js';
 
 export interface JobTrackerEnv extends ApplyQueueEnv {
@@ -47,6 +48,16 @@ export function journalWriter(env: JobTrackerEnv, fetchImpl: typeof fetch = fetc
   };
 }
 
+/** The stopped-deploy DM goes to this process's own hub, so it gets an ID, a record and the repeat gate. */
+function alertSender() {
+  const { enabled, port, notifyToken } = config.httpServer;
+  if (!enabled || !notifyToken) {
+    logger.warn('[Jobs] no stopped-deploy DM: the HTTP server is off or NOTIFY_BEARER_TOKEN is unset');
+    return null;
+  }
+  return hubAlerter(`http://127.0.0.1:${port}/v1/post`, notifyToken, logger);
+}
+
 export function startJobTracker(env: JobTrackerEnv = process.env as JobTrackerEnv): void {
   if ((env.JOB_TRACKER || '').trim().toLowerCase() === 'off') return void logger.info('[Jobs] off (JOB_TRACKER=off)');
   const queueStatePath = applyQueueStatePath(env);
@@ -56,6 +67,7 @@ export function startJobTracker(env: JobTrackerEnv = process.env as JobTrackerEn
       repo: config.labAction.repo,
       token: () => mintRestartToken(),
       journal: journalWriter(env),
+      alert: alertSender(),
       statePath: join(dirname(queueStatePath), 'job-tracker.json'),
       queueStatePath,
       log: logger,

@@ -7,8 +7,9 @@
  * reads it, so one call answers "what is running, what waits, what failed".
  *
  * When a run ends, it writes one entry to the Hippocampus journal, tagged `job-ended` and with the run's PET
- * key and change, so the thread that owns the item reads it without polling. It sends nothing to Discord:
- * a tap and a failure Pedro must act on keep their own paths.
+ * key and change, so the thread that owns the item reads it without polling.
+ *
+ * When a deploy fails, it also DMs Pedro once, through the hub (alert.ts). Nothing else here reaches Discord.
  *
  * ⚠ GITHUB IS THE SOURCE, NOT THE RUNNER. A runner that dies or a run that is cancelled cannot report its
  * own end. GitHub can, so nothing here waits on a runner to push. A run GitHub still calls `queued` past
@@ -23,6 +24,7 @@
  */
 import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
 import { GITHUB_API, githubHeaders } from '../vendors/github.js';
+import { isDeploy, stoppedAlert, type Alert } from './alert.js';
 
 const TIMEOUT_MS = 15_000;
 /** Runs created this long ago are listed, and an ended run is kept this long after its end once its entry is written. */
@@ -44,6 +46,8 @@ const PAGES_MAX = 3;
 const DETAIL_PER_PASS = 5;
 /** Passes a failed run's jobs read is tried before its entry is written without the failed step. */
 const JOBS_TRIES = 3;
+/** A deploy that failed longer ago than this is old news: no DM, such as after a restart or a newly tracked workflow. */
+export const ALERT_MAX_AGE_MS = 2 * 3_600_000;
 /** Ended runs remembered, so a restart does not write their entries again. */
 const SEEN_MAX = 2_000;
 
@@ -59,6 +63,13 @@ export const LAB_WORKFLOWS = new Set([
   'deploy-offsite-watchdog.yml',
   'deploy-lab-watchdog.yml',
   'terraform.yml',
+  'deploy-backup-store.yml',
+  'deploy-codex-248.yml',
+  'deploy-metrics.yml',
+  'deploy-minio-data.yml',
+  'deploy-plane.yml',
+  'deploy-staging-249.yml',
+  'deploy-uptime-kuma.yml',
 ]);
 
 
@@ -133,7 +144,9 @@ export interface TrackerDeps {
    * journal refused the text itself (its secret scan), so the tracker writes the minimal entry instead. Null: no journal.
    */
   journal: ((text: string, tags: string[]) => Promise<JournalResult>) | null;
-  /** The tracker's own file: which ended runs it has written. */
+  /** DMs Pedro about a stopped deploy. False: not sent, so it is tried on the next pass. Null or unset: no DM. */
+  alert?: ((a: Alert) => Promise<boolean>) | null;
+  /** The tracker's own file: which ended runs it has written, and which failures it has sent. */
   statePath: string;
   /** The apply queue's state file, read only, to name the queue a run belongs to. Empty when there is none. */
   queueStatePath: string;
@@ -199,6 +212,8 @@ export class JobTracker {
   /** Keyed by endKey, so a re-run never shows the first attempt's failure. */
   private failed = new Map<string, { job: string; step: string | null }>();
   private seen = new Set<string>();
+  /** Failed ends already sent or deliberately not sent. Apart from `seen`, so a journal outage never repeats a DM. */
+  private alerted = new Set<string>();
   private primed: boolean;
   private busy = false;
   /** When each unfinished run was last read by id, so the oldest goes first. */
@@ -214,8 +229,9 @@ export class JobTracker {
     // With no file this is the first start: the runs that ended before it are recorded as seen, not written.
     this.primed = existsSync(d.statePath);
     if (this.primed) {
-      const raw = JSON.parse(readFileSync(d.statePath, 'utf8')) as { seen?: string[] };
+      const raw = JSON.parse(readFileSync(d.statePath, 'utf8')) as { seen?: string[]; alerted?: string[] };
       for (const key of raw.seen ?? []) this.seen.add(String(key));
+      for (const key of raw.alerted ?? []) this.alerted.add(String(key));
     }
   }
 
@@ -248,6 +264,7 @@ export class JobTracker {
       examined.refreshed = await this.refreshUnlisted(listed);
       this.prune(listed);
       examined.detailed = await this.detailFailures();
+      await this.alertStopped();
       await this.writeEnded();
       this.lastError = null;
       this.readAt = this.now();
@@ -363,6 +380,38 @@ export class JobTracker {
     return n;
   }
 
+  /** One DM per deploy that failed. It does not depend on the journal. */
+  private async alertStopped(): Promise<void> {
+    if (!this.d.alert) return;
+    let changed = false;
+    for (const r of [...this.runs.values()].sort((a, b) => a.id - b.id)) {
+      const key = endKey(r);
+      if (stateOf(r, this.now()) !== 'failed' || this.alerted.has(key)) continue;
+      const job = this.toJob(r);
+      const old = !this.primed || this.now() - Date.parse(r.updated_at) > ALERT_MAX_AGE_MS;
+      if (!old && isDeploy(job)) {
+        // The failed step goes in the message, so a run waits for its detail.
+        if (!this.failed.has(key)) continue;
+        if (!(await this.rejected(r.id)) && !(await this.d.alert(stoppedAlert(job)))) continue;
+      }
+      this.alerted.add(key);
+      changed = true;
+    }
+    if (changed) this.save();
+  }
+
+  /** True when Pedro rejected the run's tap: he stopped it, so he needs no message. A failed read says false. */
+  private async rejected(id: number): Promise<boolean> {
+    try {
+      const res = await this.gh(`/actions/runs/${id}/approvals`);
+      if (!res.ok) return false;
+      const body = (await res.json()) as Array<{ state?: string }>;
+      return Array.isArray(body) && body.some((a) => a.state === 'rejected');
+    } catch {
+      return false;
+    }
+  }
+
   /** One journal entry per run that ended since it was last seen. A failed run waits for its detail. */
   private async writeEnded(): Promise<void> {
     let changed = false;
@@ -394,13 +443,17 @@ export class JobTracker {
   }
 
   private save(): void {
+    // `primed` is read from the file's presence, so a save before the first full pass would skip that pass's seeding.
+    if (!this.primed) return;
     const byId = (k: string) => Number(k.split(':')[0]);
     const seen = [...this.seen].sort((a, b) => byId(b) - byId(a)).slice(0, SEEN_MAX);
     this.seen = new Set(seen);
+    const alerted = [...this.alerted].sort((a, b) => byId(b) - byId(a)).slice(0, SEEN_MAX);
+    this.alerted = new Set(alerted);
     const tmp = `${this.d.statePath}.tmp`;
     const fd = openSync(tmp, 'w', 0o600);
     try {
-      writeSync(fd, JSON.stringify({ seen }));
+      writeSync(fd, JSON.stringify({ seen, alerted }));
       fsyncSync(fd);
     } finally {
       closeSync(fd);
