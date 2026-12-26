@@ -774,22 +774,12 @@ jobs:
       # ⚠ python:3.12-slim from Docker Hub, NOT docker.pdlab.dev. registry-106 will not
       # restore, so a private image cannot be pulled and is cached on neither runner.
       #
-      # ⚠ THE GALAXY INSTALL RETRIES ON PURPOSE (PET-583). The .50 LAN's IPv4 egress resets
-      # about one connection in ten to galaxy's S3 redirect target, from runner-232 and
-      # runner-233 alike. The deploy of PET-579's merge failed three times on it. The Mac,
-      # on the .86 mesh, saw no reset in ten tries, so the network is at fault, not the
-      # unpinned versions. Five attempts, then a real failure.
-      #
-      # ⚠ GALAXY CAN BE DOWN, NOT ONLY FLAKY (PET-701). galaxy.ansible.com answered HTTP 500
-      # for the same artifact on 2026-10-24, so retries alone failed three deploys. The deploy
-      # installs the `ansible` package, whose bundled collections cover community.general
-      # and ansible.posix, and scripts/install-ansible-collections.sh tries Galaxy first,
-      # then falls back to the bundle and checks both are present.
+      # The collections come from petedio-iac's ansible/requirements.yml, which installs only
+      # the copies in its ansible/vendor, so a Galaxy outage cannot block this deploy (PET-1379).
       - name: Deploy to media-dash-237
         run: |
           docker run --rm --network host \
             -v "$PWD/iac:/iac:ro" \
-            -v "$PWD/pete-bot/scripts:/scripts:ro" \
             -v "$PWD/pete-bot:/src:ro" \
             -v "$PWD/llm:/llm:ro" \
             -v "$RUNNER_TEMP/lxc_ssh_key:/key:ro" \
@@ -800,7 +790,7 @@ jobs:
             python:3.12-slim sh -c \
             "apt-get update -q >/dev/null && apt-get install -y -q openssh-client rsync >/dev/null && \
              pip install -q ansible && \
-             sh /scripts/install-ansible-collections.sh && \
+             ansible-galaxy collection install -r requirements.yml && \
              if ansible-playbook -i inventory/ playbooks/configure-pete-bot.yml --list-hosts | grep -q 'hosts (0):'; then \
                echo '::error title=deploy::No hosts matched. The inventory does not carry media_dash.'; exit 1; \
              fi && \
