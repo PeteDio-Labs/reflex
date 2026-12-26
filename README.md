@@ -143,6 +143,11 @@ after `petedillo` approved that head on GitHub. The list is in code (`HUMAN_APPR
 a missing setting cannot turn it off. GitHub does not let an author approve their own PR, so a PR
 opened under `petedillo` waits for its owner to merge it.
 
+So that he can approve them, a thread opens those PRs with the lab tool `open_pr`, which calls
+`POST /v1/open-pr` (PET-1384). The desk App is then the author. The route takes the Codex review
+bearer, opens only those two repositories from `pet-*`, `pdl-*` or `claude/*` branches, and runs
+`petedio-pm`'s change check first.
+
 `DESK_QUEUE_REPOS` names the repos whose default branch has a merge queue. There the desk
 approves and adds the PR to the queue, and GitHub merges it after the queue's checks. Turn
 the queue on in GitHub and set this together: with a queue on, a direct merge is refused.

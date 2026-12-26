@@ -99,6 +99,13 @@ export interface GitHubAppOptions {
   now?: () => number;
 }
 
+interface RawCreated {
+  number: number;
+  html_url: string;
+  user: { login: string } | null;
+}
+const created = (r: RawCreated) => ({ number: r.number, url: r.html_url, author: r.user?.login ?? '' });
+
 export class GitHubApp {
   private token: { value: string; expiresAt: number } | null = null;
   private readonly fetchImpl: Fetch;
@@ -165,6 +172,21 @@ export class GitHubApp {
 
   private repoPath(repo: string): string {
     return `/repos/${this.opts.org}/${repo}`;
+  }
+
+  /** The open PR whose head is this branch of this repository, or null. */
+  async openPullFor(repo: string, branch: string): Promise<{ number: number; url: string; author: string } | null> {
+    const raw = await this.json<RawCreated[]>(`looking for ${repo}'s open PR from ${branch}`, `${this.repoPath(repo)}/pulls?state=open&head=${this.opts.org}:${encodeURIComponent(branch)}`);
+    return raw[0] ? created(raw[0]) : null;
+  }
+
+  async aheadBy(repo: string, base: string, branch: string): Promise<number> {
+    const r = await this.json<{ ahead_by: number }>(`comparing ${branch} with ${base}`, `${this.repoPath(repo)}/compare/${encodeURIComponent(base)}...${encodeURIComponent(branch)}`);
+    return r.ahead_by;
+  }
+
+  async createPull(repo: string, head: string, base: string, title: string, body: string): Promise<{ number: number; url: string; author: string }> {
+    return created(await this.json<RawCreated>(`opening a PR in ${repo} from ${head}`, `${this.repoPath(repo)}/pulls`, { method: 'POST', body: { title, head, base, body } }));
   }
 
   async listOpenPulls(repo: string): Promise<PullSummary[]> {

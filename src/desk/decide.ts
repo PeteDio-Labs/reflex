@@ -29,6 +29,8 @@ export const HOLD_LABEL = 'merge-desk/hold';
  * approves one itself (Pedro, 2026-12-26). In code, so no missing setting turns it off.
  */
 export const HUMAN_APPROVAL_REPOS: ReadonlySet<string> = new Set(['petedio-iac', 'petedio-media-iac']);
+/** The desk's own App, which opens PRs in those repositories (PET-1384). */
+export const DESK_APP_LOGIN = 'pete-bot-merge-desk[bot]';
 export const HUMAN_APPROVERS: ReadonlySet<string> = new Set(['petedillo']);
 
 /** True when an approver's newest review that takes a side approves exactly this head. */

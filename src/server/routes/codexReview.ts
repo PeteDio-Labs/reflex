@@ -25,7 +25,7 @@ const Body = z.object({
 });
 const Query = z.object({ repo: z.string().regex(REPO_NAME), pr: z.coerce.number().int().min(1) });
 
-function authorized(req: Request): boolean {
+export function authorized(req: Request): boolean {
   const expected = config.httpServer.codexReviewToken;
   const got = (req.header('authorization') ?? '').replace(/^Bearer\s+/i, '');
   if (!expected || got.length !== expected.length) return false;
