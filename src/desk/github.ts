@@ -299,6 +299,32 @@ export class GitHubApp {
     }
   }
 
+  /**
+   * Every check the branch requires, from classic protection and from rulesets. `requiredChecks`
+   * answers null for a failed read and for no classic protection alike, so a queue request reads
+   * this instead: the branch itself says whether it is protected (Contents read is enough). An
+   * empty list means neither requires a check. Null means a read failed or came back unclear.
+   */
+  async branchChecks(repo: string, branch: string): Promise<string[] | null> {
+    try {
+      const name = encodeURIComponent(branch);
+      const b = await this.json<{ protected?: boolean; protection?: { required_status_checks?: { contexts?: string[]; checks?: { context: string }[] } } }>(
+        `reading ${repo}'s ${branch} branch`,
+        `${this.repoPath(repo)}/branches/${name}`,
+      );
+      if (typeof b.protected !== 'boolean' || (b.protected && !b.protection)) return null;
+      const classic = b.protection?.required_status_checks;
+      const rules = await this.pages<{ type?: string; parameters?: { required_status_checks?: { context: string }[] } }>(
+        `reading ${repo}'s ruleset rules`,
+        `${this.repoPath(repo)}/rules/branches/${name}`,
+      );
+      const ruled = rules.filter((r) => r.type === 'required_status_checks').flatMap((r) => r.parameters?.required_status_checks ?? []);
+      return [...new Set([...(classic?.contexts ?? []), ...[...(classic?.checks ?? []), ...ruled].map((c) => c.context)])];
+    } catch {
+      return null;
+    }
+  }
+
   /** Unresolved review threads. A thread on an outdated line still counts until someone resolves it. */
   async unresolvedThreads(repo: string, n: number): Promise<number> {
     const query = `query($owner:String!,$repo:String!,$n:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved}}}}}`;

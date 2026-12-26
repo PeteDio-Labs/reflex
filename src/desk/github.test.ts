@@ -39,6 +39,20 @@ describe('GitHubApp', () => {
     expect((calls[1]!.init.headers as Record<string, string>).Authorization).toBe('Bearer ghs_test');
   });
 
+  it('joins classic and ruleset requirements, and answers null when it cannot read them', async () => {
+    const read = async (branch: () => Response, rules: () => Response) => {
+      const { f } = fakeFetch((url) => (url.endsWith('/access_tokens') ? tokenResponse() : url.includes('/rules/') ? rules() : branch()));
+      return new GitHubApp({ appId: '1', installationId: '2', privateKeyPem: PEM, org: 'o', fetchImpl: f }).branchChecks('r', 'main');
+    };
+    const classic = () => Response.json({ protected: true, protection: { required_status_checks: { contexts: ['gate'], checks: [{ context: 'gate' }] } } });
+    const ruled = () => Response.json([{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'validate' }] } }, { type: 'deletion' }]);
+    expect(await read(classic, ruled)).toEqual(['gate', 'validate']);
+    expect(await read(() => Response.json({ protected: false }), () => Response.json([]))).toEqual([]);
+    expect(await read(() => new Response('x', { status: 502 }), ruled)).toBeNull();
+    expect(await read(classic, () => new Response('x', { status: 403 }))).toBeNull();
+    expect(await read(() => Response.json({ protected: true }), ruled)).toBeNull();
+  });
+
   it('pins the squash merge to the SHA it was given', async () => {
     const { f, calls } = fakeFetch((url) => (url.endsWith('/access_tokens') ? tokenResponse() : Response.json({ sha: 'm'.repeat(40), merged: true })));
     const gh = new GitHubApp({ appId: '1', installationId: '2', privateKeyPem: PEM, org: 'PeteDio-Labs', fetchImpl: f });
