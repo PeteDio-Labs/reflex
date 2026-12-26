@@ -2,7 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { endedTags, endedText, JobTracker, minimalText, parseStamp, STALE_MS, STALE_RUNNING_MS, stateOf } from './tracker.js';
+import { isDeploy, type Alert } from './alert.js';
+import { ALERT_MAX_AGE_MS, endedTags, endedText, JobTracker, minimalText, parseStamp, STALE_MS, STALE_RUNNING_MS, stateOf } from './tracker.js';
 
 const T0 = Date.parse('2026-12-24T20:00:00Z');
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -142,7 +143,7 @@ describe('JobTracker', () => {
     expect(s.jobs.map((j) => [j.id, j.state])).toEqual([[3, 'waiting'], [1, 'running']]);
     expect(s.counts.running).toBe(1);
     expect(s.counts.waiting).toBe(1);
-    expect(s.examined.queries).toBe(13);
+    expect(s.examined.queries).toBe(20);
     expect(s.examined.runs).toBeGreaterThanOrEqual(3);
     expect(s.jobs[1]!.pet).toBe('PET-1258');
     expect(s.jobs[1]!.change).toBe('CHG-0030');
@@ -447,5 +448,64 @@ describe('the journal entry', () => {
     expect(minimalText(job)).toBe('Lab job failed: petedio-iac run 51665281769, attempt 1. For PET-1076 on CHG-0002. The journal refused the full entry; read it with list_lab_jobs.');
     expect(text).toContain('petedio-iac run 51665281769');
     expect(text).toContain('services/ configure-very-long-service-name-gateway-252.yml');
+  });
+});
+
+describe('stopped deploy', () => {
+  const failedRun = (over: Partial<FakeRun> = {}) =>
+    run(7, { path: '.github/workflows/deploy-uptime-kuma.yml', display_title: 'deploy-uptime-kuma', status: 'completed', conclusion: 'failure', ...over });
+
+  function alertWorld(over: Partial<FakeRun> = {}, send = true) {
+    const { w, tracker } = world({ noJournal: true });
+    const sent: Alert[] = [];
+    const state = { send };
+    (tracker as unknown as { d: { alert: (a: Alert) => Promise<boolean> } }).d.alert = async (a) => {
+      if (state.send) sent.push(a);
+      return state.send;
+    };
+    w.runs = [failedRun(over)];
+    w.jobs.set(7, [{ name: 'deploy', conclusion: 'failure', steps: [{ name: 'Deploy uptime-kuma', conclusion: 'failure' }] }]);
+    return { w, tracker, sent, state };
+  }
+
+  test('one message, with the failed step and the run link', async () => {
+    const { tracker, sent } = alertWorld();
+    await tracker.tick();
+    await tracker.tick();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.message).toContain('A deploy stopped: deploy-uptime-kuma.');
+    expect(sent[0]!.message).toContain('"Deploy uptime-kuma"');
+    expect(sent[0]!.url).toContain('/actions/runs/7');
+  });
+
+  test('a message the hub did not send is tried again', async () => {
+    const { tracker, sent, state } = alertWorld({}, false);
+    await tracker.tick();
+    state.send = true;
+    await tracker.tick();
+    expect(sent).toHaveLength(1);
+  });
+
+  test('a read, a success and an old failure stay quiet', async () => {
+    for (const over of [
+      { path: '.github/workflows/lab-action.yml', display_title: 'lab-action playbook_check x.yml [solo PET-1]' },
+      { conclusion: 'success' },
+      { updated_at: iso(T0 - ALERT_MAX_AGE_MS - 1) },
+    ]) {
+      const { tracker, sent } = alertWorld(over);
+      await tracker.tick();
+      expect(sent).toHaveLength(0);
+    }
+  });
+
+  test('a playbook apply is a deploy, pull request CI and the patch window are not', () => {
+    const j = (workflow: string, title: string, event = 'workflow_dispatch') => isDeploy({ workflow, title, event });
+    expect(j('lab-action.yml', 'lab-action playbook_apply a.yml [solo PET-1]')).toBe(true);
+    expect(j('terraform.yml', 'x', 'push')).toBe(true);
+    expect(j('terraform.yml', 'x', 'merge_group')).toBe(false);
+    expect(j('lab-window.yml', 'lab-window dispatch apps')).toBe(false);
+    expect(j('keys.yml', 'keys list [r1]')).toBe(false);
+    expect(j('rotate-secret.yml', 'rotate-secret plan lxc-ssh')).toBe(false);
+    expect(j('rotate-secret.yml', 'rotate-secret rotate lxc-ssh')).toBe(true);
   });
 });

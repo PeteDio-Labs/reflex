@@ -44,6 +44,7 @@ import { askQwenTool } from './tools/askQwen.js';
 import { cortexStatusTool, embedTool, transcribeTool } from './tools/labModels.js';
 import { askClaudeTool, claudeBatchReadTool, claudeBatchSubmitTool, claudeUsageTool } from './tools/askClaude.js';
 import { busInboxTool } from './tools/busInbox.js';
+import { runBellWatch } from './bellWatch.js';
 import { catchUpTool, journalAppendTool, journalReadTool, noteReadTool, noteWriteTool, notesListTool } from './tools/hippocampus.js';
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
 import { glanceTool } from './tools/glance.js';
@@ -272,6 +273,19 @@ if (cfg.hippocampusTidy && cfg.drift.notifyUrl && cfg.drift.notifyToken) {
   log('host watchdog scheduled', { everyMinutes: 10, state: wdCfg.statePath });
 }
 
+// The bell watch (CHG-0015): a bus entry for `chat-NNNN` rings that chat through Reflex. Every 3 minutes, one run at a time.
+if (cfg.hippocampus && cfg.drift.notifyUrl && cfg.drift.notifyToken) {
+  const bellCfg = { hippocampus: cfg.hippocampus, notifyUrl: cfg.drift.notifyUrl, notifyToken: cfg.drift.notifyToken };
+  const rungKeys = new Set<string>();
+  const runBell = singleFlight(() => runBellWatch(bellCfg, rungKeys));
+  setInterval(() => {
+    runBell()
+      .then((o) => log('bell watch', { summary: o.line }))
+      .catch((err) => log('bell watch failed', { level: 'error', error: (err as Error).message }));
+  }, 3 * 60_000);
+  log('bell watch scheduled', { everyMinutes: 3 });
+}
+
 // The overnight log digest (PET-1151). Needs Loki, the tidy token (it writes the proposals note) and the gateway.
 if (cfg.logDigest.mode === 'on') {
   if (cfg.hippocampusTidy && cfg.llmGateway && cfg.loki) {
@@ -465,13 +479,13 @@ if (cfg.mcp) {
   // Pedro 2026-12-21: a session can ping him through the hub. Same bearer the drift check holds; it opens /v1/notify and /v1/post only.
   mcpTools.set('notify_pedro', notifyPedroTool(cfg.drift.notifyUrl, cfg.drift.notifyToken));
   if (renderQueue) mcpTools.set('render_scene', renderSceneTool(renderQueue));
-  // The prove-it checks. Reflex listens on this host, at the origin the tracker is read from. The planner gets no config until its first run is decided.
+  // The prove-it checks. Reflex listens on this host, at the origin the tracker is read from. The planner stays not_run until the deploy passes its token.
   const hippocampus = cfg.hippocampus;
   const proveRunner = new ProveRunner({
     checks: {
       recall: recallCheck(cfg.search),
       reflex: reflexCheck({ baseUrl: new URL(cfg.trackerUrl).origin, askToken: cfg.askToken, loki: cfg.loki }),
-      planner: plannerCheck(null),
+      planner: plannerCheck(cfg.llmGateway && cfg.proveProposalToken ? { gatewayUrl: cfg.llmGateway.url, token: cfg.proveProposalToken } : null),
       media: mediaCheck(cfg.tracerr ?? null),
       backups: backupsCheck(cfg.kuma),
       vault: vaultCheck(cfg.vault, secrets),

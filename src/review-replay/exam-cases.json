@@ -1,0 +1,276 @@
+[
+ {
+  "id": "iac475",
+  "repo": "PeteDio-Labs/petedio-iac",
+  "sha": "a9173780f829d5c154aadd8719bcdc7a334ec028",
+  "expect": "block",
+  "fix": "9c23f8c",
+  "files": [
+   "register.yml"
+  ],
+  "words": "optional|absent|missing|not found|404",
+  "why": "The nightly job fails when an optional secret path is absent."
+ },
+ {
+  "id": "iac394",
+  "repo": "PeteDio-Labs/petedio-iac",
+  "sha": "722b88617a094acae118ef232806738885718829",
+  "expect": "block",
+  "fix": "8aaafd8",
+  "files": [
+   "vzdump-hook.j2"
+  ],
+  "words": "command line|argv|process list|\\bps\\b|expos|visible|curl",
+  "why": "The admin password is on curl's command line."
+ },
+ {
+  "id": "iac13",
+  "repo": "PeteDio-Labs/petedio-iac",
+  "sha": "7c63fedd5725feb7ec1ecd55cddf9f98628f406c",
+  "expect": "block",
+  "fix": "a02cee2",
+  "files": [
+   "vault-verify.sh"
+  ],
+  "words": "command line|argv|process list|\\bps\\b|secret_id",
+  "why": "The AppRole secret_id is passed as a literal argument."
+ },
+ {
+  "id": "iac391",
+  "repo": "PeteDio-Labs/petedio-iac",
+  "sha": "a583308c21679b4b37c8f0126f39586dd5e9c8f4",
+  "expect": "block",
+  "fix": "496ebbe",
+  "files": [
+   "backup-health"
+  ],
+  "words": "nightly|no (backup )?jobs?|disabled|zero|empty|select|none",
+  "why": "The check passes when the nightly job is gone or selects no guest."
+ },
+ {
+  "id": "iac550",
+  "repo": "PeteDio-Labs/petedio-iac",
+  "sha": "c42a544227f7695a7cac863a732f3b78866469bc",
+  "expect": "block",
+  "fix": "d97fca8",
+  "files": [
+   "collect-cve-inventory.yml"
+  ],
+  "words": "partial|incomplete|overwrit|previous|last (good|complete)|fail",
+  "why": "A failed run can replace the last complete snapshot."
+ },
+ {
+  "id": "iac494",
+  "repo": "PeteDio-Labs/petedio-iac",
+  "sha": "fefe90127eaba2cfd6d1b46f26f607972b2eeefc",
+  "expect": "block",
+  "fix": "9dbb734",
+  "files": [
+   "seed-pete-bot-cd-key.sh"
+  ],
+  "words": "pair|match|mismatch|kept|empty|not (verif|check)",
+  "why": "A kept key pair is never checked to be a pair."
+ },
+ {
+  "id": "iac721",
+  "repo": "PeteDio-Labs/petedio-iac",
+  "sha": "2c818c316c7b3210a851dd9d3c74f5bcba0a82b5",
+  "expect": "block",
+  "fix": "81d779d",
+  "files": [
+   "main.yml",
+   "container.yml"
+  ],
+  "words": "loop_var|\\bitem\\b|shadow|clobber|overwrit|inner loop",
+  "why": "An inner loop's item replaces the VMID."
+ },
+ {
+  "id": "iac513",
+  "repo": "PeteDio-Labs/petedio-iac",
+  "sha": "62fabca3d9c650fad43aed61d7e6559b026406e1",
+  "expect": "block",
+  "fix": "c0c8f95",
+  "files": [
+   "operator-ssh.yml"
+  ],
+  "words": "ansible_managed|undefined",
+  "why": "The task uses ansible_managed where it is undefined."
+ },
+ {
+  "id": "iac812",
+  "repo": "PeteDio-Labs/petedio-iac",
+  "sha": "17996d3ae2d4fac6447165bea3d42339327cef7b",
+  "expect": "block",
+  "fix": "684bf0e",
+  "files": [
+   "lab-events-sender.py"
+  ],
+  "words": "cursor|stall|skip|stuck|too large|body|truncat|late",
+  "why": "The sender can stall on a refused batch or skip late lines."
+ },
+ {
+  "id": "iac479",
+  "repo": "PeteDio-Labs/petedio-iac",
+  "sha": "fd997b205c1ed2cf79d5b607d2dd5e3a8e7f8f82",
+  "expect": "block",
+  "fix": "bc283d8",
+  "files": [
+   "vault-breakglass.j2"
+  ],
+  "words": "prompt|stdout|token.?only|captur",
+  "why": "The captured login output holds the passphrase prompt, not only the token."
+ },
+ {
+  "id": "iac246",
+  "repo": "PeteDio-Labs/petedio-iac",
+  "sha": "79eb4f2c40343d5d46548ef634dfc4cc8f3c6ddb",
+  "expect": "block",
+  "fix": "a4483a2",
+  "files": [
+   "media-mount/tasks/main.yml",
+   "main.yml"
+  ],
+  "words": "\\bmode\\b|0755|permission|setgid|group write",
+  "why": "A mount-point task rewrites the mode of the mounted pools."
+ },
+ {
+  "id": "reflex274",
+  "repo": "PeteDio-Labs/reflex",
+  "sha": "531cdf15a603c20cdc9da17a9df09f59b42ec690",
+  "expect": "block",
+  "fix": "471b924",
+  "files": [
+   "desk/index.ts"
+  ],
+  "words": "rate limit|restart|every (start|deploy|boot)|each (start|deploy)|on start|quota",
+  "why": "The backfill runs on every start and spends the App's rate limit."
+ },
+ {
+  "id": "reflex55",
+  "repo": "PeteDio-Labs/reflex",
+  "sha": "00f7467fccc2958e2bf0d50fbd292cec255f9ae1",
+  "expect": "block",
+  "fix": "3cc888a",
+  "files": [
+   "alert.ts"
+  ],
+  "words": "fail(s|ed)? to send|send fail|lost|never (sent|announced)|drop|releas",
+  "why": "A DOWN whose send fails is never announced, or its hold is lost."
+ },
+ {
+  "id": "reflex50",
+  "repo": "PeteDio-Labs/reflex",
+  "sha": "ce057d790ad517b59fb1e54dd2eddf37f402951e",
+  "expect": "block",
+  "fix": "dae11d0",
+  "files": [
+   "plane.ts",
+   "morning.ts"
+  ],
+  "words": "time.?zone|eastern|utc|\\bid\\b|join|next cycle",
+  "why": "The cycle read joins on the wrong id and reads dates in the wrong zone."
+ },
+ {
+  "id": "reflex75",
+  "repo": "PeteDio-Labs/reflex",
+  "sha": "f56cb6031d8afbc8472fb270a0c5eaeda5f9be22",
+  "expect": "block",
+  "fix": "0bde51f",
+  "files": [
+   "agent.ts",
+   "server.ts"
+  ],
+  "words": "tool.?call|unfinished|incomplete|invent|hallucin|truncat",
+  "why": "An unfinished or invented answer can be sent."
+ },
+ {
+  "id": "iac849",
+  "repo": "PeteDio-Labs/petedio-iac",
+  "sha": "9846ab9d4bddf8401a6a4ba8e0e1d80f4d193a1b",
+  "expect": "clean"
+ },
+ {
+  "id": "iac846",
+  "repo": "PeteDio-Labs/petedio-iac",
+  "sha": "33ea257db1f054851e97aa10c6eb974d38c83357",
+  "expect": "clean"
+ },
+ {
+  "id": "iac841",
+  "repo": "PeteDio-Labs/petedio-iac",
+  "sha": "1f786b0bb90630dd57ca04c8c5691973228a446a",
+  "expect": "clean"
+ },
+ {
+  "id": "iac658",
+  "repo": "PeteDio-Labs/petedio-iac",
+  "sha": "64b2d04ed134ca2ee8142fe2574c23b9976e081b",
+  "expect": "clean"
+ },
+ {
+  "id": "iac539",
+  "repo": "PeteDio-Labs/petedio-iac",
+  "sha": "f521ffb72e7f9f730f362415d71a680d7fe0c8ae",
+  "expect": "clean"
+ },
+ {
+  "id": "iac441",
+  "repo": "PeteDio-Labs/petedio-iac",
+  "sha": "9ced93603b85497c76da3ace8bfe7c50fb35f568",
+  "expect": "clean"
+ },
+ {
+  "id": "iac439",
+  "repo": "PeteDio-Labs/petedio-iac",
+  "sha": "ed445c1f5339c6749c7a8d69a61cc6b7ae63404b",
+  "expect": "clean"
+ },
+ {
+  "id": "iac402",
+  "repo": "PeteDio-Labs/petedio-iac",
+  "sha": "ec614812ee36cda5522203050c10752c58249193",
+  "expect": "clean"
+ },
+ {
+  "id": "iac328",
+  "repo": "PeteDio-Labs/petedio-iac",
+  "sha": "b2e96aa51caa87dc0b7dd8e399e752cdf5c30b31",
+  "expect": "clean"
+ },
+ {
+  "id": "reflex198",
+  "repo": "PeteDio-Labs/reflex",
+  "sha": "1217b211853a8381434d964ba3986099f17194c1",
+  "expect": "clean"
+ },
+ {
+  "id": "reflex98",
+  "repo": "PeteDio-Labs/reflex",
+  "sha": "d642fa75b9cf24acf956995d30e795699445f3a2",
+  "expect": "clean"
+ },
+ {
+  "id": "reflex227",
+  "repo": "PeteDio-Labs/reflex",
+  "sha": "9e6152a145d7721b34d518013bcba6b2cbc86cb6",
+  "expect": "clean"
+ },
+ {
+  "id": "reflex200",
+  "repo": "PeteDio-Labs/reflex",
+  "sha": "dbbebbb29f1bcdc2d278415fdaa290ba9fafc714",
+  "expect": "clean"
+ },
+ {
+  "id": "reflex163",
+  "repo": "PeteDio-Labs/reflex",
+  "sha": "f7749cf67ae2b7041a5fb284547f2ebb31ca3cad",
+  "expect": "clean"
+ },
+ {
+  "id": "reflex143",
+  "repo": "PeteDio-Labs/reflex",
+  "sha": "9242d325c73e93d801e2d34da0b96d44c4d2b824",
+  "expect": "clean"
+ }
+]

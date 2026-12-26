@@ -8,7 +8,8 @@
  * certificate.
  *
  * ⚠ DEFAULT DENY. A tool is reachable only when a service below names it, the caller is granted that
- * service, and the tool is read-only. The one write is a message into the shared journal space, under a `write` level.
+ * service, and the tool is read-only. A `write` level adds the only two writes: a message into the shared journal
+ * space, and a request for one movie or show (capped at REQUESTS_PER_DAY).
  * A new lab tool reaches no agent until someone adds it here.
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
@@ -24,10 +25,11 @@ export const BARRIER_SERVICES = {
 } as const satisfies Record<string, readonly string[]>;
 
 /**
- * The write tools a `write` level adds, by service. Only the shared journal space has one (PET-1286): the
- * journal service itself limits the caller to its own tag, so this cannot reach Claude's journal.
+ * The write tools a `write` level adds, by service. In the shared journal space (PET-1286) the journal
+ * service itself limits the caller to its own tag, so this cannot reach Claude's journal. On media,
+ * tracerr limits the `barrier` caller to `request_media`, so it cannot delete, replace or update.
  */
-const BARRIER_WRITE_TOOLS: Partial<Record<keyof typeof BARRIER_SERVICES, readonly string[]>> = { journal: ['send_message'] };
+const BARRIER_WRITE_TOOLS: Partial<Record<keyof typeof BARRIER_SERVICES, readonly string[]>> = { media: ['request_media'], journal: ['send_message'] };
 
 export type BarrierService = keyof typeof BARRIER_SERVICES;
 
@@ -35,6 +37,8 @@ const CALLER = /^[a-z][a-z0-9-]{1,30}$/;
 const MIN_TOKEN = 32;
 const MAX_BODY_BYTES = 8 * 1024;
 const CALLS_PER_MINUTE = 30;
+/** Live media requests per caller in 24 hours, because each one can fill disk. In memory: a restart clears it. */
+const REQUESTS_PER_DAY = 10;
 
 export interface BarrierConfig {
   port: number;
@@ -122,6 +126,7 @@ export function createBarrierHandler(deps: BarrierDeps): (req: Request) => Promi
   const log = deps.log ?? (() => {});
   const now = deps.now ?? Date.now;
   const recent = new Map<string, number[]>();
+  const requested = new Map<string, number[]>();
 
   const identify = (req: Request) => {
     const bearer = /^Bearer\s+(\S+)$/i.exec(req.headers.get('authorization') ?? '')?.[1];
@@ -157,6 +162,15 @@ export function createBarrierHandler(deps: BarrierDeps): (req: Request) => Promi
     const over = calls.length + cost > CALLS_PER_MINUTE;
     if (!over) for (let i = 0; i < cost; i++) calls.push(now());
     recent.set(caller, calls);
+    return over;
+  };
+
+  const overDailyRequests = (caller: string) => {
+    const since = now() - 86_400_000;
+    const made = (requested.get(caller) ?? []).filter((t) => t > since);
+    const over = made.length >= REQUESTS_PER_DAY;
+    if (!over) made.push(now());
+    requested.set(caller, made);
     return over;
   };
 
@@ -219,6 +233,13 @@ export function createBarrierHandler(deps: BarrierDeps): (req: Request) => Promi
     }
     const extra = name === 'get_plane_item' ? (fields.keys?.length ?? 1) - 1 : 0;
     if (extra > 0 && overLimit(caller.name, extra)) return tooMany(caller.name);
+
+    // A search and a dry run file nothing, so only a live request counts.
+    const live = name === 'request_media' && (parsed.data as { tmdb_id?: number; dry_run?: boolean });
+    if (live && live.tmdb_id !== undefined && live.dry_run !== true && overDailyRequests(caller.name)) {
+      log('barrier refused', { caller: caller.name, status: 429 });
+      return json({ error: `over ${REQUESTS_PER_DAY} media requests in 24 hours; ask Pedro` }, 429);
+    }
 
     const result = await callTool(tool, input);
     // Names and outcomes only: an input can carry a title or a query, and an output is lab data.

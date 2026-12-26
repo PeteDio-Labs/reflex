@@ -886,6 +886,55 @@ describe('a hosted line never outranks another review', () => {
   });
 });
 
+describe('repos that wait for a person to approve (2026-12-26)', () => {
+  const iac = 'petedio-iac';
+  const desk = (store = new DeskStore(':memory:')) => {
+    gh.pull = { ...gh.pull, headRepo: `PeteDio-Labs/${iac}` };
+    return makeDesk({ repos: [iac] }, store);
+  };
+  const approval = (state: string, commitId = HEAD, at = '2026-10-16T03:00:00Z', author = 'petedillo'): Review => ({ ...codexReview('No blocking findings', commitId, at), author, state, body: '' });
+
+  it('neither approves nor merges without one, and says so once', async () => {
+    const d = desk();
+    await d.evaluate(iac, 5);
+    await d.evaluate(iac, 5);
+    expect(gh.approvals).toEqual([]);
+    expect(gh.merges).toEqual([]);
+    expect(gh.comments.filter((c) => c.includes('does not approve or merge'))).toHaveLength(1);
+  });
+
+  it('merges an approved head without approving it itself', async () => {
+    gh.reviews = [codexReview('No blocking findings'), approval('APPROVED')];
+    await desk().evaluate(iac, 5);
+    expect(gh.approvals).toEqual([]);
+    expect(gh.merges).toEqual([HEAD]);
+  });
+
+  it('takes a queued head out when the approval is taken back', async () => {
+    gh.pull = { ...gh.pull, headRepo: `PeteDio-Labs/${iac}` };
+    gh.reviews = [codexReview('No blocking findings'), approval('APPROVED')];
+    const q = makeDesk({ repos: [iac], queueRepos: new Set([iac]) });
+    await q.poll();
+    expect(gh.queued).toBe(true);
+    gh.reviews = [codexReview('No blocking findings'), approval('DISMISSED')];
+    await q.poll();
+    expect(gh.queued).toBe(false);
+  });
+
+  it('counts no approval of an older head, from another login, or taken back', async () => {
+    for (const reviews of [
+      [approval('APPROVED', NEXT)],
+      [approval('APPROVED', HEAD, '2026-10-16T03:00:00Z', 'pete-bot-merge-desk[bot]')],
+      [approval('APPROVED'), approval('CHANGES_REQUESTED', HEAD, '2026-10-16T04:00:00Z')],
+      [approval('DISMISSED')],
+    ]) {
+      gh.reviews = [codexReview('No blocking findings'), ...reviews];
+      await desk().evaluate(iac, 5);
+      expect(gh.merges).toEqual([]);
+    }
+  });
+});
+
 describe('merge queue repos (CHG-0027)', () => {
   it('adds a PR to the queue once instead of merging it', async () => {
     const desk = makeDesk({ queueRepos: new Set([REPO]) });

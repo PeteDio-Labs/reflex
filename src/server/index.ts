@@ -31,6 +31,7 @@ import { startReconcile } from './reconcile.js';
 import { recentChanges } from '../changes/recent.js';
 import { triagerFromEnv } from './triage.js';
 import { createNotifyHandler } from './routes/notify.js';
+import { createBellHandler } from './routes/bell.js';
 import { synapsePoster } from '../hub/synapse.js';
 import type { SynapseGateway } from '../hub/synapseGateway.js';
 import { createPostHandler, discordPoster } from './routes/post.js';
@@ -38,10 +39,12 @@ import { keepNotifyReport, reportsDm } from '../reports/index.js';
 import { codexReviewHandler } from './routes/codexReview.js';
 import { trackerHandler } from './routes/tracker.js';
 import { jobsHandler } from './routes/jobs.js';
+import { createDeployStoppedHandler } from './routes/deployStopped.js';
+import { alertSender } from '../jobs/index.js';
 import { ChangesFile, lookupHandler, NeedsFile } from './routes/lookups.js';
 import { createProveAlertHandler } from './routes/prove.js';
 import { size as openIncidents, heldCount } from './alertStore.js';
-import { deskHealth } from '../desk/index.js';
+import { deskHealth, getDeskGithub } from '../desk/index.js';
 import { reportsHealth, weeklyHealth } from '../reports/index.js';
 import { asyncHandler } from './asyncHandler.js';
 
@@ -99,8 +102,14 @@ export function createApp(client: Client, synapseGateway: SynapseGateway | null 
   // ── Free-text notify, same bearer as /v1/alert (PET-579) ─────────
   app.post('/v1/notify', asyncHandler(createNotifyHandler(client, reportsDmOn() ? undefined : keepNotifyReport)));
 
+  // ── The bell: one id-only comment on the PR a chat registered (CHG-0015) ─
+  app.post('/v1/bell', asyncHandler(createBellHandler(() => getDeskGithub())));
+
   // ── The hub: severity in, ID and record out, a DM only for a page ─
   app.post('/v1/post', asyncHandler(createPostHandler(discordPoster(client, config.discord.ownerUserId), undefined, config.discord.synapseBotToken ? synapsePoster(config.discord.synapseBotToken, config.discord.ownerUserId, fetch, () => synapseGateway?.ready() ?? false) : null)));
+
+  // ── A deploy no App here can read reports its own failure, signed by GitHub's OIDC token ─
+  app.post('/v1/deploy-stopped', asyncHandler(createDeployStoppedHandler(alertSender())));
 
   // ── Second-opinion Codex review for a thread, via Pulse ──────
   app.post('/v1/codex-review', asyncHandler(codexReviewHandler()));

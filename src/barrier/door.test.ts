@@ -20,6 +20,7 @@ const tools = new Map([
   tool('query_logs'),
   tool('read_messages'),
   tool('send_message', { readOnly: false }),
+  tool('request_media', { readOnly: false, input: z.strictObject({ title: z.string().optional(), tmdb_id: z.number().optional(), dry_run: z.boolean().optional() }) }),
 ]);
 
 function door(grants: unknown = { muse: { media: 'read', search: 'off' } }, log: Array<[string, unknown]> = [], now?: () => number) {
@@ -40,7 +41,7 @@ describe('settings', () => {
     ['a caller with no grant entry', env({})],
     ['a grant with no token', env({ muse: {}, ghost: {} })],
     ['an unknown service', env({ muse: { vault: 'read' } })],
-    ['a write level on a service with no write tool', env({ muse: { media: 'write' } })],
+    ['a write level on a service with no write tool', env({ muse: { plane: 'write' } })],
   ])('refuses %s', (_name, e) => {
     expect(() => loadBarrierConfig(e)).toThrow('barrier settings are invalid');
   });
@@ -141,6 +142,23 @@ describe('the shared journal space', () => {
   test('read lists and reads, and cannot send', async () => {
     expect(await names({ muse: { journal: 'read' } })).toEqual(['read_messages']);
     expect((await door({ muse: { journal: 'read' } })('/api/tool/send_message', { method: 'POST' })).status).toBe(403);
+  });
+
+  test('media write adds only request_media, and read does not offer it', async () => {
+    expect(await names({ muse: { media: 'write' } })).toEqual(['list_queue', 'check_vpn', 'request_media']);
+    expect((await door({ muse: { media: 'read' } })('/api/tool/request_media', { method: 'POST' })).status).toBe(403);
+  });
+
+  test('ten live requests a day, while searches and dry runs stay free', async () => {
+    let at = 1_000_000;
+    const call = door({ muse: { media: 'write' } }, [], () => (at += 61_000));
+    const send = (body: unknown) => call('/api/tool/request_media', { method: 'POST', body: JSON.stringify(body) });
+    for (let i = 0; i < 10; i++) expect((await send({ tmdb_id: 1 })).status).toBe(200);
+    expect((await send({ tmdb_id: 1 })).status).toBe(429);
+    expect((await send({ title: 'Dune' })).status).toBe(200);
+    expect((await send({ tmdb_id: 1, dry_run: true })).status).toBe(200);
+    at += 86_400_000;
+    expect((await send({ tmdb_id: 1 })).status).toBe(200);
   });
 
   test('write adds only the send tool', async () => {

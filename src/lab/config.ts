@@ -32,6 +32,8 @@ const EnvSchema = z.object({
   LAB_LLM_DOOR_TOKEN: z.string().optional(),
   // Callers that send a thalamus job class (PET-1074): comma-separated names, or `all`. Unset sends none.
   LAB_LLM_GATEWAY_JOBS: z.string().optional(),
+  // run_check planner (PET-1321): the bearer for the gateway's POST /v1/proposals. Absent leaves the check not_run.
+  LAB_PROVE_PROPOSAL_TOKEN: z.string().optional(),
   LAB_MODEL: z.string().min(1).optional(),
   LAB_PVE_URL: z.string().regex(/^https:\/\//, 'must be https://'),
   LAB_PVE_TOKEN_ID: z.string().regex(/^[^@\s]+@[^!\s]+![^\s=]+$/, 'must look like user@realm!name'),
@@ -143,6 +145,8 @@ export interface LabConfig {
   ollama: { url: string; numCtx: number };
   /** petedio-llm, when both its URL and token are set. Null keeps Ollama direct. */
   llmGateway: { url: string; token: string } | null;
+  /** run_check planner's bearer for the gateway's POST /v1/proposals (PET-1321). */
+  proveProposalToken: string | null;
   /** null until LAB_LLM_DOOR_TOKEN is set; the URL is the gateway's. */
   llmDoor: { url: string; token: string } | null;
   /** The nightly Hippocampus tidy; null leaves it off. */
@@ -268,6 +272,7 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
     model: e.LAB_MODEL ?? 'qwen3:8b',
     ollama: { url: e.LAB_OLLAMA_URL.replace(/\/$/, ''), numCtx: e.LAB_OLLAMA_NUM_CTX },
     llmGateway: gatewayFromEnv(e.LAB_LLM_GATEWAY_URL, e.LAB_LLM_GATEWAY_TOKEN, e.LAB_LLM_GATEWAY_JOBS),
+    proveProposalToken: e.LAB_PROVE_PROPOSAL_TOKEN?.trim() || null,
     llmDoor: doorFromEnv(e.LAB_LLM_GATEWAY_URL, e.LAB_LLM_DOOR_TOKEN),
     proxmox: { baseUrl: e.LAB_PVE_URL, tokenId: e.LAB_PVE_TOKEN_ID, tokenSecret: e.LAB_PVE_TOKEN_SECRET, caPem },
     kuma: { baseUrl: e.LAB_KUMA_URL, slug: e.LAB_KUMA_SLUG },

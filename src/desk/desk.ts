@@ -25,7 +25,7 @@ import type { ClassifierSource, RunPython } from './classify.js';
 import { classify } from './classify.js';
 import type { QwenReviewer } from './qwen.js';
 import type { CodexGradeStore, GradeSummary } from './codex-grades.js';
-import { checkGate, decide, blockingRounds, MAX_ROUNDS, QUEUE_MAX_TRIES, type Decision, type Facts, QWEN_MAX_TRIES, type QwenVerdict, WAITING_FOR_CLAUDE, queueBlock } from './decide.js';
+import { checkGate, decide, blockingRounds, MAX_ROUNDS, QUEUE_MAX_TRIES, type Decision, type Facts, QWEN_MAX_TRIES, type QwenVerdict, WAITING_FOR_CLAUDE, queueBlock, approvedByPerson, HUMAN_APPROVAL_REPOS, HUMAN_APPROVERS } from './decide.js';
 import type { DeskSettings } from './config.js';
 import type { GitHubApp } from './github.js';
 import type { DeskStore, Outgoing } from './store.js';
@@ -468,6 +468,7 @@ export class MergeDesk {
       checks,
       requiredChecks,
       unresolvedThreads,
+      personApproved: HUMAN_APPROVAL_REPOS.has(repo) ? approvedByPerson(reviews, pull.headSha) : undefined,
       memory: store.get(repo, n),
       codexReleasedAt: this.deps.codexReleasedAt?.(),
       fallback: settings.fallback && this.deps.qwen ? { enabled: true, afterMs: settings.fallback.afterMs } : { enabled: false, afterMs: 0 },
@@ -1011,10 +1012,26 @@ export class MergeDesk {
       this.deps.log.info(`merge desk: ${repo}#${n} got a Codex second opinion while the desk decided; waiting for Codex`);
       return { ok: false, message: 'A Codex second opinion was queued for this PR, so it waits for Codex.' };
     }
-    try {
-      await github.approve(repo, n, sha, `Merge desk: ${evidence}.`);
-    } catch (err) {
-      return fail(`the approval was refused: ${String(err)}`);
+    // Every path to a merge or the queue comes through here: the poll, a Discord tap and a request.
+    if (HUMAN_APPROVAL_REPOS.has(repo)) {
+      // Read right before the merge, so a dismissed approval counts. A failed read throws, and nothing merges.
+      if (!approvedByPerson(await github.listReviews(repo, n), sha)) {
+        const how = HUMAN_APPROVERS.has(f.pull.author.toLowerCase())
+          ? 'GitHub does not let you approve your own PR, so merge it yourself'
+          : 'waits for your approval on GitHub';
+        const message = `\`${short(sha)}\`: ${how}. The desk does not approve or merge in ${repo} without that approval.`;
+        if (store.get(repo, n).approvalAskedSha !== sha) {
+          store.update(repo, n, { approvalAskedSha: sha });
+          await this.report(repo, n, { comment: `Merge desk: ${message} ${evidence}.` });
+        }
+        return { ok: false, message };
+      }
+    } else {
+      try {
+        await github.approve(repo, n, sha, `Merge desk: ${evidence}.`);
+      } catch (err) {
+        return fail(`the approval was refused: ${String(err)}`);
+      }
     }
     if (this.deps.settings.queueRepos?.has(repo)) {
       try {

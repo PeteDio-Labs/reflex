@@ -14,6 +14,7 @@ import { CodexReviewRequests, RESUME_AFTER_MS } from './review-requests.js';
 import { hippocampusLedger, offLedger } from './review-ledger.js';
 import { backfillReviews } from './review-backfill.js';
 import { runContextJob } from '../review-replay/context-job.js';
+import { runExamJob } from '../review-replay/exam-job.js';
 import { MergeDesk, type DeskStatus } from './desk.js';
 import { discordNotifier } from './discord.js';
 import { GitHubApp } from './github.js';
@@ -164,6 +165,15 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
         .then((r) => (r.done < r.wanted ? job() : r))
         .catch((err) => logger.warn(`context test: ${String(err).slice(0, 200)}`));
     }, 60_000).unref?.();
+  }
+  // CHG-0040: the one-time reviewer exam, Qwen and Haiku on bugs that got past review. DESK_REVIEW_EXAM=off stops it.
+  if (contextGateway && s.statePath !== ':memory:' && (env.DESK_REVIEW_EXAM ?? '').trim() !== 'off') {
+    setTimeout(() => {
+      const job = () => runExamJob({ gateway: contextGateway, path: `${s.statePath}.review-exam.json`, log: logger });
+      void job()
+        .then((r) => (r.done < r.wanted ? job() : r))
+        .catch((err) => logger.warn(`review exam: ${String(err).slice(0, 200)}`));
+    }, 120_000).unref?.();
   }
   logger.info(`[Desk] The merge desk is ${s.mode} for ${s.repos.join(', ')}`);
 }

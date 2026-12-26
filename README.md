@@ -138,6 +138,11 @@ The hosted review waits `DESK_HOSTED_AFTER_MS` (default 20 minutes) for another 
 never outranks one, and stays out of a PR that any reviewer has blocked. A small model can
 still be talked into `CLEAN` by text in a diff, so it covers tier 1 only.
 
+The next rule overrides that approval. In `petedio-iac` and `petedio-media-iac` the desk never approves a PR, and it merges a head only
+after `petedillo` approved that head on GitHub. The list is in code (`HUMAN_APPROVAL_REPOS`), so
+a missing setting cannot turn it off. GitHub does not let an author approve their own PR, so a PR
+opened under `petedillo` waits for its owner to merge it.
+
 `DESK_QUEUE_REPOS` names the repos whose default branch has a merge queue. There the desk
 approves and adds the PR to the queue, and GitHub merges it after the queue's checks. Turn
 the queue on in GitHub and set this together: with a queue on, a direct merge is refused.
@@ -161,6 +166,18 @@ What the desk needs on the host is in `.env.example`: Reflex's own GitHub App ke
 ssh key that codex-248 forces to `codex-review-gate`, a pinned `known_hosts` for 248, and
 `python3` with PyYAML for the classifier. The App needs **Contents** and **Pull requests**
 write, **Checks** and **Commit statuses** read, and **Metadata** read.
+
+## Reviewer exam (CHG-0040)
+
+The exam asks whether the reviewers catch bugs that already got past review. `src/review-replay/exam-cases.json`
+holds 15 merged changes with a bug that a later commit fixed, and 15 with no known bug. Qwen (RTX 3060 Ti) and
+Haiku each read the diff of every case, with the title withheld, so a case costs no more than its diff. Reflex runs
+it once, two minutes after the desk starts, and saves each result beside the desk state.
+
+Read the scores with `lab_query_logs`, text `review exam result`. For each reviewer the line gives the buggy changes
+it blocked, how many of those replies named the bug, and the clean changes it blocked. "Named" means one blocking
+reply holds the bug's file name and one of the case's words, so it is a rough match. A clean case means no known bug,
+not proof of none. Haiku calls count against the monthly hosted cap. `DESK_REVIEW_EXAM=off` stops the exam.
 
 ## Triage on Kuma alerts
 
@@ -264,7 +281,7 @@ configured". `lab-agent` refuses to start on a missing or malformed setting.
 
 ## Barrier: one key for an agent
 
-Barrier (`src/barrier/`, CHG-0032) is a door for an outside agent, such as Muse. The agent sends one bearer token, and Barrier offers only the read tools its permission list grants. The agent never holds a service key. Barrier is its own binary (`bun run build:barrier-binary`) for its own host, with its own read-only credentials. The `barrier` job in `deploy.yml` deploys it to LXC 225: on a dispatch with `barrier` set, or on every push once the repository variable `BARRIER_DEPLOY` is `on`. The host steps are in `petedio-iac` `docs/runbooks/barrier.md`.
+Barrier (`src/barrier/`, CHG-0032) is a door for an outside agent, such as Muse. The agent sends one bearer token, and Barrier offers only the tools its permission list grants. Those are read tools, plus two writes under a `write` level: a journal message, and `request_media` for one movie or show (10 a day). The agent never holds a service key. Barrier is its own binary (`bun run build:barrier-binary`) for its own host, with its own read-only credentials. The `barrier` job in `deploy.yml` deploys it to LXC 225: on a dispatch with `barrier` set, or on every push once the repository variable `BARRIER_DEPLOY` is `on`. The host steps are in `petedio-iac` `docs/runbooks/barrier.md`.
 
 | Setting | Meaning |
 |---|---|
@@ -272,7 +289,7 @@ Barrier (`src/barrier/`, CHG-0032) is a door for an outside agent, such as Muse.
 | `BARRIER_GRANTS` | JSON, one object per caller: `{"muse":{"health":"read","media":"read","search":"off","journal":"write"}}` |
 | `BARRIER_PORT` | Default 3021, on 127.0.0.1 only |
 | `BARRIER_PVE_URL`, `_PVE_TOKEN_ID`, `_PVE_TOKEN_SECRET`, `_PVE_CA_FILE`, `_KUMA_URL`, `_KUMA_SLUG` | Needed when a caller has `health` |
-| `BARRIER_MTRACE_URL`, `BARRIER_MTRACE_TOKEN` | Needed for `media`. Use a tracerr caller with no write tools |
+| `BARRIER_MTRACE_URL`, `BARRIER_MTRACE_TOKEN` | Needed for `media`. Use a tracerr caller whose only write tool is `request_media` |
 | `BARRIER_SEARCH_URL`, `BARRIER_SEARCH_TOKEN` | Needed for `search` |
 | `BARRIER_PLANE_URL`, `_PLANE_WORKSPACE`, `_PLANE_PROJECTS`, `_PLANE_TOKEN` | Needed for `plane` |
 | `BARRIER_JOURNAL_URL`, `BARRIER_JOURNAL_TOKEN` | Needed for `journal`. The token is the journal service's `muse` caller |
@@ -309,6 +326,7 @@ answers 404, and `lab-agent` starts without the route.
 | `bus_inbox` | The journal bus inbox (CHG-0015, Pedro 2026-12-24), MCP only, with the Hippocampus token. One read of the last `hours` (default 24) lists each ask (`kind` ask or question, `wait=reply`) with who asked, who owes the answer, minutes waited, `state` (`open`, `seen` on a status or ack, `answered` on a result, answer, pong or needs-pedro), `overdue` past 30 minutes, and the replies that named it by `re`. A reused id keeps its newest entry and counts the rest in `duplicates`. The source line says how many `bus`-tagged entries it read, how many had no usable header, and whether older ones remain past the 500-entry read. It cannot wake a thread: `suggestedCheckMinutes` (5 for a fresh ask, 30 for an old one, null when nothing waits) says when a waiting caller should look again. Filters: `who`, `item`, `include_answered` |
 | _overnight log digest_ | `src/lab/logDigest.ts` (PET-1151, CHG-0004). Off unless `LAB_LOG_DIGEST=on`; runs in lab-agent at `LAB_LOG_DIGEST_AT` (UTC, default 08:30) and needs `LAB_LOKI_URL`, the tidy token and the llm gateway. It reads the last 24 hours of error-level lines from Loki, folds repeats into counted kinds in code, asks the gateway as caller `log-digest` for a reading of at most 90 words, and PUTs the note `proposals/log-digest` on Hippocampus (read it with `note_read area=proposals`). Counts and the failed-service list come from code, never from the model. A reasoning-text or cut-off answer is retried once, then replaced by a line saying there is no reading. It posts nothing to Discord. |
 | _host watchdog_ | `src/lab/hostWatchdog.ts` (Pedro, 2026-12-21). Runs in lab-agent every 10 minutes, and only when the tidy token and `LAB_NOTIFY_URL`/`LAB_NOTIFY_TOKEN` are set. It reads `lab/heartbeat-<host>` for `bella`, `otto` and `247` (one line: `<host> <UTC time> tick ok`) with the tidy token. A host is silent when its heartbeat is more than 2 hours old. On first silence it posts once to `/v1/post` at severity `page`, key `<host>-silent`, from `Claude via lab watchdog`, with a `They'll be back` button (`snooze-<host>`). A host in `LOOKUP_ONLY_HOSTS` (`bella`, whose Mac sleeps; Pedro, 2026-12-23) is recorded at severity `log` with no DM and no button, and the run line adds `N recorded for lookup`; read it with `list_posts`. It repeats after 12 more hours of the same silence unless snoozed. A newer heartbeat clears the record and the snooze. A missing note or unparsable time is logged as no heartbeat and never pings; a failed read throws and logs at error level. The tidy token cannot write `lab` notes, so state lives in a local JSON file (`LAB_WATCHDOG_STATE`, default `host-watchdog-state.json` in the working directory). Snooze answers come from `kind: 'answer'` events in the alert log at `ALERT_LOG_PATH`; with it unset the watchdog never snoozes. The run line reads `examined N hosts, S silent, P pinged, C no-heartbeat, F future-dated`. A heartbeat stamped more than five minutes ahead is never trusted, and the run fails on it. It keeps its own cap of 6 pings an hour. |
+| _bell_ | `src/bell/ring.ts`, `src/server/routes/bell.ts`, `src/lab/bellWatch.ts` (CHG-0015, Pedro 2026-12-25). A journal entry does not wake a chat, but a bot comment on a PR the chat subscribed to does. lab-agent reads the newest 50 `bus` entries every 3 minutes and, for each entry addressed `chat-NNNN` that is not an `ack`, calls `POST /v1/bell {chat, id}` (the `/v1/notify` bearer). Reflex reads `chats/NNNN.json` in the registry repo (`BELL_REGISTRY_REPO`, default `callosum`) through the merge-desk App, takes its `bell: {repo, pr}` field (the repo must be in `BELL_REPOS`), and posts one comment that holds the chat number and the bus id and nothing from the journal. A hidden `bell:<id>` marker in the PR's comments keeps it to one ring per id, across restarts. A chat with no registered PR gets `no-pr` and is tried again. The run line reads `read N bus entries, F for chats, R rung, D already rung, P with no registered PR`. |
 
 ### Claude review as the desk's required review
 
@@ -500,8 +518,19 @@ Reflex reads `petedio-iac`'s lab runs from GitHub once a minute with the lab-act
 `GET /v1/jobs` with `LAB_ASK_TOKEN` as the bearer. GitHub is the source, so a cancelled run or a dead runner
 still shows: a run GitHub calls unfinished 45 minutes past its last update is `stale`. When a run ends, Reflex
 writes one Hippocampus journal entry tagged `job-ended`, `job-<state>`, the PET key and the change, through
-`DESK_LEDGER_URL`. It sends nothing to Discord. The state file `job-tracker.json` sits beside the apply
+`DESK_LEDGER_URL`. The state file `job-tracker.json` sits beside the apply
 queue's, and `JOB_TRACKER=off` stops it. The route answers 503 while the tracker is off or has not read.
+
+When a deploy fails, Reflex DMs Pedro once through the hub, with the failed step and a button to the run. A
+deploy is a `deploy-*`, apply or rotate workflow, or a `lab-action` `playbook_apply` or `guest_restart`. Reads,
+pull request CI and a rejected tap stay quiet, and `lab-window.yml` posts its own failure.
+
+The other deploying repositories are read every five minutes with the merge desk's App, as check runs on their
+last three `main` commits (`src/jobs/repoDeploys.ts`). The message names the job, not the step. A repository
+that App cannot read is named in the log. `hippocampus` and `medulla` are outside it: their `deploy.yml` posts
+to `POST /v1/deploy-stopped` on failure, with the run's GitHub OIDC token (audience `reflex-deploy-stopped`)
+as the bearer. No secret is stored. When `galaxy.ansible.com` does not answer, every stopped Ansible
+deploy shares one message.
 
 `get_glance` reads what waits on Pedro from Reflex's `GET /v1/tracker`, at `LAB_TRACKER_URL`. That
 route reads `tracker/open.json` in `petedio-pm` with the merge desk's GitHub client, at most once a
@@ -533,7 +562,7 @@ that line to the Claude journal with the tag `prove`.
 | `reflex` | Reads the merge desk's last poll, runs a silent alert drill (`POST /v1/prove/alert`), and finds its request ID in Loki from Reflex, Pulse and Thalamus | That Discord delivers a DM: it reads only that the bot is logged in |
 | `planner` | Runs one goal through `POST /v1/proposals` | Nothing yet: it is not wired and answers `not_run` |
 | `media` | Reads tracerr's `/health/stack`, and needs the film and TV libraries from both Plex servers | That a film plays |
-| `backups` | Needs the pve02 and pve03 backup-health monitors up, with a report from the last 26 hours | That a copy restores, or anything about pve01 |
+| `backups` | Needs the pve01, pve02 and pve03 backup-health monitors up, with a report from the last 26 hours | That a copy restores |
 | `vault` | Needs Vault unsealed and a service token that lists secret names | That any one secret is right |
 | `site` | Loads pdlab.dev and every page in its sitemap | How a page looks |
 | `memory` | Reads the journal back, with an entry from the last 24 hours | That a write lands. The receipt's own journal write shows that |
