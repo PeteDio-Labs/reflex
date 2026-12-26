@@ -10,17 +10,17 @@
 import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
 import { stoppedAlert, type Alert } from './alert.js';
 
-/** Each repository's deploy jobs, by name, and whether they run Ansible. Its other jobs are CI and stay quiet. */
-export const DEPLOY_REPOS: Readonly<Record<string, { jobs: readonly string[]; ansible: boolean }>> = {
-  'petedio-media-control': { jobs: ['deploy'], ansible: true },
-  'petedio-search': { jobs: ['deploy'], ansible: true },
-  reflex: { jobs: ['deploy', 'barrier', 'dashboard', 'publish'], ansible: true },
-  'petedio-media-iac': { jobs: ['apply', 'run'], ansible: true },
-  'pdlabs-portfolio': { jobs: ['deploy'], ansible: false },
+/** Each repository's deploy jobs by name, and whether each fetches from Ansible Galaxy. Other jobs are CI and stay quiet. */
+export const DEPLOY_REPOS: Readonly<Record<string, Readonly<Record<string, boolean>>>> = {
+  'petedio-media-control': { deploy: true },
+  'petedio-search': { deploy: true },
+  reflex: { deploy: true, barrier: true, publish: false },
+  'petedio-media-iac': { apply: false, run: true },
+  'pdlabs-portfolio': { deploy: false },
 };
 
 /** Commits of `main` read per repository, so a push that follows a failed one does not hide it. */
-const COMMITS = 3;
+const COMMITS = 6;
 const SEEN_MAX = 500;
 
 interface CheckRun {
@@ -81,14 +81,15 @@ export class RepoDeploys {
   }
 
   private async check(repo: string, spec: (typeof DEPLOY_REPOS)[string], run: CheckRun): Promise<void> {
-    if (run.app?.slug !== 'github-actions' || run.status !== 'completed' || !spec.jobs.includes(run.name)) return;
+    if (run.app?.slug !== 'github-actions' || run.status !== 'completed' || !Object.hasOwn(spec, run.name)) return;
     if (run.conclusion !== 'failure' && run.conclusion !== 'timed_out') return;
     const age = (this.d.now ?? Date.now)() - Date.parse(run.completed_at ?? '');
     if (!(age <= this.d.maxAgeMs) || this.seen.has(run.id)) return;
     const alert = stoppedAlert({ workflow: repo, title: `${repo} ${run.name}`, pet: null, failed: null, url: run.html_url });
     // A check run names no step, so the message must not claim GitHub named none.
     alert.message = `A deploy stopped: the ${run.name} job in ${repo}. It may be partly applied. Open the run to see why.`;
-    if (!(await this.d.alert({ ...alert, ansible: spec.ansible }))) return;
+    alert.key = `${alert.key}:${run.id}`;
+    if (!(await this.d.alert({ ...alert, ansible: spec[run.name] }))) return;
     this.seen.add(run.id);
     this.save();
   }

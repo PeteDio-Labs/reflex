@@ -35,6 +35,7 @@ describe('a run token', () => {
       token({ iss: 'https://example.com' }),
       token({}, other),
       'not-a-token',
+      `${enc(null)}.${enc(null)}.x`,
     ]) {
       expect(await verifyRunToken(t, keys, NOW)).toBeNull();
     }

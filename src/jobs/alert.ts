@@ -67,8 +67,8 @@ export function stoppedAlert(j: Pick<Job, 'workflow' | 'title' | 'pet' | 'failed
     message: `A deploy stopped: ${what}. ${where}${item} ${left} Open the run to see why.`,
     key: `deploy-stopped:${j.workflow}:${what}:${j.failed?.step ?? ''}`.slice(0, 200),
     url: j.url,
-    // Terraform workflows run no Ansible in petedio-iac.
-    ansible: j.workflow === 'lab-action.yml' || j.workflow.startsWith('deploy-') || j.workflow === 'rotate-secret.yml',
+    // Only the deploy workflows fetch from Galaxy (`scripts/ci-deploy.py`). lab-action and Terraform do not.
+    ansible: j.workflow.startsWith('deploy-'),
   };
 }
 

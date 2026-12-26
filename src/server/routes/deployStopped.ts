@@ -23,6 +23,17 @@ export interface RunClaims {
 
 type Keys = Array<JsonWebKey & { kid?: string }>;
 
+const KEYS_TTL_MS = 10 * 60_000;
+
+/** Keys kept ten minutes, so a stranger's forged tokens do not each cost a request to GitHub. */
+export function cachedKeys(read: () => Promise<Keys> = () => githubKeys(), now: () => number = Date.now): () => Promise<Keys> {
+  let held: { keys: Keys; at: number } | null = null;
+  return async () => {
+    if (!held || now() - held.at > KEYS_TTL_MS) held = { keys: await read(), at: now() };
+    return held.keys;
+  };
+}
+
 export async function githubKeys(fetchImpl: typeof fetch = fetch): Promise<Keys> {
   const res = await fetchImpl(`${ISSUER}/.well-known/jwks`, { signal: AbortSignal.timeout(10_000) });
   if (!res.ok) throw new Error(`GitHub's keys answered HTTP ${res.status}`);
@@ -43,6 +54,7 @@ export async function verifyRunToken(token: string, keys: () => Promise<Keys>, n
   } catch {
     return null;
   }
+  if (!header || !c) return null;
   // Claims first, so a stranger's token never costs a key read.
   const seconds = now / 1000;
   if (header.alg !== 'RS256' || c.iss !== ISSUER || c.aud !== AUDIENCE) return null;
@@ -55,7 +67,7 @@ export async function verifyRunToken(token: string, keys: () => Promise<Keys>, n
   return good ? { repository: c.repository, run_id: c.run_id, ref: c.ref } : null;
 }
 
-export function createDeployStoppedHandler(alert: ((a: Alert) => Promise<boolean>) | null, keys: () => Promise<Keys> = () => githubKeys(), now: () => number = Date.now) {
+export function createDeployStoppedHandler(alert: ((a: Alert) => Promise<boolean>) | null, keys: () => Promise<Keys> = cachedKeys(), now: () => number = Date.now) {
   return async function handler(req: Request, res: Response): Promise<void> {
     if (!alert) {
       res.status(503).json({ error: 'off', detail: 'the hub bearer is unset' });
@@ -76,9 +88,10 @@ export function createDeployStoppedHandler(alert: ((a: Alert) => Promise<boolean
     const name = run.repository.split('/')[1]!;
     const sent = await alert({
       message: `A deploy stopped: ${name}. It may be partly applied. Open the run to see why.`,
-      key: `deploy-stopped:${name}`,
+      key: `deploy-stopped:${name}:${run.run_id}`,
       url: `https://github.com/${run.repository}/actions/runs/${run.run_id}`,
-      ansible: true,
+      // medulla's deploy installs pinned packages and fetches nothing from Galaxy.
+      ansible: name === 'hippocampus',
     });
     res.status(sent ? 200 : 502).json({ ok: sent });
   };

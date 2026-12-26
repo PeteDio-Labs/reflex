@@ -60,7 +60,7 @@ export function alertSender() {
   return hubAlerter(`http://127.0.0.1:${port}/v1/post`, notifyToken, logger);
 }
 
-/** Every five minutes: about 30 reads a pass on the merge desk's hourly limit. */
+/** Every five minutes: about 35 reads a pass on the merge desk's hourly limit. */
 function startRepoDeploys(stateDir: string): void {
   const alert = alertSender();
   if (!alert) return;
