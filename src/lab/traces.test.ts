@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { createHmac } from 'node:crypto';
 import { z } from 'zod';
-import { createTracePublisher, MAX_BATCH } from './traces.js';
+import { createTracePublisher, MAX_BATCH, MAX_BODY } from './traces.js';
 import type { LabTool } from './tools/types.js';
 
 const NOW = Date.parse('2027-01-10T09:41:30Z');
@@ -66,5 +66,17 @@ describe('trace publisher', () => {
     await pub.flush();
     expect(JSON.parse(sent[0]!.body).traces).toHaveLength(MAX_BATCH);
     expect(logs).toContain('traces refused');
+  });
+
+  test('a batch of long records stays under the ingest size limit and keeps the rest', async () => {
+    const { pub, sent } = setup();
+    const toolCalls = Array.from({ length: 32 }, () => ({ name: 'list_guests', ok: true }));
+    for (let i = 0; i < MAX_BATCH; i++) pub.ask({ turns: 8, incomplete: false, usage: { input: 0, output: 0 }, toolCalls }, ['list_guests']);
+    await pub.flush();
+    await pub.flush();
+    await pub.flush();
+    expect(sent.every((s) => s.body.length <= MAX_BODY)).toBe(true);
+    expect(sent.length).toBeGreaterThan(1);
+    expect(sent.reduce((n, s) => n + JSON.parse(s.body).traces.length, 0)).toBe(MAX_BATCH);
   });
 });

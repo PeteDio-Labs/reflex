@@ -15,6 +15,8 @@ import type { LabTool } from './tools/types.js';
 export const FLUSH_MS = 5 * 60_000;
 export const MAX_BATCH = 100;
 export const MAX_BUFFER = 1000;
+// The Lambda refuses a longer body with 413 (`MAX_BODY` in petedio-iac environments/trace).
+export const MAX_BODY = 64 * 1024;
 const MAX_STEPS = 32;
 // The same rule the Lambda enforces.
 const PUBLIC_NAME = /^[a-z]+(_[a-z]+){0,5}$/;
@@ -113,7 +115,16 @@ export function createTracePublisher(deps: TraceDeps) {
     async flush(): Promise<void> {
       if (sending || buffer.length === 0) return;
       sending = true;
-      const batch = buffer.splice(0, MAX_BATCH);
+      // As many of the oldest records as fit both limits. The rest wait for the next flush.
+      let size = JSON.stringify({ traces: [] }).length;
+      let take = 0;
+      while (take < Math.min(buffer.length, MAX_BATCH)) {
+        const next = JSON.stringify(buffer[take]).length + 1;
+        if (size + next > MAX_BODY) break;
+        size += next;
+        take++;
+      }
+      const batch = buffer.splice(0, take);
       try {
         const body = JSON.stringify({ traces: batch });
         const ts = String(Math.floor(now() / 1000));
