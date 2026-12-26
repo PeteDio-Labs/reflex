@@ -897,7 +897,7 @@ describe('repos that wait for a person to approve (2026-12-26)', () => {
     await d.evaluate(iac, 5);
     expect(gh.approvals).toEqual([]);
     expect(gh.merges).toEqual([]);
-    expect(gh.comments.filter((c) => c.includes('waits for your approval'))).toHaveLength(1);
+    expect(gh.comments.filter((c) => c.includes('does not approve or merge'))).toHaveLength(1);
   });
 
   it('merges an approved head without approving it itself', async () => {
@@ -905,6 +905,17 @@ describe('repos that wait for a person to approve (2026-12-26)', () => {
     await desk().evaluate(iac, 5);
     expect(gh.approvals).toEqual([]);
     expect(gh.merges).toEqual([HEAD]);
+  });
+
+  it('takes a queued head out when the approval is taken back', async () => {
+    gh.pull = { ...gh.pull, headRepo: `PeteDio-Labs/${iac}` };
+    gh.reviews = [codexReview('No blocking findings'), approval('APPROVED')];
+    const q = makeDesk({ repos: [iac], queueRepos: new Set([iac]) });
+    await q.poll();
+    expect(gh.queued).toBe(true);
+    gh.reviews = [codexReview('No blocking findings'), approval('DISMISSED')];
+    await q.poll();
+    expect(gh.queued).toBe(false);
   });
 
   it('counts no approval of an older head, from another login, or taken back', async () => {

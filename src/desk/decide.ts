@@ -122,6 +122,8 @@ export interface Facts {
   checks: CheckSummary;
   /** Branch-protection required checks on the base branch; null or absent when unreadable. */
   requiredChecks?: string[] | null;
+  /** Set only for `HUMAN_APPROVAL_REPOS`: whether a person's approval stands on the head. */
+  personApproved?: boolean;
   unresolvedThreads: number;
   memory: PrMemory;
   fallback?: Fallback;
@@ -183,6 +185,8 @@ export function queueBlock(f: Facts): string | null {
   const sha = f.pull.headSha;
   if (f.pull.labels.includes(HOLD_LABEL)) return `labelled ${HOLD_LABEL}`;
   if (f.unresolvedThreads > 0) return 'a review thread is open';
+  // Also takes out a head queued before this rule, or whose approval was taken back.
+  if (f.personApproved === false) return 'no approval by a person stands on the head';
   const codex = f.codex.filter((r) => r.commitId === sha).sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))[0];
   if (codex?.verdict === 'changes-requested') return 'Codex requested changes on the head';
   // The same rule as `decide`: once Codex is in the picture, Claude's verdict no longer counts. A
