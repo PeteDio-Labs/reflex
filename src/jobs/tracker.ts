@@ -214,6 +214,8 @@ export class JobTracker {
   private seen = new Set<string>();
   /** Failed ends already sent or deliberately not sent. Apart from `seen`, so a journal outage never repeats a DM. */
   private alerted = new Set<string>();
+  /** Ends whose DM did not go out yet, so one that ages out is logged. */
+  private unsent = new Set<string>();
   private primed: boolean;
   private busy = false;
   /** When each unfinished run was last read by id, so the oldest goes first. */
@@ -392,8 +394,16 @@ export class JobTracker {
       if (!old && isDeploy(job)) {
         // The failed step goes in the message, so a run waits for its detail.
         if (!this.failed.has(key)) continue;
-        if (!(await this.rejected(r.id)) && !(await this.d.alert(stoppedAlert(job)))) continue;
+        // GitHub lists approvals per run, not per attempt, so a re-run is never read as rejected.
+        const rejected = attemptOf(r) === 1 && (await this.rejected(r.id));
+        if (!rejected && !(await this.d.alert(stoppedAlert(job)))) {
+          this.unsent.add(key);
+          continue;
+        }
+      } else if (this.unsent.has(key)) {
+        this.d.log.error(`[Jobs] the stopped-deploy message for run ${r.id} was never sent`);
       }
+      this.unsent.delete(key);
       this.alerted.add(key);
       changed = true;
     }

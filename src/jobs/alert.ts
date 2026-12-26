@@ -17,10 +17,13 @@ const CHANGING_WORKFLOWS = new Set([
   'keys.yml',
 ]);
 const CHANGING_ACTIONS = /^lab-action (playbook_apply|guest_restart) /;
+/** Runs of a changing workflow that only read: their apply job is skipped. */
+const READ_ONLY_TITLES = /^(keys list|rotate-secret plan)\b/;
 
 /** True for a run that changes the lab, AWS or Vault. */
 export function isDeploy(j: Pick<Job, 'workflow' | 'title' | 'event'>): boolean {
   if (j.event === 'pull_request' || j.event === 'merge_group') return false;
+  if (READ_ONLY_TITLES.test(j.title)) return false;
   if (j.workflow === 'lab-action.yml') return CHANGING_ACTIONS.test(j.title);
   return j.workflow.startsWith('deploy-') || CHANGING_WORKFLOWS.has(j.workflow);
 }
@@ -36,8 +39,10 @@ export function stoppedAlert(j: Job): Alert {
   const what = j.title.replace(/\s*\[[^\]]*\]\s*$/, '') || j.workflow;
   const where = j.failed ? (j.failed.step ? `It failed at the step "${j.failed.step}".` : `It failed in the job "${j.failed.job}".`) : 'GitHub named no failed step.';
   const item = j.pet ? ` It belongs to ${j.pet}.` : '';
+  // A `plan` job changes nothing, so a failure there leaves nothing half done.
+  const left = j.failed?.job === 'plan' ? 'Nothing was changed.' : 'It may be partly applied.';
   return {
-    message: `A deploy stopped: ${what}. ${where}${item} It may be partly applied. Open the run to see why.`,
+    message: `A deploy stopped: ${what}. ${where}${item} ${left} Open the run to see why.`,
     key: `deploy-stopped:${j.workflow}:${what}:${j.failed?.step ?? ''}`.slice(0, 200),
     url: j.url,
   };

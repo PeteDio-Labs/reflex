@@ -504,5 +504,8 @@ describe('stopped deploy', () => {
     expect(j('terraform.yml', 'x', 'push')).toBe(true);
     expect(j('terraform.yml', 'x', 'merge_group')).toBe(false);
     expect(j('lab-window.yml', 'lab-window dispatch apps')).toBe(false);
+    expect(j('keys.yml', 'keys list [r1]')).toBe(false);
+    expect(j('rotate-secret.yml', 'rotate-secret plan lxc-ssh')).toBe(false);
+    expect(j('rotate-secret.yml', 'rotate-secret rotate lxc-ssh')).toBe(true);
   });
 });
