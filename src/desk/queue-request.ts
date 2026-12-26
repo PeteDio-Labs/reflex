@@ -68,6 +68,7 @@ export function requestRefusal(f: Facts, sha: string): RequestVerdict {
   if (pull.mergeable === null) return { kind: 'retry', why: 'GitHub is still computing mergeability' };
   if (pull.mergeable === false || pull.mergeableState === 'dirty') return refuse('it has a merge conflict');
   if (f.unresolvedThreads > 0) return refuse('a review thread is open');
+  if (f.personApproved === false) return refuse('a person has not approved this head on GitHub, which this repository requires');
 
   // `branchChecks` covers classic protection and rulesets, and says when it could not read them.
   if (!f.branchChecks) return refuse('the desk could not read what the default branch requires');

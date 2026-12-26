@@ -81,6 +81,7 @@ describe('requestRefusal', () => {
       [{ pull: { headSha: 'b'.repeat(40) } }, 'head moved'],
       [{ pull: { mergeable: false } }, 'conflict'],
       [{ unresolvedThreads: 1 }, 'thread'],
+      [{ personApproved: false }, 'has not approved'],
       [{ branchChecks: null }, 'could not read'],
       [{ branchChecks: undefined }, 'could not read'],
       [{ requiredChecks: null, branchChecks: [] }, 'requires no check'],
