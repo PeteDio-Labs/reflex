@@ -114,6 +114,13 @@ describe('requestRefusal', () => {
     expect(why(facts({ codex: [codex('changes-requested', 'b'.repeat(40)), codex('changes-requested', 'c'.repeat(40)), codex('no-blocking')] }))).toBe('add:codex');
   });
 
+  it('reads what rulesets require, and refuses when it cannot', () => {
+    expect(why(facts({ requiredChecks: null, rulesetChecks: ['validate'] }))).toBe('add:claude');
+    expect(why(facts({ rulesetChecks: ['gate'] }))).toContain('gate (not reported)');
+    expect(why(facts({ rulesetChecks: null }))).toContain('rulesets');
+    expect(why(facts({ requiredChecks: null, rulesetChecks: [] }))).toContain('could not read the required');
+  });
+
   it('waits while GitHub computes mergeability', () => {
     expect(why(facts({ pull: { mergeable: null } }))).toStartWith('retry:');
   });

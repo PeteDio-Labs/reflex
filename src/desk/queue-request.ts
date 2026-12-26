@@ -69,10 +69,13 @@ export function requestRefusal(f: Facts, sha: string): RequestVerdict {
   if (pull.mergeable === false || pull.mergeableState === 'dirty') return refuse('it has a merge conflict');
   if (f.unresolvedThreads > 0) return refuse('a review thread is open');
 
-  if (!f.requiredChecks?.length) return refuse('the desk could not read the required checks of the default branch');
+  // Classic protection and rulesets can each require checks, so a requested head answers to both.
+  if (f.rulesetChecks === null) return refuse('the desk could not read the rulesets of the default branch');
+  const required = [...new Set([...(f.requiredChecks ?? []), ...(f.rulesetChecks ?? [])])];
+  if (!required.length) return refuse('the desk could not read the required checks of the default branch');
   if (f.checks.failed.length) return refuse(`failing: ${f.checks.failed.join(', ')}`);
   if (f.checks.pending.length) return { kind: 'retry', why: `pending: ${f.checks.pending.join(', ')}` };
-  const gate = checkGate(f);
+  const gate = checkGate({ ...f, requiredChecks: required });
   if (gate.blocking.length) return refuse(`checks did not run: ${gate.blocking.join(', ')}`);
 
   // Unfiltered, as `queueBlock` reads it: a "Review again" tap does not clear a block until Codex answers again.

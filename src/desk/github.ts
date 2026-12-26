@@ -299,6 +299,22 @@ export class GitHubApp {
     }
   }
 
+  /**
+   * The checks the branch's rulesets require. `requiredChecks` reads classic protection only. An
+   * empty list is a branch with no such rule. Null is a failed read.
+   */
+  async rulesetChecks(repo: string, branch: string): Promise<string[] | null> {
+    try {
+      const rules = await this.pages<{ type?: string; parameters?: { required_status_checks?: { context: string }[] } }>(
+        `reading ${repo}'s ruleset rules`,
+        `${this.repoPath(repo)}/rules/branches/${encodeURIComponent(branch)}`,
+      );
+      return [...new Set(rules.filter((r) => r.type === 'required_status_checks').flatMap((r) => (r.parameters?.required_status_checks ?? []).map((c) => c.context)))];
+    } catch {
+      return null;
+    }
+  }
+
   /** Unresolved review threads. A thread on an outdated line still counts until someone resolves it. */
   async unresolvedThreads(repo: string, n: number): Promise<number> {
     const query = `query($owner:String!,$repo:String!,$n:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved}}}}}`;
