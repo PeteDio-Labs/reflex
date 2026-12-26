@@ -8,7 +8,9 @@ import { config } from '../config.js';
 import { applyQueueStatePath, type ApplyQueueEnv } from '../applyQueue/index.js';
 import { logger } from '../utils/index.js';
 import { hubAlerter } from './alert.js';
-import { JobTracker, type JournalResult } from './tracker.js';
+import { getDeskGithub } from '../desk/index.js';
+import { RepoDeploys } from './repoDeploys.js';
+import { ALERT_MAX_AGE_MS, JobTracker, type JournalResult } from './tracker.js';
 
 export interface JobTrackerEnv extends ApplyQueueEnv {
   JOB_TRACKER?: string;
@@ -58,6 +60,27 @@ function alertSender() {
   return hubAlerter(`http://127.0.0.1:${port}/v1/post`, notifyToken, logger);
 }
 
+/** Every five minutes: about 30 reads a pass on the merge desk's hourly limit. */
+function startRepoDeploys(stateDir: string): void {
+  const alert = alertSender();
+  if (!alert) return;
+  try {
+    const watch = new RepoDeploys({
+      org: config.labAction.repo.split('/')[0]!,
+      github: getDeskGithub,
+      alert,
+      statePath: join(stateDir, 'repo-deploys.json'),
+      maxAgeMs: ALERT_MAX_AGE_MS,
+      log: logger,
+    });
+    const tick = (): void => void watch.tick().catch((e: Error) => logger.error(`[Deploys] pass failed: ${e.message.slice(0, 160)}`));
+    tick();
+    setInterval(tick, 5 * 60_000);
+  } catch (e) {
+    logger.error(`[Deploys] off: the state file cannot be read: ${(e as Error).message.slice(0, 160)}`);
+  }
+}
+
 export function startJobTracker(env: JobTrackerEnv = process.env as JobTrackerEnv): void {
   if ((env.JOB_TRACKER || '').trim().toLowerCase() === 'off') return void logger.info('[Jobs] off (JOB_TRACKER=off)');
   const queueStatePath = applyQueueStatePath(env);
@@ -79,4 +102,5 @@ export function startJobTracker(env: JobTrackerEnv = process.env as JobTrackerEn
   void t.tick();
   setInterval(() => void t.tick(), 60_000);
   logger.info('[Jobs] on');
+  startRepoDeploys(dirname(queueStatePath));
 }

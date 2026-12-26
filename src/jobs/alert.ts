@@ -33,9 +33,31 @@ export interface Alert {
   /** The same deploy stopping at the same step is one cause: the hub posts it once in six hours. */
   key: string;
   url: string;
+  /** True when the deploy runs Ansible, so a Galaxy outage can be its cause. */
+  ansible?: boolean;
 }
 
-export function stoppedAlert(j: Job): Alert {
+const GALAXY = 'https://galaxy.ansible.com/api/';
+
+/**
+ * Ansible Galaxy being down stops every deploy that fetches collections, in several repositories at once. Then
+ * they share one key, so Pedro gets one message for the outage and not one per deploy.
+ */
+export async function withOutage(a: Alert, fetchImpl: typeof fetch = fetch): Promise<Alert> {
+  if (!a.ansible) return a;
+  try {
+    if ((await fetchImpl(GALAXY, { signal: AbortSignal.timeout(8_000) })).status < 500) return a;
+  } catch {
+    // No answer counts as down.
+  }
+  return {
+    ...a,
+    key: 'deploy-stopped:galaxy',
+    message: `${a.message} galaxy.ansible.com is not answering, which is the likely cause. Re-run it when Galaxy is back. Other deploys that stop during this send no further message.`,
+  };
+}
+
+export function stoppedAlert(j: Pick<Job, 'workflow' | 'title' | 'pet' | 'failed' | 'url'>): Alert {
   const what = j.title.replace(/\s*\[[^\]]*\]\s*$/, '') || j.workflow;
   const where = j.failed ? (j.failed.step ? `It failed at the step "${j.failed.step}".` : `It failed in the job "${j.failed.job}".`) : 'GitHub named no failed step.';
   const item = j.pet ? ` It belongs to ${j.pet}.` : '';
@@ -45,12 +67,15 @@ export function stoppedAlert(j: Job): Alert {
     message: `A deploy stopped: ${what}. ${where}${item} ${left} Open the run to see why.`,
     key: `deploy-stopped:${j.workflow}:${what}:${j.failed?.step ?? ''}`.slice(0, 200),
     url: j.url,
+    // Terraform workflows run no Ansible in petedio-iac.
+    ansible: j.workflow === 'lab-action.yml' || j.workflow.startsWith('deploy-') || j.workflow === 'rotate-secret.yml',
   };
 }
 
 /** Posts to this process's own hub. True when the hub sent the DM, or holds it as a repeat of one it sent. */
 export function hubAlerter(url: string, token: string, log: { error: (m: string) => void }, fetchImpl: typeof fetch = fetch): (a: Alert) => Promise<boolean> {
-  return async (a) => {
+  return async (alert) => {
+    const a = await withOutage(alert, fetchImpl);
     try {
       const res = await fetchImpl(url, {
         method: 'POST',
