@@ -109,8 +109,8 @@ class FakeGitHub {
     this.onCommentRead?.();
     return this.issueComments;
   }
-  async rulesetChecks(): Promise<string[] | null> {
-    return [];
+  async branchChecks(): Promise<string[] | null> {
+    return ['validate'];
   }
   async requiredChecks() {
     return null;

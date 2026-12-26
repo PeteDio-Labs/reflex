@@ -69,10 +69,10 @@ export function requestRefusal(f: Facts, sha: string): RequestVerdict {
   if (pull.mergeable === false || pull.mergeableState === 'dirty') return refuse('it has a merge conflict');
   if (f.unresolvedThreads > 0) return refuse('a review thread is open');
 
-  // Classic protection and rulesets can each require checks, so a requested head answers to both.
-  if (f.rulesetChecks === null) return refuse('the desk could not read the rulesets of the default branch');
-  const required = [...new Set([...(f.requiredChecks ?? []), ...(f.rulesetChecks ?? [])])];
-  if (!required.length) return refuse('the desk could not read the required checks of the default branch');
+  // `branchChecks` covers classic protection and rulesets, and says when it could not read them.
+  if (!f.branchChecks) return refuse('the desk could not read what the default branch requires');
+  const required = [...new Set([...(f.requiredChecks ?? []), ...f.branchChecks])];
+  if (!required.length) return refuse('the default branch requires no check the desk can see');
   if (f.checks.failed.length) return refuse(`failing: ${f.checks.failed.join(', ')}`);
   if (f.checks.pending.length) return { kind: 'retry', why: `pending: ${f.checks.pending.join(', ')}` };
   const gate = checkGate({ ...f, requiredChecks: required });

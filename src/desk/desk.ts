@@ -452,7 +452,7 @@ export class MergeDesk {
       if (gap) classification = { ...classification, tier: 2, reasons: [gap, ...classification.reasons] };
     }
     const queueRequest = queueRequestOf(comments, requesters);
-    const rulesetChecks = queueRequest ? await github.rulesetChecks(repo, defaultBranch) : undefined;
+    const branchChecks = queueRequest ? await github.branchChecks(repo, defaultBranch) : undefined;
     return {
       repoFullName: `${settings.org}/${repo}`,
       defaultBranch,
@@ -463,7 +463,7 @@ export class MergeDesk {
       codex: codexReviews(reviews),
       claude: claudeMode ? claudeReviews(reviews, comments, settings.claudeReviewers) : [],
       queueRequest,
-      rulesetChecks,
+      branchChecks,
       claudeMode,
       checks,
       requiredChecks,

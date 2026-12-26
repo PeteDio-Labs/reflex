@@ -22,6 +22,7 @@ function facts({ pull, tier = 0, ...over }: Over = {}): Facts {
     claudeMode: true,
     checks: { total: 1, passed: 1, pending: [], failed: [], skipped: [], passedNames: ['validate'] },
     requiredChecks: ['validate'],
+    branchChecks: ['validate'],
     unresolvedThreads: 0,
     memory: {},
     now: NOW,
@@ -80,8 +81,9 @@ describe('requestRefusal', () => {
       [{ pull: { headSha: 'b'.repeat(40) } }, 'head moved'],
       [{ pull: { mergeable: false } }, 'conflict'],
       [{ unresolvedThreads: 1 }, 'thread'],
-      [{ requiredChecks: null }, 'could not read'],
-      [{ requiredChecks: [] }, 'could not read'],
+      [{ branchChecks: null }, 'could not read'],
+      [{ branchChecks: undefined }, 'could not read'],
+      [{ requiredChecks: null, branchChecks: [] }, 'requires no check'],
       [{ checks: { total: 1, passed: 0, pending: [], failed: ['validate'], skipped: [] } }, 'failing'],
       [{ checks: { total: 1, passed: 0, pending: ['validate'], failed: [], skipped: [] } }, 'retry:pending'],
       [{ checks: { total: 0, passed: 0, pending: [], failed: [], skipped: [] } }, 'did not run'],
@@ -114,11 +116,10 @@ describe('requestRefusal', () => {
     expect(why(facts({ codex: [codex('changes-requested', 'b'.repeat(40)), codex('changes-requested', 'c'.repeat(40)), codex('no-blocking')] }))).toBe('add:codex');
   });
 
-  it('reads what rulesets require, and refuses when it cannot', () => {
-    expect(why(facts({ requiredChecks: null, rulesetChecks: ['validate'] }))).toBe('add:claude');
-    expect(why(facts({ rulesetChecks: ['gate'] }))).toContain('gate (not reported)');
-    expect(why(facts({ rulesetChecks: null }))).toContain('rulesets');
-    expect(why(facts({ requiredChecks: null, rulesetChecks: [] }))).toContain('could not read the required');
+  it('answers to the branch list, and refuses when it cannot be read whatever the other list says', () => {
+    expect(why(facts({ requiredChecks: null }))).toBe('add:claude');
+    expect(why(facts({ branchChecks: ['gate'] }))).toContain('gate (not reported)');
+    expect(why(facts({ requiredChecks: ['validate'], branchChecks: null }))).toContain('could not read');
   });
 
   it('waits while GitHub computes mergeability', () => {

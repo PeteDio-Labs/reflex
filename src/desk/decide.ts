@@ -108,8 +108,8 @@ export interface Facts {
   claudeMode?: boolean;
   /** A thread's request to queue one head (PET-1289); read only for a repo with a merge queue. */
   queueRequest?: import('./queue-request.js').QueueRequest | null;
-  /** What rulesets require, read only with a queue request. Null is a failed read. `decide` never reads it. */
-  rulesetChecks?: string[] | null;
+  /** Every check the branch requires, read only with a queue request. Null is a failed read. `decide` never reads it. */
+  branchChecks?: string[] | null;
   checks: CheckSummary;
   /** Branch-protection required checks on the base branch; null or absent when unreadable. */
   requiredChecks?: string[] | null;
