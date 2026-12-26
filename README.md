@@ -261,7 +261,7 @@ configured". `lab-agent` refuses to start on a missing or malformed setting.
 
 ## Barrier: one key for an agent
 
-Barrier (`src/barrier/`, CHG-0032) is a door for an outside agent, such as Muse. The agent sends one bearer token, and Barrier offers only the read tools its permission list grants. The agent never holds a service key. Barrier is its own binary (`bun run build:barrier-binary`) for its own host, with its own read-only credentials. The `barrier` job in `deploy.yml` deploys it to LXC 225: on a dispatch with `barrier` set, or on every push once the repository variable `BARRIER_DEPLOY` is `on`. The host steps are in `petedio-iac` `docs/runbooks/barrier.md`.
+Barrier (`src/barrier/`, CHG-0032) is a door for an outside agent, such as Muse. The agent sends one bearer token, and Barrier offers only the tools its permission list grants. Those are read tools, plus two writes under a `write` level: a journal message, and `request_media` for one movie or show (10 a day). The agent never holds a service key. Barrier is its own binary (`bun run build:barrier-binary`) for its own host, with its own read-only credentials. The `barrier` job in `deploy.yml` deploys it to LXC 225: on a dispatch with `barrier` set, or on every push once the repository variable `BARRIER_DEPLOY` is `on`. The host steps are in `petedio-iac` `docs/runbooks/barrier.md`.
 
 | Setting | Meaning |
 |---|---|
@@ -269,7 +269,7 @@ Barrier (`src/barrier/`, CHG-0032) is a door for an outside agent, such as Muse.
 | `BARRIER_GRANTS` | JSON, one object per caller: `{"muse":{"health":"read","media":"read","search":"off","journal":"write"}}` |
 | `BARRIER_PORT` | Default 3021, on 127.0.0.1 only |
 | `BARRIER_PVE_URL`, `_PVE_TOKEN_ID`, `_PVE_TOKEN_SECRET`, `_PVE_CA_FILE`, `_KUMA_URL`, `_KUMA_SLUG` | Needed when a caller has `health` |
-| `BARRIER_MTRACE_URL`, `BARRIER_MTRACE_TOKEN` | Needed for `media`. Use a tracerr caller with no write tools |
+| `BARRIER_MTRACE_URL`, `BARRIER_MTRACE_TOKEN` | Needed for `media`. Use a tracerr caller whose only write tool is `request_media` |
 | `BARRIER_SEARCH_URL`, `BARRIER_SEARCH_TOKEN` | Needed for `search` |
 | `BARRIER_PLANE_URL`, `_PLANE_WORKSPACE`, `_PLANE_PROJECTS`, `_PLANE_TOKEN` | Needed for `plane` |
 | `BARRIER_JOURNAL_URL`, `BARRIER_JOURNAL_TOKEN` | Needed for `journal`. The token is the journal service's `muse` caller |
