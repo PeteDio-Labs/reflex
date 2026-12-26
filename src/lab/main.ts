@@ -14,6 +14,7 @@ import { installLaneAuth } from '../utils/laneAuth.js';
 import { loadLabConfig, type LabConfig } from './config.js';
 import { AccessVerifier } from './access.js';
 import { createMcpHandler } from './mcp.js';
+import { createTracePublisher, FLUSH_MS } from './traces.js';
 import { createLabHandler, type Check } from './server.js';
 import { createLabMetrics, createMetricsHandler } from './metrics.js';
 import { ALL_TOOLKITS, selectMediaTools } from './toolkits.js';
@@ -366,8 +367,14 @@ metrics.setToolsOffered(mediaTools?.size ?? 0);
 
 const renderQueue = cfg.render ? new RenderQueue() : undefined;
 
+// The public trace view (PET-806). Off unless the URL and the key are both set.
+const traces = cfg.trace ? createTracePublisher({ ...cfg.trace, log }) : undefined;
+if (traces) setInterval(() => void traces.flush(), FLUSH_MS);
+else log('trace publishing off: LAB_TRACE_URL or LAB_TRACE_SECRET is not set');
+
 const handler = createLabHandler({
   renderQueue,
+  onAsk: traces ? (result) => traces.ask(result, tools.keys()) : undefined,
   askToken: cfg.askToken,
   tools,
   callModel,
@@ -505,7 +512,7 @@ if (cfg.mcp) {
     log,
   });
   mcpTools.set('run_check', runCheckTool(proveRunner));
-  const mcpHandler = createMcpHandler({ tools: mcpTools, allowedPeer: mcpCfg.peer, verify: (jwt) => access.verify(jwt), log });
+  const mcpHandler = createMcpHandler({ tools: traces ? traces.wrap(mcpTools) : mcpTools, allowedPeer: mcpCfg.peer, verify: (jwt) => access.verify(jwt), log });
   const mcpServer = Bun.serve({
     hostname: mcpCfg.host,
     port: mcpCfg.port,
