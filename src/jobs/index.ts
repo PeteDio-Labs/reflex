@@ -51,7 +51,7 @@ export function journalWriter(env: JobTrackerEnv, fetchImpl: typeof fetch = fetc
 }
 
 /** The stopped-deploy DM goes to this process's own hub, so it gets an ID, a record and the repeat gate. */
-function alertSender() {
+export function alertSender() {
   const { enabled, port, notifyToken } = config.httpServer;
   if (!enabled || !notifyToken) {
     logger.warn('[Jobs] no stopped-deploy DM: the HTTP server is off or NOTIFY_BEARER_TOKEN is unset');

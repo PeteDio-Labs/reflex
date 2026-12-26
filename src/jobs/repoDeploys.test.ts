@@ -59,10 +59,10 @@ describe('stopped deploys in other repositories', () => {
   });
 
   test('a repository it cannot read is named', async () => {
-    const { watch, lines } = world([], 'medulla');
+    const { watch, lines } = world([], 'reflex');
     await watch.tick();
     const total = Object.keys(DEPLOY_REPOS).length;
-    expect(lines).toContain(`[Deploys] read ${total - 1} of ${total} repositories; could not read medulla`);
+    expect(lines).toContain(`[Deploys] read ${total - 1} of ${total} repositories; could not read reflex`);
   });
 
   test('a Galaxy outage gives Ansible deploys one shared key', async () => {

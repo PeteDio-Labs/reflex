@@ -39,6 +39,8 @@ import { keepNotifyReport, reportsDm } from '../reports/index.js';
 import { codexReviewHandler } from './routes/codexReview.js';
 import { trackerHandler } from './routes/tracker.js';
 import { jobsHandler } from './routes/jobs.js';
+import { createDeployStoppedHandler } from './routes/deployStopped.js';
+import { alertSender } from '../jobs/index.js';
 import { ChangesFile, lookupHandler, NeedsFile } from './routes/lookups.js';
 import { createProveAlertHandler } from './routes/prove.js';
 import { size as openIncidents, heldCount } from './alertStore.js';
@@ -105,6 +107,9 @@ export function createApp(client: Client, synapseGateway: SynapseGateway | null 
 
   // ── The hub: severity in, ID and record out, a DM only for a page ─
   app.post('/v1/post', asyncHandler(createPostHandler(discordPoster(client, config.discord.ownerUserId), undefined, config.discord.synapseBotToken ? synapsePoster(config.discord.synapseBotToken, config.discord.ownerUserId, fetch, () => synapseGateway?.ready() ?? false) : null)));
+
+  // ── A deploy no App here can read reports its own failure, signed by GitHub's OIDC token ─
+  app.post('/v1/deploy-stopped', asyncHandler(createDeployStoppedHandler(alertSender())));
 
   // ── Second-opinion Codex review for a thread, via Pulse ──────
   app.post('/v1/codex-review', asyncHandler(codexReviewHandler()));

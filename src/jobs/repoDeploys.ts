@@ -4,7 +4,8 @@
  * desk's App, which holds `checks: read`: a deploy job is a check run on its `main` commit. So it names the job,
  * not the step, and it needs no new permission.
  *
- * A repository the desk's App cannot read is named in the log, never read as healthy.
+ * A repository the desk's App cannot read is named in the log, never read as healthy. `hippocampus` and
+ * `medulla` are outside that App, so their workflows report to `/v1/deploy-stopped` instead.
  */
 import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
 import { stoppedAlert, type Alert } from './alert.js';
@@ -16,8 +17,6 @@ export const DEPLOY_REPOS: Readonly<Record<string, { jobs: readonly string[]; an
   reflex: { jobs: ['deploy', 'barrier', 'dashboard', 'publish'], ansible: true },
   'petedio-media-iac': { jobs: ['apply', 'run'], ansible: true },
   'pdlabs-portfolio': { jobs: ['deploy'], ansible: false },
-  hippocampus: { jobs: ['deploy'], ansible: true },
-  medulla: { jobs: ['gate', 'deploy'], ansible: true },
 };
 
 /** Commits of `main` read per repository, so a push that follows a failed one does not hide it. */

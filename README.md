@@ -507,7 +507,9 @@ pull request CI and a rejected tap stay quiet, and `lab-window.yml` posts its ow
 
 The other deploying repositories are read every five minutes with the merge desk's App, as check runs on their
 last three `main` commits (`src/jobs/repoDeploys.ts`). The message names the job, not the step. A repository
-that App cannot read is named in the log. When `galaxy.ansible.com` does not answer, every stopped Ansible
+that App cannot read is named in the log. `hippocampus` and `medulla` are outside it: their `deploy.yml` posts
+to `POST /v1/deploy-stopped` on failure, with the run's GitHub OIDC token (audience `reflex-deploy-stopped`)
+as the bearer. No secret is stored. When `galaxy.ansible.com` does not answer, every stopped Ansible
 deploy shares one message.
 
 `get_glance` reads what waits on Pedro from Reflex's `GET /v1/tracker`, at `LAB_TRACKER_URL`. That
