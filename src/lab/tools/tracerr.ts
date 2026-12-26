@@ -350,7 +350,7 @@ export function requestMediaTool(cfg: TracerrConfig): LabTool {
       'Request one new movie or show, which Radarr or Sonarr then downloads. First call it with title: it lists matches with their tmdb_id and requests nothing. Then call it with tmdb_id and kind (a show also needs seasons). Say it was requested only when the reply says seerr accepted it.',
     input: mediaRequestInput,
     async run(args: z.infer<typeof mediaRequestInput>) {
-      const text = // The lookup and the request can take 20 s each, and a timeout here would not say whether seerr filed it.
+      // The lookup and the request can take 20 s each, and a timeout here would not say whether seerr filed it.
       const text = await tracerrWrite({ timeoutMs: 55_000, ...cfg }, 'request_media', args, 'request media', 'barrier');
       return { source: 'tracerr request_media', data: { text: text.slice(0, 2000) } };
     },
