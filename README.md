@@ -138,6 +138,11 @@ The hosted review waits `DESK_HOSTED_AFTER_MS` (default 20 minutes) for another 
 never outranks one, and stays out of a PR that any reviewer has blocked. A small model can
 still be talked into `CLEAN` by text in a diff, so it covers tier 1 only.
 
+In `petedio-iac` and `petedio-media-iac` the desk never approves a PR, and it merges a head only
+after `petedillo` approved that head on GitHub. The list is in code (`HUMAN_APPROVAL_REPOS`), so
+a missing setting cannot turn it off. GitHub does not let an author approve their own PR, so a PR
+opened under `petedillo` waits for its owner to merge it.
+
 `DESK_QUEUE_REPOS` names the repos whose default branch has a merge queue. There the desk
 approves and adds the PR to the queue, and GitHub merges it after the queue's checks. Turn
 the queue on in GitHub and set this together: with a queue on, a direct merge is refused.

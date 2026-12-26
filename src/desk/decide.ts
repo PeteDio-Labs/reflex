@@ -24,6 +24,20 @@ import { effortFor, type CodexReview, type Effort } from './codex.js';
 import { claudeOnHead, type ClaudeReview } from './claude-review.js';
 
 export const HOLD_LABEL = 'merge-desk/hold';
+/**
+ * Repositories where the desk merges a head only after a person approved it on GitHub, and never
+ * approves one itself (Pedro, 2026-12-26). In code, so no missing setting turns it off.
+ */
+export const HUMAN_APPROVAL_REPOS: ReadonlySet<string> = new Set(['petedio-iac', 'petedio-media-iac']);
+export const HUMAN_APPROVERS: ReadonlySet<string> = new Set(['petedillo']);
+
+/** True when an approver's newest review that takes a side approves exactly this head. */
+export function approvedByPerson(reviews: { author: string; state: string; commitId: string; submittedAt: string }[], sha: string): boolean {
+  const newest = reviews
+    .filter((r) => HUMAN_APPROVERS.has(r.author.toLowerCase()) && r.state !== 'COMMENTED' && r.state !== 'PENDING')
+    .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))[0];
+  return newest?.state === 'APPROVED' && newest.commitId === sha;
+}
 /** Two blocking Codex rounds, then a person looks (the codex-review skill's stop rule). */
 export const MAX_ROUNDS = 2;
 
@@ -35,6 +49,8 @@ export interface PrMemory {
   secondOpinionAt?: string;
   /** The head SHA the desk last queued a Codex review for. */
   queuedSha?: string;
+  /** The head the desk last said it waits for a person's approval on. */
+  approvalAskedSha?: string;
   /** True while that ssh call runs. */
   queueRunning?: boolean;
   /** The head SHA whose queue attempt failed; reported once, not retried on every poll. */
