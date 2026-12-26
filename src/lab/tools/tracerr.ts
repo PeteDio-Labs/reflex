@@ -156,7 +156,7 @@ export function tracerrTools(cfg: TracerrConfig): LabTool[] {
  * same way for every write; the caller checks the sentence that says what tracerr did.
  * tracerr answers 403 unless Pulse's scope (petedio-iac mtrace_write_scopes) names the tool.
  */
-async function tracerrWrite(cfg: TracerrConfig, tool: string, payload: Record<string, unknown>, what: string): Promise<string> {
+async function tracerrWrite(cfg: TracerrConfig, tool: string, payload: Record<string, unknown>, what: string, caller = 'lab-agent'): Promise<string> {
   const res = await fetchWithTimeout(
     cfg.fetch ?? fetch,
     `${cfg.baseUrl.replace(/\/$/, '')}/api/tool/${tool}`,
@@ -165,7 +165,7 @@ async function tracerrWrite(cfg: TracerrConfig, tool: string, payload: Record<st
     'tracerr',
   );
   if (res.status === 401) throw new LabToolError('tracerr refused the Pulse token (HTTP 401)');
-  if (res.status === 403) throw new LabToolError(`tracerr does not let lab-agent ${what}: lab-agent is not in its write callers for ${tool} (mtrace_write_scopes). Nothing ran.`);
+  if (res.status === 403) throw new LabToolError(`tracerr does not let ${caller} ${what}: ${caller} is not in its write callers for ${tool} (mtrace_write_scopes). Nothing ran.`);
   if (!res.ok) {
     // tracerr reports a failed write as HTTP 502 { ok: false, error }. Say why, so the answer can too.
     let why = '';
@@ -328,6 +328,32 @@ export async function grabReleaseViaTracerr(cfg: TracerrConfig, title: string, t
   const text = await tracerrWrite(cfg, 'request_grab_release', { title, expect_guid: target.guid, expect_indexer_id: target.indexerId, dry_run: false }, 'grab');
   if (!/^Radarr accepted: grabbed/.test(text)) throw new LabToolError(`tracerr did not grab the release: ${text.slice(0, 400)}`);
   return text.slice(0, 600);
+}
+
+const mediaRequestInput = z.strictObject({
+  title: z.string().min(1).max(200).optional().describe('The title to search for, such as "Dune". Leave it out when you pass tmdb_id'),
+  tmdb_id: z.number().int().min(1).optional().describe('The id a search returned. With it, the title is requested'),
+  kind: z.enum(['movie', 'series']).optional().describe('Required with tmdb_id'),
+  seasons: z.array(z.number().int().min(1).max(100)).min(1).max(30).optional().describe('Shows only: the season numbers to request'),
+  dry_run: z.boolean().optional(),
+});
+
+/**
+ * The one write an agent behind Barrier gets on media: tracerr's `request_media`, which files a seerr request.
+ * A call with no tmdb_id only searches. tracerr words every refusal as "nothing was changed", and the agent reads it.
+ */
+export function requestMediaTool(cfg: TracerrConfig): LabTool {
+  return {
+    name: 'request_media',
+    readOnly: false,
+    description:
+      'Request one new movie or show, which Radarr or Sonarr then downloads. First call it with title: it lists matches with their tmdb_id and requests nothing. Then call it with tmdb_id and kind (a show also needs seasons). Say it was requested only when the reply says seerr accepted it.',
+    input: mediaRequestInput,
+    async run(args: z.infer<typeof mediaRequestInput>) {
+      const text = await tracerrWrite(cfg, 'request_media', args, 'request media', 'barrier');
+      return { source: 'tracerr request_media', data: { text: text.slice(0, 2000) } };
+    },
+  };
 }
 
 /** What tracerr's dry run of `request_blocklist` names, carried into the confirmed call so a card cannot remove items it did not show. */
