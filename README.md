@@ -498,8 +498,19 @@ Reflex reads `petedio-iac`'s lab runs from GitHub once a minute with the lab-act
 `GET /v1/jobs` with `LAB_ASK_TOKEN` as the bearer. GitHub is the source, so a cancelled run or a dead runner
 still shows: a run GitHub calls unfinished 45 minutes past its last update is `stale`. When a run ends, Reflex
 writes one Hippocampus journal entry tagged `job-ended`, `job-<state>`, the PET key and the change, through
-`DESK_LEDGER_URL`. It sends nothing to Discord. The state file `job-tracker.json` sits beside the apply
+`DESK_LEDGER_URL`. The state file `job-tracker.json` sits beside the apply
 queue's, and `JOB_TRACKER=off` stops it. The route answers 503 while the tracker is off or has not read.
+
+When a deploy fails, Reflex DMs Pedro once through the hub, with the failed step and a button to the run. A
+deploy is a `deploy-*`, apply or rotate workflow, or a `lab-action` `playbook_apply` or `guest_restart`. Reads,
+pull request CI and a rejected tap stay quiet, and `lab-window.yml` posts its own failure.
+
+The other deploying repositories are read every five minutes with the merge desk's App, as check runs on their
+last three `main` commits (`src/jobs/repoDeploys.ts`). The message names the job, not the step. A repository
+that App cannot read is named in the log. `hippocampus` and `medulla` are outside it: their `deploy.yml` posts
+to `POST /v1/deploy-stopped` on failure, with the run's GitHub OIDC token (audience `reflex-deploy-stopped`)
+as the bearer. No secret is stored. When `galaxy.ansible.com` does not answer, every stopped Ansible
+deploy shares one message.
 
 `get_glance` reads what waits on Pedro from Reflex's `GET /v1/tracker`, at `LAB_TRACKER_URL`. That
 route reads `tracker/open.json` in `petedio-pm` with the merge desk's GitHub client, at most once a
