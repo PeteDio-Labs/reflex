@@ -25,7 +25,7 @@ import type { ClassifierSource, RunPython } from './classify.js';
 import { classify } from './classify.js';
 import type { QwenReviewer } from './qwen.js';
 import type { CodexGradeStore, GradeSummary } from './codex-grades.js';
-import { checkGate, decide, blockingRounds, MAX_ROUNDS, QUEUE_MAX_TRIES, type Decision, type Facts, QWEN_MAX_TRIES, type QwenVerdict, WAITING_FOR_CLAUDE, queueBlock, approvedByPerson, HUMAN_APPROVAL_REPOS, HUMAN_APPROVERS } from './decide.js';
+import { checkGate, decide, blockingRounds, MAX_ROUNDS, QUEUE_MAX_TRIES, type Decision, type Facts, QWEN_MAX_TRIES, type QwenVerdict, WAITING_FOR_CLAUDE, queueBlock, approvedByPerson, DESK_APP_LOGIN, HUMAN_APPROVAL_REPOS, HUMAN_APPROVERS } from './decide.js';
 import type { DeskSettings } from './config.js';
 import type { GitHubApp } from './github.js';
 import type { DeskStore, Outgoing } from './store.js';
@@ -355,7 +355,7 @@ export class MergeDesk {
           const head = detail.headSha;
           // Only a PR from an allowed author on the repo's own branch, never a draft or a fork: a stranger's
           // diff must not spend Codex quota or reach Codex as input (the same authors the merge gate trusts).
-          if (detail.draft || !this.deps.settings.authors.has(detail.author) || detail.headRepo !== `${this.deps.settings.org}/${repo}`) continue;
+          if (detail.draft || !this.authorsFor(repo).has(detail.author) || detail.headRepo !== `${this.deps.settings.org}/${repo}`) continue;
           const key = `${repo}#${pull.number}@${head}`;
           const last = this.autoAsked.get(key);
           if (last !== undefined && now - last < AUTO_ASK_BACKOFF_MS) continue;
@@ -452,7 +452,7 @@ export class MergeDesk {
     return {
       repoFullName: `${settings.org}/${repo}`,
       defaultBranch,
-      authors: settings.authors,
+      authors: this.authorsFor(repo),
       noCi: settings.noCiRepos.has(repo),
       pull,
       classification,
@@ -532,6 +532,12 @@ export class MergeDesk {
     } finally {
       this.busy.delete(key);
     }
+  }
+
+  /** DESK_AUTHORS, plus the desk's own App where it opens the PRs and a person approves them. */
+  private authorsFor(repo: string): ReadonlySet<string> {
+    const { authors } = this.deps.settings;
+    return HUMAN_APPROVAL_REPOS.has(repo) ? new Set([...authors, DESK_APP_LOGIN]) : authors;
   }
 
   private link(repo: string, f: Facts): string {

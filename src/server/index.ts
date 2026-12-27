@@ -47,6 +47,7 @@ import { size as openIncidents, heldCount } from './alertStore.js';
 import { deskHealth, getDeskGithub } from '../desk/index.js';
 import { reportsHealth, weeklyHealth } from '../reports/index.js';
 import { asyncHandler } from './asyncHandler.js';
+import { openPrHandler } from './routes/openPr.js';
 
 let server: Server | null = null;
 let stopReconcile: (() => void) | null = null;
@@ -114,6 +115,9 @@ export function createApp(client: Client, synapseGateway: SynapseGateway | null 
   // ── Second-opinion Codex review for a thread, via Pulse ──────
   app.post('/v1/codex-review', asyncHandler(codexReviewHandler()));
   app.get('/v1/codex-review', asyncHandler(codexReviewHandler()));
+
+  // ── An iac or media-iac PR opened as the desk App, so Pedro can approve it (PET-1384) ─
+  app.post('/v1/open-pr', asyncHandler(openPrHandler()));
 
   // ── What waits on Pedro, read from petedio-pm's tracker, for Pulse's get_glance ─
   app.get('/v1/tracker', asyncHandler(trackerHandler()));
