@@ -3,7 +3,7 @@
  * two on GitHub, and GitHub does not let an author approve their own PR, so a thread must not be
  * the author. It takes over thread-pr's change check, and it opens a PR and does nothing else.
  */
-import { HUMAN_APPROVAL_REPOS } from './decide.js';
+import { DESK_APP_LOGIN, HUMAN_APPROVAL_REPOS } from './decide.js';
 import type { GitHubApp } from './github.js';
 
 export const BRANCH_RE = /^(?:pet-|pdl-|claude\/)(?!.*\.\.)[A-Za-z0-9._/-]{1,120}$/;
@@ -27,7 +27,7 @@ interface Change {
 export async function changeProblem(github: GitHubApp, input: OpenPrInput): Promise<string | null> {
   const pets = [...new Set(`${input.title} ${input.branch} ${input.body}`.match(/\bPET-\d+\b/g) ?? [])].slice(0, 12);
   const change = /^Change:[ \t]*(CHG-\d{4,})[ \t]*$/m.exec(input.body)?.[1];
-  const adds = new Set((/^Adds:[ \t]*(PET-\d+(?:,[ \t]*PET-\d+)*)[ \t]*$/m.exec(input.body)?.[1] ?? '').match(/PET-\d+/g) ?? []);
+  const adds = new Set([...input.body.matchAll(/^Adds:[ \t]*(PET-\d+(?:,[ \t]*PET-\d+)*)[ \t]*$/gm)].flatMap((m) => m[1]!.match(/PET-\d+/g) ?? []));
   if (!pets.length) return change ? `${change} is named but no PET key is` : null;
   const branch = await github.defaultBranch(REGISTRY_REPO);
   const read = async (name: string): Promise<Change> => {
@@ -42,7 +42,14 @@ export async function changeProblem(github: GitHubApp, input: OpenPrInput): Prom
     const c = await read(`${change}.json`);
     if (c.status !== 'open') return `${change} is closed`;
     const stray = pets.find((p) => !c.pets?.includes(p) && !adds.has(p));
-    return stray ? `${stray} is not on ${change}; add 'Adds: ${stray}' to the body` : null;
+    if (stray) return `${stray} is not on ${change}; add 'Adds: ${stray}' to the body`;
+    // An added key must not already sit on another open change.
+    for (const name of names.filter((n) => n !== `${change}.json` && adds.size)) {
+      const other = await read(name);
+      const taken = other.status === 'open' ? [...adds].find((p) => other.pets?.includes(p)) : undefined;
+      if (taken) return `${taken} is already on open change ${name.slice(0, -5)}`;
+    }
+    return null;
   }
   for (const name of names) {
     const c = await read(name);
@@ -58,11 +65,15 @@ export async function openPr(github: GitHubApp, input: OpenPrInput): Promise<Ope
   if (!OPEN_PR_REPOS.has(repo)) return refused(`only ${[...OPEN_PR_REPOS].join(' and ')} open this way`);
   if (!BRANCH_RE.test(branch)) return refused('the branch must be pet-*, pdl-* or claude/*');
   const open = await github.openPullFor(repo, branch);
-  if (open) return { kind: 'already-open', ...open };
+  if (open) {
+    if (open.author === DESK_APP_LOGIN) return { kind: 'already-open', ...open };
+    return refused(`#${open.number} is open by ${open.author}; close it, then call this again, so the App is its author`);
+  }
   const base = await github.defaultBranch(repo);
   if ((await github.aheadBy(repo, base, branch)) === 0) return refused(`${branch} is 0 commits ahead of ${base}`);
   const problem = await changeProblem(github, input);
   if (problem) return refused(problem);
-  const footer = `\n\n---\n_Opened by Reflex for a thread, from \`${branch}\` (PET-1384)._`;
+  // No PET key here: petedio-iac stamps a run with the first key it finds in the title, then the body.
+  const footer = `\n\n---\n_Opened by Reflex for a thread, from \`${branch}\`._`;
   return { kind: 'opened', ...(await github.createPull(repo, branch, base, title, body + footer)) };
 }

@@ -42,7 +42,8 @@ describe('openPr', () => {
 
   it('answers already-open and opens nothing', async () => {
     const before = made.length;
-    expect(await reason(input(), fake({ openPullFor: async () => ({ number: 3, url: 'u', author: 'petedillo' }) }))).toBe('already-open');
+    expect(await reason(input(), fake({ openPullFor: async () => ({ number: 3, url: 'u', author: 'pete-bot-merge-desk[bot]' }) }))).toBe('already-open');
+    expect(await reason(input(), fake({ openPullFor: async () => ({ number: 3, url: 'u', author: 'petedillo' }) }))).toContain('close it');
     expect(made.length).toBe(before);
   });
 
@@ -51,8 +52,15 @@ describe('openPr', () => {
     expect(await reason(input({ title: 'PET-1: a thing', body: 'Change: CHG-0001' }))).toBe('opened');
     expect(await reason(input({ body: 'Change: CHG-0001' }))).toContain('PET-9 is not on CHG-0001');
     expect(await reason(input({ body: 'Change: CHG-0001\nAdds: PET-9' }))).toBe('opened');
+    expect(await reason(input({ body: 'Change: CHG-0001\nAdds: PET-9\nAdds: PET-8' }))).toBe('opened');
     expect(await reason(input({ body: 'Change: CHG-0002' }))).toContain('closed');
     expect(await reason(input({ body: 'Change: CHG-0404' }))).toContain('not in the registry');
+  });
+
+  it('refuses an added key that sits on another open change', async () => {
+    const files: Record<string, string> = { 'CHG-0001.json': JSON.stringify({ status: 'open', pets: ['PET-9'] }), 'CHG-0003.json': JSON.stringify({ status: 'open', pets: ['PET-5'] }) };
+    const gh = fake({ listDir: async () => Object.keys(files), fileText: async (_r: string, p: string) => files[p.split('/').at(-1)!] ?? null });
+    expect(await reason(input({ body: 'Change: CHG-0001\nAdds: PET-5' }), gh)).toContain('already on open change CHG-0003');
   });
 
   it('opens nothing when it reads no registry', async () => {
