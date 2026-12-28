@@ -21,7 +21,8 @@ const MAX_GUESTS = 3;
 const POSTS_SEARCHED = 500;
 export const NO_VERDICT = 'I can\'t tell you whether you are being hacked. I have no check that looks inside a machine, so this is not an all-clear.';
 
-const GUEST = /\b(?:lxc|ct|vm|guest|container)[\s#-]*(\d{3})\b/gi;
+/** "lxc 251", or a guest's own name such as "code-ide-251". Lab VMIDs start with 1 or 2. */
+const GUEST = /\b(?:(?:lxc|ct|vm|guest|container)[\s#-]*|[a-z]+(?:-[a-z]+)*-(?=[12]))(\d{3})\b/gi;
 const ALERT_ID = /\bAL-[0-9A-Z]{5}\b/gi;
 /** Words that make a question about a named guest a security question. */
 const SECURITY = /\b(hack(ed|ing|er|ers)?|breach(ed|es)?|compromised?|intru(ded|der|ders|sion)|attack(ed|er|ers|ing)?|crypto-?min(er|ers|ing)|miners?|mining|malware|suspicious|security|broken into|break-?in)\b/i;

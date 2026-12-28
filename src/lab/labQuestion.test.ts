@@ -29,10 +29,13 @@ describe('labSubject', () => {
   it('finds a guest and an alert ID without a security word', () => {
     expect(labSubject('why is CT-110 slow? al-0h085')).toEqual({ vmids: [110], alertIds: ['AL-0H085'], security: false });
   });
+  it('finds a guest by its own name', () => {
+    expect(labSubject('is there a miner on code-ide-251')).toEqual({ vmids: [251], alertIds: [], security: true });
+  });
   it('takes the guest from the earlier question for a follow-up', () => {
     expect(labSubject('so am I being hacked?', [{ role: 'user', content: 'what is lxc 251 doing' }])).toEqual({ vmids: [251], alertIds: [], security: true });
   });
-  it.each(['download the movie Hackers', 'why is Survivor stuck', 'grab season 2 of Mr Robot', 'is Breach in the library', 'get 9-1-1 season 101'])('leaves "%s" to the media assistant', (q) => {
+  it.each(['download the movie Hackers', 'why is Survivor stuck', 'grab season 2 of Mr Robot', 'is Breach in the library', 'get 9-1-1 season 101', 'find Fahrenheit-451'])('leaves "%s" to the media assistant', (q) => {
     expect(labSubject(q)).toBeNull();
   });
 });
