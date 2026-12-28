@@ -8,8 +8,9 @@
  * So code, not a model, picks the subject: a guest named by number or a Reflex alert ID. Code reads
  * that guest and the alerts that name it.
  *
- * ⚠ NO SECURITY VERDICT, EVER. No tool here looks inside a guest, so a security question gets an
- * answer code writes: what was read, and what was not checked. A model never words it.
+ * ⚠ NO MODEL, AND NO SECURITY VERDICT. Code writes the whole answer: what was read and what was
+ * not. No tool here looks inside a guest, and alert text is a sender's words that a model could
+ * repeat as an all-clear or act on.
  */
 import type { LabTool } from './tools/index.js';
 
@@ -22,12 +23,21 @@ const POSTS_SEARCHED = 500;
 export const NO_VERDICT = 'I can\'t tell you whether you are being hacked. I have no check that looks inside a machine, so this is not an all-clear.';
 
 /** "lxc 251", or a guest's own name such as "code-ide-251". Lab VMIDs start with 1 or 2. */
-const GUEST = /\b(?:(?:lxc|ct|vm|guest|container)[\s#-]*|[a-z]+(?:-[a-z]+)*-(?=[12]))(\d{3})\b/gi;
-const ALERT_ID = /\bAL-[0-9A-Z]{5}\b/gi;
+const GUEST = /\b(?:(?:lxcs?|ct|vms?|guests?|containers?)[\s#-]*|[a-z]+(?:-[a-z]+)*-(?=[12]))(\d{3})\b/gi;
+/** An ID as Reflex prints it, or typed in lower case with a digit in it: "Al-Bundy" is neither. */
+const ALERT_ID = /\b(?:AL-[0-9A-Z]{5}|al-(?=[a-z]{0,4}\d)[0-9a-z]{5})\b/g;
 /** Words that make a question about a named guest a security question. */
-const SECURITY = /\b(hack(ed|ing|er|ers)?|breach(ed|es)?|compromised?|intru(ded|der|ders|sion)|attack(ed|er|ers|ing)?|crypto-?min(er|ers|ing)|miners?|mining|malware|suspicious|security|broken into|break-?in)\b/i;
-/** With no guest or alert named, only a question plainly about Pedro's own machines counts: "Hackers" is also a film. */
-const OWN_LAB_SECURITY = /\b(am i|are we|have i|have we|was i|were we|did (someone|somebody|anyone)|(is|has) (my|the|our) (lab|server|network|box|machine))\b.{0,40}\b(hack|breach|compromis|broke|attack)/i;
+const SECURITY = /\b(hack(ed|ing|er|ers)?|breach(ed|es)?|compromised?|intru(ded|der|ders|sions?)|attack(ed|er|ers|ing|s)?|crypto-?min(er|ers|ing)|miners?|mining|malware|virus(es)?|infected|suspicious|safe|secure|security|broken into|broke in|break[- ]?in)\b/i;
+/** A break-in word that needs no guest named. "Hackers" and "Attack on Titan" are not among them. */
+const BREAK_IN = /\b(hacked|hacking|compromised|breached|intrusions?|intruder|broken? into|broke in|break in|crypto-?miner)\b/i;
+/** With nothing named, the question must also be about Pedro's own machines. */
+const OWN_LAB = /\b(lab|homelab|server|network|box|machine|node|pve\d*|plex|someone|somebody|anyone|(am i|are we|i am|i'm|we are|we're)( being| getting)?)\b/i;
+/** A bare VMID beside a break-in word: "is 251 hacked?". */
+const BARE_VMID = /\b(?:is|was|has|my)\s+(?:the\s+)?([12]\d\d)\b/i;
+/** A follow-up about the thing already named: "so is it safe?". */
+const FOLLOW_UP = /\b(it|that|this|that one|this one)\b/i;
+/** A plain question carrying these is the media assistant's, even when it names a container. */
+const MEDIA_WORDS = /\b(movies?|shows?|seasons?|episodes?|subtitles?|library|queue|torrents?|download(s|ed|ing)?|grab|get|find|add)\b/i;
 
 export interface LabSubject {
   vmids: number[];
@@ -36,9 +46,9 @@ export interface LabSubject {
 }
 
 /**
- * What the question is about, or null when it is not about a guest, an alert or a break-in. A
- * security follow-up that names nothing ("am I being hacked?") takes the subject of the last
- * earlier question that named one.
+ * What the question is about, or null when it is for the assistant: not about a guest, an alert or
+ * a break-in. A security follow-up that names nothing ("so is it safe?") takes the subject of the
+ * last earlier question that named one.
  */
 export function labSubject(question: string, history: ReadonlyArray<{ role: string; content: string }> = []): LabSubject | null {
   const named = (text: string) => ({
@@ -46,14 +56,20 @@ export function labSubject(question: string, history: ReadonlyArray<{ role: stri
     alertIds: [...new Set([...text.matchAll(ALERT_ID)].map((m) => m[0].toUpperCase()))].slice(0, MAX_ALERTS),
   });
   let { vmids, alertIds } = named(question);
-  if (vmids.length || alertIds.length) return { vmids, alertIds, security: SECURITY.test(question) };
-  if (!OWN_LAB_SECURITY.test(question)) return null;
+  const security = SECURITY.test(question);
+  if (vmids.length || alertIds.length) return security || !MEDIA_WORDS.test(question) ? { vmids, alertIds, security } : null;
+  if (!security) return null;
+  const bare = BREAK_IN.test(question) ? BARE_VMID.exec(question) : null;
+  if (bare) return { vmids: [Number(bare[1])], alertIds: [], security: true };
+  const followUp = FOLLOW_UP.test(question) && !MEDIA_WORDS.test(question);
+  const ownLab = BREAK_IN.test(question) && OWN_LAB.test(question);
+  if (!followUp && !ownLab) return null;
   for (const turn of [...history].reverse()) {
     if (turn.role !== 'user') continue;
     ({ vmids, alertIds } = named(turn.content));
-    if (vmids.length || alertIds.length) break;
+    if (vmids.length || alertIds.length) return { vmids, alertIds, security: true };
   }
-  return { vmids, alertIds, security: true };
+  return ownLab ? { vmids: [], alertIds: [], security: true } : null;
 }
 
 interface Post {
@@ -101,13 +117,15 @@ const oneLine = (s: string) => {
 const age = (sec: number) => (sec >= 86_400 ? `${Math.floor(sec / 86_400)}d` : sec >= 3600 ? `${Math.floor(sec / 3600)}h` : `${Math.floor(sec / 60)}m`);
 
 function alertLine(e: Post): string {
-  return `• ${eastern(e.ts)} ${e.id ?? ''} (${e.kind ?? 'post'}): ${oneLine(e.detail || (e.monitors ?? []).join(', '))}`;
+  // The text is whatever a sender wrote: quoted as the alert's words, with no live link or mention.
+  const said = oneLine(e.detail || (e.monitors ?? []).join(', ')).replace(/[[\]`]/g, '').replace(/:\/\//g, ':\u200b//').replace(/@/g, '@\u200b');
+  return `• ${eastern(e.ts)} ${e.id ?? ''} (${e.kind ?? 'post'}) says "${said}"`;
 }
 
 function mentions(e: Post, vmid: number, name: string | undefined): boolean {
   const text = `${(e.monitors ?? []).join(' ')} ${e.detail ?? ''}`.toLowerCase();
   if (name && text.includes(name.toLowerCase())) return true;
-  return new RegExp(`(\\b(lxc|ct|vm|guest|container)[\\s#-]*|\\.)${vmid}\\b`).test(text);
+  return new RegExp(`(\\b(lxc|ct|vm|guest|container)[\\s#-]*|\\.|[a-z]-)${vmid}\\b`).test(text);
 }
 
 /** Reads the named alerts, the named guests and the recent posts that mention them. A failed read is a line, never a gap. */
@@ -135,7 +153,8 @@ export async function readSubject(subject: LabSubject, tools: LabReadTools, now:
 
   for (const id of subject.alertIds) {
     const data = await read<{ events?: Post[] }>(tools.getAlert, 'get_alert', { id }, `alert ${id}`);
-    const last = data?.events?.at(-1);
+    // A button tap adds an `answer` line under the same ID: the alert's own text is the one before it.
+    const last = data?.events?.filter((e) => e.kind !== 'answer').at(-1);
     if (!last) continue;
     lines.push(alertLine({ ...last, id }));
     // An alert asked about by ID names its own guest, such as "code-ide-251".
@@ -172,8 +191,9 @@ export async function readSubject(subject: LabSubject, tools: LabReadTools, now:
   return { lines, toolCalls, toolErrors, guests };
 }
 
-/** The whole answer to a security question, written by code. */
-export function securityAnswer(subject: LabSubject, reads: SubjectReads): string {
+/** The whole answer about a guest or an alert, written by code: no model words what the reads show. */
+export function subjectAnswer(subject: LabSubject, reads: SubjectReads): string {
   const what = reads.guests.join(', ') || (subject.vmids.length ? `guest ${subject.vmids.join(', ')}` : 'any machine');
+  if (!subject.security) return [...reads.lines, `I read only Proxmox's state and the alert log, not inside ${what}.`].join('\n');
   return [NO_VERDICT, ...reads.lines, `Not checked: processes, network connections, logins, files and logs inside ${what}.`].join('\n');
 }

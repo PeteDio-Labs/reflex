@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'bun:test';
 import { z } from 'zod';
 import type { CallModel } from './agent.js';
-import { labSubject, NO_VERDICT, readSubject, securityAnswer } from './labQuestion.js';
+import { labSubject, NO_VERDICT, readSubject, subjectAnswer } from './labQuestion.js';
 import { createLabHandler } from './server.js';
 import type { LabTool } from './tools/index.js';
 
@@ -32,10 +32,19 @@ describe('labSubject', () => {
   it('finds a guest by its own name', () => {
     expect(labSubject('is there a miner on code-ide-251')).toEqual({ vmids: [251], alertIds: [], security: true });
   });
+  it.each(['is lxc 251 safe?', 'lxc 251 virus?', 'is lxc 251 infected', 'any intrusions on lxc 251', 'is my 251 compromised', 'is 251 hacked?', 'is code-ide-251 safe?'])('reads guest 251 for "%s"', (q) => {
+    expect(labSubject(q)).toEqual({ vmids: [251], alertIds: [], security: true });
+  });
+  it.each(['is pve03 hacked?', 'is plex compromised?', 'has someone hacked my lab', 'did someone break in?', 'am I being hacked?'])('treats "%s" as a security question with nothing named', (q) => {
+    expect(labSubject(q)).toEqual({ vmids: [], alertIds: [], security: true });
+  });
+  it.each(['is it compromised?', 'so is it safe?'])('takes "%s" as a follow-up', (q) => {
+    expect(labSubject(q, [{ role: 'user', content: 'what is up with lxc 251' }])).toEqual({ vmids: [251], alertIds: [], security: true });
+  });
   it('takes the guest from the earlier question for a follow-up', () => {
     expect(labSubject('so am I being hacked?', [{ role: 'user', content: 'what is lxc 251 doing' }])).toEqual({ vmids: [251], alertIds: [], security: true });
   });
-  it.each(['download the movie Hackers', 'why is Survivor stuck', 'grab season 2 of Mr Robot', 'is Breach in the library', 'get 9-1-1 season 101', 'find Fahrenheit-451'])('leaves "%s" to the media assistant', (q) => {
+  it.each(['download the movie Hackers', 'why is Survivor stuck', 'grab season 2 of Mr Robot', 'is Breach in the library', 'get 9-1-1 season 101', 'find Fahrenheit-451', 'am I missing episodes of Attack on Titan', 'have I got all of Attack on Titan?', 'have we got the movie Broken Arrow', 'was I able to get 2 Broke Girls', 'get the-100', 'is Love-Island-101 in the library', 'where is Al-Bundy', 'is it safe to delete season 1'])('leaves "%s" to the media assistant', (q) => {
     expect(labSubject(q)).toBeNull();
   });
 });
@@ -43,7 +52,7 @@ describe('labSubject', () => {
 describe('the security answer', () => {
   it('names what was read and what was not, and gives no verdict', async () => {
     const subject = labSubject(ASKED)!;
-    const text = securityAnswer(subject, await readSubject(subject, tools(), () => NOW));
+    const text = subjectAnswer(subject, await readSubject(subject, tools(), () => NOW));
     expect(text.startsWith(NO_VERDICT)).toBe(true);
     expect(text).toContain('Guest 251 (code-ide-251): running on pve03');
     expect(text).toContain('AL-0H085');
@@ -54,10 +63,22 @@ describe('the security answer', () => {
   it('says a read failed instead of leaving it out', async () => {
     const subject = labSubject(ASKED)!;
     const reads = await readSubject(subject, {}, () => NOW);
-    const text = securityAnswer(subject, reads);
+    const text = subjectAnswer(subject, reads);
     expect(text).toContain('I could not read guest 251');
     expect(text).toContain('I could not read the recent alerts');
     expect(reads.toolCalls.every((t) => !t.ok)).toBe(true);
+  });
+  it('quotes alert text with no live link, and skips a button answer', async () => {
+    const t = tools();
+    t.getAlert = tool('get_alert', { events: [{ ts: '2026-12-28T08:00:00Z', kind: 'hub', detail: 'code-ide-251 [ok](https://x.example) @everyone' }, { ts: '2026-12-28T08:01:00Z', kind: 'answer', detail: 'ack' }] });
+    const reads = await readSubject({ vmids: [], alertIds: ['AL-0H085'], security: false }, t, () => NOW);
+    expect(reads.lines[0]).toContain('says "code-ide-251 ok(https:\u200b//x.example) @\u200beveryone"');
+    expect(reads.guests).toEqual(['guest 251 code-ide-251']);
+  });
+  it('still finds the alert when the guest cannot be read', async () => {
+    const { listPosts } = tools();
+    const reads = await readSubject({ vmids: [251], alertIds: [], security: true }, { listPosts }, () => NOW);
+    expect(reads.lines.join('\n')).toContain('AL-0H085');
   });
   it('reads the guest an alert ID names', async () => {
     const t = tools();
@@ -85,10 +106,12 @@ describe('POST /v1/media/ask', () => {
     expect(body.toolCalls.map((t) => t.name)).toEqual(['get_guest', 'list_posts']);
   });
 
-  it('hands the reads to the model for a plain question about a guest', async () => {
-    const callModel = vi.fn(async (_body: Record<string, unknown>) => ({ content: [{ type: 'text', text: 'It is running.' }], stop_reason: 'end_turn' }));
-    const body = (await (await post(build(callModel), 'what is up with lxc 251')).json()) as { toolCalls: Array<{ name: string }> };
-    expect(JSON.stringify(callModel.mock.calls[0]![0])).toContain('Guest 251 (code-ide-251)');
-    expect(body.toolCalls.map((t) => t.name)).toEqual(['get_guest', 'list_posts']);
+  it('answers a plain question about a guest by code, so alert text never reaches a model', async () => {
+    const callModel = vi.fn();
+    const body = (await (await post(build(callModel as never), 'what is up with lxc 251')).json()) as { answer: string; proposals: unknown[] };
+    expect(callModel).not.toHaveBeenCalled();
+    expect(body.proposals).toEqual([]);
+    expect(body.answer).toContain('Guest 251 (code-ide-251)');
+    expect(body.answer).toContain('not inside guest 251');
   });
 });

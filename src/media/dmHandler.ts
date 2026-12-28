@@ -59,7 +59,11 @@ export function describe(outcome: MediaOutcome): string {
 
 /** True when the answer's only job is to ask what the card under it already asks. */
 export function asksByCard(outcome: MediaOutcome): boolean {
-  return outcome.kind === 'answer' && outcome.result.proposals.some((p) => p.action === 'choose');
+  if (outcome.kind !== 'answer') return false;
+  const r = outcome.result;
+  // A failed or cut read is said in the text and its footer, which a card does not carry.
+  if (r.incomplete || r.toolCalls.some((t) => !t.ok)) return false;
+  return r.proposals.some((p) => p.action === 'choose');
 }
 
 export function createDmHandler(deps: DmHandlerDeps, cfg: Parameters<typeof askMedia>[2]) {
