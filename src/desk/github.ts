@@ -13,6 +13,16 @@ import type { PullComment } from './claude-review.js';
 import { GITHUB_API as API, githubHeaders } from '../vendors/github.js';
 
 const REQUEST_TIMEOUT_MS = 20_000;
+/** Answers kept for conditional reads. A pass over the watched repos needs a few hundred. */
+const CACHE_ENTRIES = 2000;
+
+/** What the client read since the last `takeUsage`. `unchanged` answers cost nothing against GitHub's hourly limit. */
+export interface GitHubUsage {
+  reads: number;
+  unchanged: number;
+  /** GitHub's own count of what is left this hour, or null when no answer carried it. */
+  remaining: number | null;
+}
 
 export interface PullSummary {
   number: number;
@@ -111,6 +121,13 @@ export class GitHubApp {
   private readonly fetchImpl: Fetch;
   private readonly now: () => number;
 
+  /**
+   * The last answer of each read, by URL and Accept. GitHub re-checks it on every call: an unchanged one answers 304,
+   * which does not count against the hourly limit. The desk polls every few minutes and most of what it reads is the same.
+   */
+  private readonly answers = new Map<string, { etag: string; body: string; headers: [string, string][] }>();
+  private usage: GitHubUsage = { reads: 0, unchanged: 0, remaining: null };
+
   constructor(private readonly opts: GitHubAppOptions) {
     this.fetchImpl = opts.fetchImpl ?? fetch;
     this.now = opts.now ?? Date.now;
@@ -139,12 +156,45 @@ export class GitHubApp {
     const headers = this.headers(token);
     if (init.accept) headers.Accept = init.accept;
     if (init.body !== undefined) headers['Content-Type'] = 'application/json';
-    return this.fetchImpl(path.startsWith('https://') ? path : `${API}${path}`, {
-      method: init.method ?? 'GET',
+    const url = path.startsWith('https://') ? path : `${API}${path}`;
+    const method = init.method ?? 'GET';
+    const key = `${headers.Accept ?? ''} ${url}`;
+    const known = method === 'GET' ? this.answers.get(key) : undefined;
+    if (known) headers['If-None-Match'] = known.etag;
+    const res = await this.fetchImpl(url, {
+      method,
       headers,
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
+    return method === 'GET' ? this.remember(key, known, res) : res;
+  }
+
+  private async remember(key: string, known: { etag: string; body: string; headers: [string, string][] } | undefined, res: Response): Promise<Response> {
+    this.usage.reads++;
+    const left = res.headers.get('x-ratelimit-remaining');
+    if (left !== null) this.usage.remaining = Number(left);
+    this.answers.delete(key);
+    if (res.status === 304 && known) {
+      this.usage.unchanged++;
+      // Set again, so the least recently read answer is the first one dropped.
+      this.answers.set(key, known);
+      return new Response(known.body, { status: 200, headers: known.headers });
+    }
+    const etag = res.headers.get('etag');
+    if (res.status !== 200 || !etag) return res;
+    const body = await res.text();
+    const kept: [string, string][] = [['content-type', res.headers.get('content-type') ?? '']];
+    this.answers.set(key, { etag, body, headers: kept });
+    if (this.answers.size > CACHE_ENTRIES) this.answers.delete(this.answers.keys().next().value as string);
+    return new Response(body, { status: 200, headers: kept });
+  }
+
+  /** The counts since the last call, for the desk's poll line. */
+  takeUsage(): GitHubUsage {
+    const out = this.usage;
+    this.usage = { reads: 0, unchanged: 0, remaining: out.remaining };
+    return out;
   }
 
   private async json<T>(what: string, path: string, init?: Parameters<GitHubApp['request']>[1]): Promise<T> {

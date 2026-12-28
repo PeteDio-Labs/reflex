@@ -122,3 +122,24 @@ describe('GitHubApp', () => {
     await expect(gh.unresolvedThreads('r', 1)).rejects.toThrow('more than one page');
   });
 });
+
+describe('conditional reads', () => {
+  it('sends the etag, serves the kept answer on 304, and counts both', async () => {
+    let branch = 'main';
+    const { f, calls } = fakeFetch((url, init) => {
+      if (url.endsWith('/access_tokens')) return tokenResponse();
+      const etag = `"${branch}"`;
+      const headers = { etag, 'x-ratelimit-remaining': '4990' };
+      if ((init.headers as Record<string, string>)['If-None-Match'] === etag) return new Response(null, { status: 304, headers });
+      return Response.json({ default_branch: branch }, { headers });
+    });
+    const gh = new GitHubApp({ appId: '1', installationId: '2', privateKeyPem: PEM, org: 'o', fetchImpl: f });
+    expect(await gh.defaultBranch('a')).toBe('main');
+    expect(await gh.defaultBranch('a')).toBe('main');
+    expect((calls.at(-1)!.init.headers as Record<string, string>)['If-None-Match']).toBe('"main"');
+    branch = 'trunk';
+    expect(await gh.defaultBranch('a')).toBe('trunk');
+    expect(gh.takeUsage()).toEqual({ reads: 3, unchanged: 1, remaining: 4990 });
+    expect(gh.takeUsage()).toEqual({ reads: 0, unchanged: 0, remaining: 4990 });
+  });
+});
