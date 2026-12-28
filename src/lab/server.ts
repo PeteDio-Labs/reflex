@@ -46,6 +46,8 @@ export interface LabServerDeps {
   tools: Map<string, LabTool>;
   callModel: CallModel;
   model: string;
+  /** Records an answered /v1/ask for the public trace view (PET-806). Absent, nothing is recorded. */
+  onAsk?: (result: AskResult) => void;
   /** Each check resolves with a short detail, or throws with the reason it is down. */
   checks: Record<string, Check>;
   log?: (msg: string, fields?: Record<string, unknown>) => void;
@@ -393,6 +395,8 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
             )
             .catch((err: unknown) => log('machine shadow failed', { requestId, error: (err as Error)?.name ?? 'unknown' }));
         }
+        // The public trace view takes /v1/ask only, never the media assistant (PET-806).
+        if (!isMedia) deps.onAsk?.(result);
         const derived = isMedia && deps.metrics ? deps.metrics.recordAsk(result, [...deps.mediaTools!.keys()]) : undefined;
         log(isMedia ? 'media ask answered' : 'ask answered', { ms: Date.now() - started, turns: result.turns, tools: result.toolCalls, toolErrors: result.toolErrors, usage: result.usage, incomplete: result.incomplete, ...(derived && { toolsOffered: deps.mediaTools!.size, retries: derived.retries, noTool: derived.noTool }) });
         return json(result);

@@ -70,6 +70,9 @@ const EnvSchema = z.object({
   LAB_PLANE_TOKEN: TOKEN.optional(),
   // The job board get_glance counts by day (Pedro, 2026-12-16). A count only: get_plane_item still reads LAB_PLANE_PROJECTS alone.
   LAB_GLANCE_JOBS_PROJECT: z.string().regex(/^[A-Z][A-Z0-9]{1,9}$/, 'must be one identifier such as JOBS').default('JOBS'),
+  // The public trace view (PET-806). Publishing is off unless both are set.
+  LAB_TRACE_URL: z.string().regex(/^https:\/\//, 'must be https://').optional(),
+  LAB_TRACE_SECRET: z.string().min(32).optional(),
   // search_knowledge (PET-745). The tool is offered only when the token is set.
   LAB_SEARCH_URL: z.string().url().default('http://192.168.50.12:8526'),
   LAB_SEARCH_TOKEN: TOKEN.optional(),
@@ -168,6 +171,7 @@ export interface LabConfig {
   doctor: { baseUrl: string; token: string } | null;
   /** null while no token is set: the MCP then offers no Codex review tools. */
   codexReview: { url: string; token: string } | null;
+  trace: { url: string; secret: string } | null;
   /** Reflex's /v1/tracker, for get_glance. */
   trackerUrl: string;
   /** LAB_GLANCE_JOBS_PROJECT. */
@@ -294,6 +298,7 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
     search: e.LAB_SEARCH_TOKEN ? { baseUrl: e.LAB_SEARCH_URL.replace(/\/$/, ''), token: e.LAB_SEARCH_TOKEN, rerank: e.LAB_SEARCH_RERANK === 'on' } : null,
     trackerUrl: e.LAB_TRACKER_URL,
     glanceJobsProject: e.LAB_GLANCE_JOBS_PROJECT,
+    trace: e.LAB_TRACE_URL && e.LAB_TRACE_SECRET ? { url: e.LAB_TRACE_URL, secret: e.LAB_TRACE_SECRET } : null,
     codexReview: e.LAB_CODEX_REVIEW_TOKEN ? { url: e.LAB_CODEX_REVIEW_URL, token: e.LAB_CODEX_REVIEW_TOKEN } : null,
     alertLogPath: e.LAB_ALERT_LOG_PATH ?? null,
     logDigest: { mode: e.LAB_LOG_DIGEST, at: e.LAB_LOG_DIGEST_AT },
