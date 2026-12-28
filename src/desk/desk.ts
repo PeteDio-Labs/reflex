@@ -26,6 +26,7 @@ import { classify } from './classify.js';
 import type { QwenReviewer } from './qwen.js';
 import type { CodexGradeStore, GradeSummary } from './codex-grades.js';
 import { checkGate, decide, blockingRounds, MAX_ROUNDS, QUEUE_MAX_TRIES, type Decision, type Facts, QWEN_MAX_TRIES, type QwenVerdict, WAITING_FOR_CLAUDE, queueBlock, approvedByPerson, DESK_APP_LOGIN, HUMAN_APPROVAL_REPOS, HUMAN_APPROVERS } from './decide.js';
+import { isDeferred } from '../clients/llmGateway.js';
 import type { DeskSettings } from './config.js';
 import type { GitHubApp } from './github.js';
 import type { DeskStore, Outgoing } from './store.js';
@@ -794,7 +795,10 @@ export class MergeDesk {
       const journalled = await this.journalQwen(repo, n, sha, f.classification.tier, verdict, 'desk-shadow');
       log.info(`merge desk: recorded a Qwen verdict on ${repo}#${n} at ${short(sha)}${journalled ? '' : ' in the desk table only'}; it decides nothing`);
     })()
-      .catch((err) => log.warn(`merge desk: the record-only Qwen review of ${repo}#${n} failed: ${String(err).slice(0, 200)}`))
+      .catch((err) => {
+        if (isDeferred(err)) return void store.update(repo, n, { qwenShadow: prior });
+        log.warn(`merge desk: the record-only Qwen review of ${repo}#${n} failed: ${String(err).slice(0, 200)}`);
+      })
       .finally(() => {
         this.shadowBusy = false;
         this.inflight.delete(run);
@@ -892,6 +896,11 @@ export class MergeDesk {
     try {
       verdict = await qwen.review({ title, diff: await github.diff(repo, n) });
     } catch (err) {
+      // The lab is rendering. Forget the run, so the next pass asks again and no try is used up.
+      if (isDeferred(err)) {
+        store.update(repo, n, { qwen: undefined });
+        return;
+      }
       this.deps.log.warn(`merge desk: Qwen review of ${repo}#${n} failed: ${String(err)}`);
     }
     // A push while it ran makes this verdict about an old head. Keep it, but it never matches the new SHA.

@@ -13,7 +13,7 @@
  * the digest of the one before. With one batch a night the digest fell further behind the journal every night.
  * What does not fit is counted in the digest itself.
  */
-import { gatewayAsk, type GatewaySettings } from '../clients/llmGateway.js';
+import { afterRender, gatewayAsk, type GatewaySettings } from '../clients/llmGateway.js';
 import { fetchWithTimeout, LabToolError } from './tools/types.js';
 
 export interface TidyConfig {
@@ -141,7 +141,7 @@ export async function runHippocampusTidy(
   let text = '';
   for (const batch of batches) {
     const soFar = text ? `Digest of the earlier entries, to update and keep under 400 words:\n${text.slice(0, MAX_CARRIED_CHARS)}\n\n` : '';
-    text = (await gatewayAsk(gateway, { caller: 'hippocampus-tidy', provider: 'ollama', system: SYSTEM, prompt: `${soFar}Journal entries:\n${batch.join('\n')}`, priority: 5, maxTokens: 1024 }, opts.timeoutMs ?? 120_000, f)).trim();
+    text = (await afterRender(() => gatewayAsk(gateway, { caller: 'hippocampus-tidy', provider: 'ollama', system: SYSTEM, prompt: `${soFar}Journal entries:\n${batch.join('\n')}`, priority: 5, maxTokens: 1024 }, opts.timeoutMs ?? 120_000, f))).trim();
     if (!text) throw new Error('the gateway answered with no text, so no digest was written');
   }
 

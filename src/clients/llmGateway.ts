@@ -59,6 +59,30 @@ function answered(status: number, text: string): GatewayAnswered {
   return new GatewayAnswered(`llm gateway answered HTTP ${status}: ${text.slice(0, 200)}`, status, typeof rec.result === 'string' ? rec.result : null, typeof rec.error === 'string' ? rec.error.slice(0, 200) : null);
 }
 
+/** How often, and for how long, a deferred job asks again. A render mode lasts at most 8 hours. */
+const DEFERRED_EVERY_MS = 10 * 60_000;
+const DEFERRED_TRIES = 60;
+
+/** True for a call that render mode turned away. It ran nowhere, so it counts as no try and no answer. */
+export function isDeferred(err: unknown): boolean {
+  return err instanceof GatewayAnswered && err.status === 503 && !!err.detail?.startsWith('deferred:');
+}
+
+/**
+ * For a scheduled job that can wait. While the lab is in render mode, the gateway turns a local call away with
+ * `deferred:`, and this runs it again later. The wait lives in memory, so a restart drops it until the next schedule.
+ */
+export async function afterRender<T>(call: () => Promise<T>, wait: (ms: number) => Promise<unknown> = (ms) => Bun.sleep(ms)): Promise<T> {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await call();
+    } catch (err) {
+      if (!isDeferred(err) || tries >= DEFERRED_TRIES) throw err;
+      await wait(DEFERRED_EVERY_MS);
+    }
+  }
+}
+
 export interface ChatCall extends JobHint {
   caller: string;
   messages: unknown[];
@@ -75,6 +99,8 @@ export interface ChatCall extends JobHint {
 export interface OllamaLike {
   message: { content: string; tool_calls?: Array<{ function: { name: string; arguments: unknown } }> };
   done_reason?: string;
+  /** A hosted model answered in place of the local one. */
+  hosted?: boolean;
   prompt_eval_count?: number;
   eval_count?: number;
 }
@@ -117,7 +143,7 @@ export async function gatewayChat(s: GatewaySettings, call: ChatCall, timeoutMs:
   // An older gateway refuses the job fields with a 400 before it runs anything, so one retry without them is safe.
   if (res.status === 400 && refusedJobField(call, text)) return gatewayChat(s, { ...call, job: undefined, idempotent: undefined }, timeoutMs, signal, fetchImpl);
   if (!res.ok) throw answered(res.status, text);
-  let j: { text?: string; toolCalls?: OllamaLike['message']['tool_calls']; doneReason?: string | null; tokensIn?: number; tokensOut?: number };
+  let j: { text?: string; toolCalls?: OllamaLike['message']['tool_calls']; doneReason?: string | null; tokensIn?: number; tokensOut?: number; record?: { provider?: string } };
   try {
     j = JSON.parse(text);
   } catch {
@@ -126,6 +152,7 @@ export async function gatewayChat(s: GatewaySettings, call: ChatCall, timeoutMs:
   return {
     message: { content: j.text ?? '', ...(j.toolCalls?.length ? { tool_calls: j.toolCalls } : {}) },
     ...(j.doneReason ? { done_reason: j.doneReason } : {}),
+    ...(j.record?.provider && j.record.provider !== 'ollama' ? { hosted: true } : {}),
     prompt_eval_count: j.tokensIn ?? 0,
     eval_count: j.tokensOut ?? 0,
   };
@@ -178,4 +205,25 @@ export async function gatewayAskRecorded(s: GatewaySettings, call: AskCall, time
   } catch {
     throw new Error('llm gateway answered with a body that is not JSON');
   }
+}
+
+/** `POST /v1/ask` with `later: true`: Thalamus queues the prompt and answers with a job id at once. */
+export async function gatewayLater(s: GatewaySettings, call: AskCall, fetchImpl: typeof fetch = fetch): Promise<string> {
+  const res = await fetchImpl(`${s.url}/v1/ask`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${s.token}`, ...gatewayTraceHeaders() },
+    body: JSON.stringify({ ...withJob(s, call), later: true }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const text = await res.text();
+  if (res.status !== 202) throw answered(res.status, text);
+  return String((JSON.parse(text) as { id?: unknown }).id ?? '');
+}
+
+/** The jobs left for later, or one of them with its answer. */
+export async function gatewayQueue(s: GatewaySettings, id?: string, fetchImpl: typeof fetch = fetch): Promise<unknown> {
+  const res = await fetchImpl(`${s.url}/v1/queue${id ? `/${encodeURIComponent(id)}` : ''}`, { headers: { authorization: `Bearer ${s.token}` }, signal: AbortSignal.timeout(20_000) });
+  const text = await res.text();
+  if (!res.ok) throw answered(res.status, text);
+  return JSON.parse(text);
 }

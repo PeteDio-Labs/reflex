@@ -1,6 +1,6 @@
-import { describe, expect, it, mock } from 'bun:test';
+import { describe, expect, it, mock, test } from 'bun:test';
 import { withRequestId } from '../utils/requestId.js';
-import { GatewayUnreachable, gatewayAsk, gatewayChat, gatewayFromEnv } from './llmGateway.js';
+import { afterRender, GatewayAnswered, GatewayUnreachable, gatewayAsk, gatewayChat, gatewayFromEnv, gatewayLater } from './llmGateway.js';
 
 const S = { url: 'http://127.0.0.1:3100', token: 't'.repeat(40) };
 const reply = (b: unknown, status = 200) => new Response(typeof b === 'string' ? b : JSON.stringify(b), { status });
@@ -97,5 +97,31 @@ describe('gatewayChat', () => {
     expect(err).toBeInstanceOf(Error);
     expect(err).not.toBeInstanceOf(GatewayUnreachable);
     expect(String(err.message)).toContain('no answer');
+  });
+});
+
+describe('afterRender', () => {
+  const deferred = () => new GatewayAnswered('503', 503, 'error', 'deferred: the lab is rendering');
+  test('runs a turned-away job again until the render ends', async () => {
+    let calls = 0;
+    const waits: number[] = [];
+    const got = await afterRender(async () => { if (++calls < 3) throw deferred(); return 'done'; }, async (ms) => void waits.push(ms));
+    expect([got, calls, waits.length]).toEqual(['done', 3, 2]);
+  });
+  test('passes any other failure straight on', async () => {
+    let calls = 0;
+    await expect(afterRender(async () => { calls++; throw new GatewayAnswered('502', 502, 'error', 'x'); }, async () => {})).rejects.toThrow('502');
+    expect(calls).toBe(1);
+  });
+});
+
+describe('jobs for later', () => {
+  test('returns the id from a 202, and throws on anything else', async () => {
+    let body = '';
+    const ok = (async (_u: string, init: RequestInit) => { body = String(init.body); return Response.json({ id: 'abc' }, { status: 202 }); }) as unknown as typeof fetch;
+    expect(await gatewayLater({ url: 'http://g', token: 't' }, { caller: 'c', provider: 'ollama', prompt: 'p' }, ok)).toBe('abc');
+    expect(JSON.parse(body).later).toBe(true);
+    const full = (async () => Response.json({ error: 'the queue is full' }, { status: 429 })) as unknown as typeof fetch;
+    await expect(gatewayLater({ url: 'http://g', token: 't' }, { caller: 'c', provider: 'ollama', prompt: 'p' }, full)).rejects.toThrow('429');
   });
 });
