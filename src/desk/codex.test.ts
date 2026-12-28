@@ -1,6 +1,6 @@
 /** Codex verdicts and the queue call (PET-645). */
 import { describe, it, expect } from 'bun:test';
-import { verdictOf, sshArgv, CodexQueue, CODEX_LOGIN, effortFor } from './codex.js';
+import { verdictOf, sshArgv, CodexQueue, CODEX_LOGIN, effortFor, PRIORITY, priorityOf } from './codex.js';
 import type { Review } from './github.js';
 
 const opts = { target: 'codex@192.168.50.248', keyPath: '/etc/pete-bot/codex_ed25519', knownHostsPath: '/etc/pete-bot/codex_known_hosts', timeoutMs: 1000 };
@@ -83,5 +83,41 @@ describe('the queue call', () => {
 
   it('maps tiers to effort', () => {
     expect([effortFor(0), effortFor(1), effortFor(2)]).toEqual(['low', 'medium', 'high']);
+  });
+});
+
+describe('the line', () => {
+  const recording = (extra: Partial<ConstructorParameters<typeof CodexQueue>[0]> = {}) => {
+    const ran: string[] = [];
+    const q = new CodexQueue({ ...opts, ...extra, spawn: async (argv) => (ran.push(argv.at(-1)!), { exitCode: 0, output: '' }) });
+    return { q, ran };
+  };
+
+  it('holds one entry per PR, at the higher effort', async () => {
+    const { q, ran } = recording();
+    await Promise.all([q.enqueue('a', 1, 'low'), q.enqueue('a', 1, 'high'), q.enqueue('a', 1, 'medium')]);
+    expect(ran).toEqual(['codex-review a 1 high']);
+  });
+
+  it('runs a fix first and docs last', async () => {
+    const { q, ran } = recording();
+    await Promise.all([q.enqueue('docs', 1, 'low', PRIORITY.docs), q.enqueue('app', 2, 'high'), q.enqueue('fix', 3, 'high', PRIORITY.urgent)]);
+    expect(ran.map((r) => r.split(' ')[1])).toEqual(['fix', 'app', 'docs']);
+  });
+
+  it('runs nothing for a head that already has a review, and runs when it cannot tell', async () => {
+    const covered = recording({ covered: async () => true });
+    expect((await covered.q.enqueue('a', 1, 'high')).ok).toBe(true);
+    expect(covered.ran).toEqual([]);
+    const unsure = recording({ covered: async () => { throw new Error('GitHub 502'); } });
+    await unsure.q.enqueue('a', 1, 'high');
+    expect(unsure.ran).toHaveLength(1);
+  });
+
+  it('reads urgency from the label or the start of the title', () => {
+    for (const title of ['Fix the lookup', 'PET-1388: fix the lookup', 'fix(desk): a', 'Revert "x"']) expect(priorityOf({ title, labels: [] }, 2)).toBe(PRIORITY.urgent);
+    expect(priorityOf({ title: 'Add a prefix fix', labels: [] }, 2)).toBe(PRIORITY.normal);
+    expect(priorityOf({ title: 'Docs', labels: [] }, 0)).toBe(PRIORITY.docs);
+    expect(priorityOf({ title: 'Docs', labels: ['urgent'] }, 0)).toBe(PRIORITY.urgent);
   });
 });

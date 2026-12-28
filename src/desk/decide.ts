@@ -248,24 +248,27 @@ export function decide(f: Facts): Decision {
       if (q.verdict !== 'clean') return { kind: 'wait', reason: `Qwen review: ${q.verdict}; push a fix or ask for a person` };
       by = 'qwen';
     } else {
+      const unsettled = unsettledHead(f);
       if (f.memory.queuedSha === sha) {
         if (f.memory.queueRunning) return { kind: 'wait', reason: 'Codex is reviewing the head' };
         if (f.memory.queueFailedSha === sha) {
           const heldUntil = Date.parse(f.memory.queueHeldUntil ?? '') || 0;
           if (heldUntil) {
+            if (unsettled) return unsettled;
             const released = (f.codexReleasedAt ?? 0) > (Date.parse(f.memory.queueFailedAt ?? '') || 0);
             if (released || (f.now ?? Date.now()) >= heldUntil) return { kind: 'queue', sha, effort: effortFor(f.classification.tier) };
             return { kind: 'wait', reason: `Codex is out of quota; the desk queues it again after ${f.memory.queueHeldUntil}` };
           }
           const failedFor = (f.now ?? Date.now()) - (Date.parse(f.memory.queueFailedAt ?? '') || 0);
           if ((f.memory.queueTries ?? 1) < QUEUE_MAX_TRIES && failedFor >= QUEUE_RETRY_MS) {
+            if (unsettled) return unsettled;
             return { kind: 'queue', sha, effort: effortFor(f.classification.tier) };
           }
           return { kind: 'wait', reason: 'queueing Codex failed for this head' };
         }
         return { kind: 'wait', reason: 'Codex finished but posted no review of the head yet' };
       }
-      return { kind: 'queue', sha, effort: effortFor(f.classification.tier) };
+      return unsettled ?? { kind: 'queue', sha, effort: effortFor(f.classification.tier) };
     }
   } else {
     review = onHead;
@@ -299,6 +302,17 @@ export function decide(f: Facts): Decision {
   }
   if (f.classification.tier === 2) return { kind: 'ask', sha, review, by, why: 'tier 2' };
   return { kind: 'merge', sha, review, by };
+}
+
+/**
+ * The wait before any queue call, or null. A head still being tested often changes again, and
+ * Codex would read it twice. "Review again" skips the wait.
+ */
+function unsettledHead(f: Facts): Decision | null {
+  if (f.memory.requeueSha === f.pull.headSha) return null;
+  if (f.checks.failed.length) return { kind: 'wait', reason: `failing: ${f.checks.failed.join(', ')}; Codex waits for a green head` };
+  if (f.checks.pending.length) return { kind: 'wait', reason: `pending: ${f.checks.pending.join(', ')}; Codex waits for the checks` };
+  return null;
 }
 
 /**

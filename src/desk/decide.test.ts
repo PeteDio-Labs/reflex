@@ -208,3 +208,25 @@ describe('the merge gates', () => {
     expect(decide(facts({ classification: { tier: 2, reasons: [], pathCount: 1 }, unresolvedThreads: 2 })).kind).toBe('wait');
   });
 });
+
+describe('Codex waits for a settled head', () => {
+  it('waits while checks run or fail, and not after Review again', () => {
+    const running = { total: 1, passed: 0, pending: ['ci'], failed: [], skipped: [] };
+    const red = { total: 1, passed: 0, pending: [], failed: ['ci'], skipped: [] };
+    expect(decide(facts({ codex: [], checks: running })).kind).toBe('wait');
+    expect(decide(facts({ codex: [], checks: red })).kind).toBe('wait');
+    expect(decide(facts({ codex: [], checks: running, memory: { requeueSha: HEAD } })).kind).toBe('queue');
+  });
+});
+
+describe('automatic retries wait for a settled head too', () => {
+  const red = { total: 1, passed: 0, pending: [], failed: ['ci'], skipped: [] };
+  const failed = { queuedSha: HEAD, queueFailedSha: HEAD, queueFailedAt: new Date(0).toISOString() };
+
+  it('holds a failed-call retry and a quota retry', () => {
+    for (const memory of [failed, { ...failed, queueHeldUntil: new Date(1).toISOString() }]) {
+      expect(decide(facts({ codex: [], memory })).kind).toBe('queue');
+      expect(decide(facts({ codex: [], memory, checks: red }))).toMatchObject({ kind: 'wait', reason: 'failing: ci; Codex waits for a green head' });
+    }
+  });
+});
