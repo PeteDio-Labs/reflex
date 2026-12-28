@@ -172,6 +172,8 @@ export interface AskCall extends JobHint {
   numCtx?: number;
   /** Ollama only: a JSON schema the reply is held to. */
   jsonSchema?: Record<string, unknown>;
+  /** Ollama only: while the lab renders, borrow one card for this call instead of deferring it. */
+  now?: boolean;
 }
 
 /**

@@ -44,7 +44,7 @@ describe('ask_qwen', () => {
     const t = askQwenTool(gw);
     const schema = inputJsonSchema(t.input) as { required: string[]; properties: Record<string, unknown> };
     expect(schema.required).toEqual(['prompt']);
-    expect(Object.keys(schema.properties)).toEqual(['prompt', 'system', 'maxTokens', 'lane', 'numCtx', 'job', 'jsonSchema', 'later']);
+    expect(Object.keys(schema.properties)).toEqual(['prompt', 'system', 'maxTokens', 'lane', 'numCtx', 'job', 'jsonSchema', 'later', 'now']);
   });
 
   it('refuses a prompt over the cap and unknown keys', () => {
@@ -105,6 +105,17 @@ describe('ask_qwen', () => {
 });
 
 describe('ask_qwen later', () => {
+  it('passes now to the gateway, and refuses it with later', async () => {
+    let sent: { now?: boolean } = {};
+    const f = (async (_u: string, init: RequestInit) => {
+      sent = JSON.parse(String(init.body));
+      return Response.json({ text: 'ok', record: {} });
+    }) as unknown as typeof fetch;
+    await askQwenTool(gw, { fetch: f }).run({ prompt: 'p', now: true });
+    expect(sent.now).toBe(true);
+    await expect(askQwenTool(gw, { fetch: f }).run({ prompt: 'p', now: true, later: true })).rejects.toThrow('not both');
+  });
+
   it('queues a prompt the gateway turned away for a render', async () => {
     const f = (async (_u: string, init: RequestInit) => (JSON.parse(String(init.body)).later
       ? Response.json({ id: 'job-1' }, { status: 202 })
