@@ -195,9 +195,11 @@ export async function readSubject(subject: LabSubject, tools: LabReadTools, now:
     if (data) {
       const recent = (data.events ?? []).filter((e) => e.kind !== 'answer' && now() - Date.parse(e.ts ?? '') <= ALERT_WINDOW_MS && !subject.alertIds.includes(e.id ?? ''));
       const hits = vmids.length ? recent.filter((e) => vmids.some((v) => mentions(e, v, names.get(v)))) : recent.filter((e) => e.kind === 'down' || SECURITY.test(e.detail ?? ''));
-      // The log holds one line per post or edit: the newest line of each ID stands for it.
+      // The log holds one line per post or edit: the newest line of each ID stands for it. A recovery
+      // need not look related itself, so it is picked by ID, not by the filter.
+      const ids = new Set(hits.map((e) => e.id));
       const byId = new Map<string | undefined, Post>();
-      for (const e of [...hits].sort(byTime).reverse()) if (!byId.has(e.id)) byId.set(e.id, e);
+      for (const e of recent.filter((r) => ids.has(r.id)).sort(byTime).reverse()) if (!byId.has(e.id)) byId.set(e.id, e);
       const shown = [...byId.values()].slice(0, MAX_ALERTS);
       // The read is the newest entries of the live log only. Say so when they do not reach back a full day.
       const oldest = Math.min(...(data.events ?? []).map((e) => Date.parse(e.ts ?? '')).filter(Number.isFinite));

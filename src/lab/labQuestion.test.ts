@@ -91,6 +91,13 @@ describe('the security answer', () => {
     expect(text).toContain('AL-AAAA1');
     expect(text).not.toContain('AL-DDDD1');
   });
+  it('shows the recovery of an alert, not the old down line', async () => {
+    const t = tools();
+    t.listPosts = tool('list_posts', { events: [{ ts: '2026-12-28T07:05:00Z', id: 'AL-DOWN1', kind: 'up', detail: '200 OK' }, { ts: '2026-12-28T07:00:00Z', id: 'AL-DOWN1', kind: 'down', detail: 'plex refused' }] });
+    const text = (await readSubject({ vmids: [], alertIds: [], security: true }, t, () => NOW)).lines.join('\n');
+    expect(text).toContain('200 OK');
+    expect(text).not.toContain('plex refused');
+  });
   it('says how far back it searched when that is less than a day', async () => {
     const t = tools();
     t.listPosts = tool('list_posts', { events: [{ ts: '2026-12-28T07:00:00Z', id: 'AL-1', kind: 'down', detail: 'plex' }] });
