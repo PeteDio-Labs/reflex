@@ -147,3 +147,22 @@ describe('askMedia', () => {
     expect((out as { reason: string }).reason).toContain('unreachable (ECONNREFUSED)');
   });
 });
+
+describe('a clarification card', () => {
+  const card: MediaOutcome = { kind: 'answer', result: { answer: 'Which do you mean?', toolCalls: [], incomplete: false, proposals: [{ action: 'choose', label: 'Which do you mean?', options: [{ label: 'A', reply: 'Download A' }, { label: 'B', reply: 'Download B' }], confirm: false }] } };
+
+  it('is sent alone, so the question is asked once', async () => {
+    const present = vi.fn().mockResolvedValue(undefined);
+    const m = msg();
+    await createDmHandler({ ownerUserId: OWNER, ask: vi.fn().mockResolvedValue(card), present }, CFG)(m.message);
+    expect(present).toHaveBeenCalledTimes(1);
+    expect(m.reply).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the text when the card cannot be shown', async () => {
+    const present = vi.fn().mockRejectedValue(new Error('discord 500'));
+    const m = msg();
+    await createDmHandler({ ownerUserId: OWNER, ask: vi.fn().mockResolvedValue(card), present }, CFG)(m.message);
+    expect(m.reply.mock.calls.map((c) => c[0] as string).join('\n')).toContain('Which do you mean?');
+  });
+});

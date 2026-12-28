@@ -90,7 +90,8 @@ export function parseProposals(raw: unknown): Proposal[] {
   const out: Proposal[] = [];
   for (const p of raw as Array<Record<string, unknown>>) {
     if (out.length >= 3) break;
-    const label = typeof p?.label === 'string' ? p.label.slice(0, 80) : '';
+    // A clarification card's label is the whole question (request_action allows 200): cut at 80 it ended mid-word.
+    const label = typeof p?.label === 'string' ? p.label.slice(0, p.action === 'choose' ? 200 : 80) : '';
     if (!label) continue;
     if (p.action === 'subtitles' && (p.kind === 'series' || p.kind === 'movie') && Number.isInteger(p.id) && typeof p.title === 'string') {
       out.push({ action: 'subtitles', kind: p.kind, id: p.id as number, title: p.title.slice(0, 120), label, confirm: true });

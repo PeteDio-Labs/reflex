@@ -57,6 +57,11 @@ export function describe(outcome: MediaOutcome): string {
   return `${r.answer.trim() || '(empty answer)'}\n${footer}`;
 }
 
+/** True when the answer's only job is to ask what the card under it already asks. */
+export function asksByCard(outcome: MediaOutcome): boolean {
+  return outcome.kind === 'answer' && outcome.result.proposals.some((p) => p.action === 'choose');
+}
+
 export function createDmHandler(deps: DmHandlerDeps, cfg: Parameters<typeof askMedia>[2]) {
   const ask = deps.ask ?? ((q: string, h: MediaTurn[]) => askMedia(q, h, cfg));
   const now = deps.now ?? Date.now;
@@ -89,7 +94,12 @@ export function createDmHandler(deps: DmHandlerDeps, cfg: Parameters<typeof askM
       logger.info(`[media] question (${text.length} chars, ${history.length} turns of history)`);
       const outcome = await ask(text, history);
       if (outcome.kind === 'failed') logger.error(`[media] failed: ${outcome.reason}`);
-      for (const part of chunk(describe(outcome))) await message.reply(part);
+      const say = async () => {
+        for (const part of chunk(describe(outcome))) await message.reply(part);
+      };
+      // A clarification card asks the question itself, so the model's line asking it again is not sent.
+      const cardOnly = Boolean(deps.present) && asksByCard(outcome);
+      if (!cardOnly) await say();
       if (outcome.kind === 'answer' && outcome.result.proposals.length > 0) {
         if (!deps.present) await message.reply('(Changes were proposed, but this host cannot offer a Confirm button, so nothing ran.)');
         else {
@@ -97,6 +107,7 @@ export function createDmHandler(deps: DmHandlerDeps, cfg: Parameters<typeof askM
             await deps.present(message, outcome.result.proposals);
           } catch (err) {
             logger.error('[media] could not present proposals:', err);
+            if (cardOnly) await say();
             await message.reply('I could not show the Confirm button, so nothing ran. Ask again.');
           }
         }
