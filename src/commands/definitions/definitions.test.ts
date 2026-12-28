@@ -21,8 +21,8 @@ interface OptionShape {
 describe('command definitions', () => {
   // PET-518. Registration replaces the whole global set, so a name missing here is a
   // command Discord stops offering on the next start.
-  it('registers /lab, /report, /status and /update, and no longer /ask', () => {
-    expect(allCommands.map((c) => c.name).sort()).toEqual(['lab', 'report', 'status', 'update']);
+  it('registers /lab, /render, /report, /status and /update, and no longer /ask', () => {
+    expect(allCommands.map((c) => c.name).sort()).toEqual(['lab', 'render', 'report', 'status', 'update']);
   });
 
   it('makes /lab require its question', () => {

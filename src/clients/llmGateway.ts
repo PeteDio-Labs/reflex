@@ -198,3 +198,24 @@ export async function gatewayAskRecorded(s: GatewaySettings, call: AskCall, time
     throw new Error('llm gateway answered with a body that is not JSON');
   }
 }
+
+/** `POST /v1/ask` with `later: true`: Thalamus queues the prompt and answers with a job id at once. */
+export async function gatewayLater(s: GatewaySettings, call: AskCall, fetchImpl: typeof fetch = fetch): Promise<string> {
+  const res = await fetchImpl(`${s.url}/v1/ask`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${s.token}`, ...gatewayTraceHeaders() },
+    body: JSON.stringify({ ...withJob(s, call), later: true }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const text = await res.text();
+  if (res.status !== 202) throw answered(res.status, text);
+  return String((JSON.parse(text) as { id?: unknown }).id ?? '');
+}
+
+/** The jobs left for later, or one of them with its answer. */
+export async function gatewayQueue(s: GatewaySettings, id?: string, fetchImpl: typeof fetch = fetch): Promise<unknown> {
+  const res = await fetchImpl(`${s.url}/v1/queue${id ? `/${encodeURIComponent(id)}` : ''}`, { headers: { authorization: `Bearer ${s.token}` }, signal: AbortSignal.timeout(20_000) });
+  const text = await res.text();
+  if (!res.ok) throw answered(res.status, text);
+  return JSON.parse(text);
+}
