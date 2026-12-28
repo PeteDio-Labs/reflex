@@ -41,6 +41,7 @@ import { runHippocampusTidy } from './hippocampusTidy.js';
 import { alertLogAnswers, runHostWatchdog } from './hostWatchdog.js';
 import { runLogDigest } from './logDigest.js';
 import { askQwenTool } from './tools/askQwen.js';
+import { qwenQueueTool } from './tools/qwenQueue.js';
 import { cortexStatusTool, embedTool, transcribeTool } from './tools/labModels.js';
 import { askClaudeTool, claudeBatchReadTool, claudeBatchSubmitTool, claudeUsageTool } from './tools/askClaude.js';
 import { busInboxTool } from './tools/busInbox.js';
@@ -429,6 +430,7 @@ if (cfg.mcp) {
   if (cfg.hippocampus) mcpTools.set('bus_inbox', busInboxTool(cfg.hippocampus));
   // Qwen for a session with no LAN. Only with the gateway: with none there is no audited path, so the tool is absent.
   if (cfg.llmGateway) mcpTools.set('ask_qwen', askQwenTool(cfg.llmGateway));
+  if (cfg.llmGateway) mcpTools.set('qwen_queue', qwenQueueTool(cfg.llmGateway));
   // PET-1077: the Cortex pool read, and the embedding and Whisper doors. The doors need their own bearer, so they stay out until it is set.
   if (cfg.llmGateway) mcpTools.set('cortex_status', cortexStatusTool(cfg.llmGateway));
   if (cfg.llmDoor) for (const t of [embedTool(cfg.llmDoor), transcribeTool(cfg.llmDoor)]) mcpTools.set(t.name, t);

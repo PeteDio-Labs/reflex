@@ -44,7 +44,7 @@ describe('ask_qwen', () => {
     const t = askQwenTool(gw);
     const schema = inputJsonSchema(t.input) as { required: string[]; properties: Record<string, unknown> };
     expect(schema.required).toEqual(['prompt']);
-    expect(Object.keys(schema.properties)).toEqual(['prompt', 'system', 'maxTokens', 'lane', 'numCtx', 'job', 'jsonSchema']);
+    expect(Object.keys(schema.properties)).toEqual(['prompt', 'system', 'maxTokens', 'lane', 'numCtx', 'job', 'jsonSchema', 'later']);
   });
 
   it('refuses a prompt over the cap and unknown keys', () => {
@@ -101,5 +101,15 @@ describe('ask_qwen', () => {
     expect((err as Error).message).not.toContain('SECRET-PROMPT');
     const empty = askQwenTool(gw, { fetch: ok('  ') as unknown as typeof fetch });
     await expect(empty.run({ prompt: 'p' })).rejects.toThrow('no text');
+  });
+});
+
+describe('ask_qwen later', () => {
+  it('queues a prompt the gateway turned away for a render', async () => {
+    const f = (async (_u: string, init: RequestInit) => (JSON.parse(String(init.body)).later
+      ? Response.json({ id: 'job-1' }, { status: 202 })
+      : Response.json({ record: { result: 'error', error: 'deferred: the lab is rendering' } }, { status: 503 }))) as unknown as typeof fetch;
+    const got = await askQwenTool(gw, { fetch: f }).run({ prompt: 'p' });
+    expect(got.data).toEqual({ queued: true, id: 'job-1' });
   });
 });

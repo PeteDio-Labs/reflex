@@ -11,7 +11,7 @@
  * ⚠ A QUIET NIGHT IS A COUNT, NOT A FAILURE. The first line says how many lines and streams were read. A Loki fault
  * throws, so a failed read never reads as "no errors".
  */
-import { gatewayAsk, type GatewaySettings } from '../clients/llmGateway.js';
+import { afterRender, gatewayAsk, type GatewaySettings } from '../clients/llmGateway.js';
 import { queryRange, type LokiConfig } from './tools/loki.js';
 import { fetchWithTimeout, LabToolError } from './tools/types.js';
 
@@ -171,7 +171,7 @@ export async function runLogDigest(
     let clean: string | null = null;
     // One retry: the same prompt sometimes comes back as reasoning text. A gateway fault still throws.
     for (let attempt = 0; attempt < 2 && clean === null; attempt++) {
-      const raw = await gatewayAsk(gateway, { caller: 'log-digest', provider: 'ollama', system: SYSTEM, prompt: `Counted error log kinds, most frequent first:\n${table}`, priority: 5, maxTokens: 400 }, opts.timeoutMs ?? 120_000, f);
+      const raw = await afterRender(() => gatewayAsk(gateway, { caller: 'log-digest', provider: 'ollama', system: SYSTEM, prompt: `Counted error log kinds, most frequent first:\n${table}`, priority: 5, maxTokens: 400 }, opts.timeoutMs ?? 120_000, f));
       if (!raw.trim()) throw new Error('the gateway answered with no text, so no log digest was written');
       clean = cleanReading(raw);
     }

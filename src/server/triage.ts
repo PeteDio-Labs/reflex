@@ -144,7 +144,8 @@ export function gatewayTriager(g: GatewaySettings, s: TriageSettings, direct: Tr
         undefined,
         fetchImpl,
       );
-      return parseTriage(body.message.content);
+      const local = parseTriage(body.message.content);
+      return local && body.hosted ? { ...local, by: 'hosted' } : local;
     } catch (err) {
       if (err instanceof GatewayUnreachable && direct) {
         console.warn(`triage: ${err.message}; asking Ollama direct, this call is not audited`);

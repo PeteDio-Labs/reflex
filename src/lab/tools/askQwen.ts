@@ -10,7 +10,7 @@
  * The prompt and the reply are never logged by this tool.
  */
 import { z } from 'zod';
-import { GatewayAnswered, gatewayAsk, type GatewaySettings } from '../../clients/llmGateway.js';
+import { GatewayAnswered, gatewayAsk, type GatewaySettings, gatewayLater, isDeferred } from '../../clients/llmGateway.js';
 import { LabToolError, type LabTool } from './types.js';
 
 export const MAX_PROMPT_CHARS = 12_000;
@@ -67,6 +67,8 @@ export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {})
       job: z.enum(['cortex/fast', 'cortex/think', 'cortex/tools']).optional(),
       // Text, not an object: the MCP kit closes every object schema, which would advertise a schema that admits only {}.
       jsonSchema: z.string().max(20_000).optional(),
+      // Queue the prompt and return a job id at once; read the answer with qwen_queue.
+      later: z.boolean().optional(),
     })
     .strict();
   return {
@@ -78,9 +80,10 @@ export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {})
       `mechanical job to Qwen: draft, classify, summarize. The prompt may hold up to ${MAX_PROMPT_CHARS} characters. ` +
       `At most ${RATE_MAX} calls an hour (${BOOST_RATE_MAX} until ${new Date(BOOST_UNTIL).toISOString().slice(0, 16)}Z, when a call with no lane runs on ${BOOST_LANE}) and ${MAX_IN_FLIGHT} at a time; send them together to use every GPU. Qwen has no tools and no memory here, so put everything it needs in the prompt. ` +
       'Pass job to use a gateway class, and jsonSchema (a JSON Schema as text) to hold the reply to a schema. ' +
+      'Pass later to queue the prompt and get a job id; while the lab renders, a prompt is queued either way. Read it with qwen_queue. ' +
       'Failed and timed-out calls count toward the limit. Review its answer before you act on it. Never send a secret.',
     input,
-    async run({ prompt, system, maxTokens, lane, numCtx, job, jsonSchema }: z.infer<typeof input>) {
+    async run({ prompt, system, maxTokens, lane, numCtx, job, jsonSchema, later }: z.infer<typeof input>) {
       const schema = jsonSchema === undefined ? undefined : parseSchema(jsonSchema);
       // cortex/fast defaults to a 4096 context, and Ollama cuts an oversize prompt without an error.
       const ctx = numCtx ?? (job === 'cortex/fast' && prompt.length + (system?.length ?? 0) > 6_000 ? 8192 : undefined);
@@ -98,10 +101,21 @@ export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {})
       }
       inFlight++;
       calls.push(t);
+      const call = { caller: CALLER, provider: 'ollama' as const, ...(system ? { system } : {}), prompt, priority: PRIORITY, maxTokens: maxTokens ?? 512, ...(useLane ? { lane: useLane } : {}), ...(ctx ? { numCtx: ctx } : {}), ...(job ? { job } : {}), ...(schema ? { jsonSchema: schema } : {}) };
+      const settings = job ? { ...gateway, jobs: 'all' as const } : gateway;
+      const queue = async () => {
+        const id = await gatewayLater(settings, call, opts.fetch ?? fetch);
+        return { source: `llm gateway queue, caller ${CALLER}`, data: { queued: true, id } };
+      };
       try {
-        const text = (
-          await gatewayAsk(job ? { ...gateway, jobs: 'all' } : gateway, { caller: CALLER, provider: 'ollama', ...(system ? { system } : {}), prompt, priority: PRIORITY, maxTokens: maxTokens ?? 512, ...(useLane ? { lane: useLane } : {}), ...(ctx ? { numCtx: ctx } : {}), ...(job ? { job } : {}), ...(schema ? { jsonSchema: schema } : {}) }, opts.timeoutMs ?? TIMEOUT_MS, opts.fetch ?? fetch)
-        ).trim();
+        if (later) return await queue();
+        let text: string;
+        try {
+          text = (await gatewayAsk(settings, call, opts.timeoutMs ?? TIMEOUT_MS, opts.fetch ?? fetch)).trim();
+        } catch (err) {
+          if (!isDeferred(err)) throw err;
+          return await queue();
+        }
         if (!text) throw new LabToolError('the gateway answered with no text');
         return { source: `llm gateway /v1/ask, provider ollama, caller ${CALLER} (${calls.length} of ${rateMax} calls this hour)`, data: { text } };
       } catch (err) {

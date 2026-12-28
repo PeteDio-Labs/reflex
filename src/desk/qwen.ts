@@ -10,7 +10,7 @@
  * A local 8B model reviews worse than Codex. That is the price of tier 1 not waiting on quota.
  */
 import { circuitBreaker, HttpStatusError, withRetry } from '../utils/resilience.js';
-import { GatewayUnreachable, gatewayChat, type GatewaySettings } from '../clients/llmGateway.js';
+import { GatewayUnreachable, gatewayChat, isDeferred, type GatewaySettings } from '../clients/llmGateway.js';
 import type { QwenVerdict } from './decide.js';
 
 /** Which part of a split diff the prompt holds, with every file the whole diff touches. */
@@ -129,7 +129,7 @@ export function gatewayReviewer(g: GatewaySettings, s: QwenSettings, direct: Qwe
         try {
           body = await ask();
         } catch (err) {
-          if (err instanceof GatewayUnreachable) throw err;
+          if (err instanceof GatewayUnreachable || isDeferred(err)) throw err;
           // The gateway gives Ollama 60 s, and a cold model load can take longer. One more try finds the model
           // loaded. Both tries go through the gateway, so both are on the record.
           console.warn(`desk: ${(err as Error).message}; asking the gateway once more`);

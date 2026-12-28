@@ -8,6 +8,8 @@
  * without it the user sees "The application did not respond" while the work succeeds
  * unseen.
  */
+import { gatewayFromEnv } from '../clients/llmGateway.js';
+import { setRenderMode } from '../clients/renderMode.js';
 import type { Interaction, ChatInputCommandInteraction, ButtonInteraction } from 'discord.js';
 import { EmbedBuilder, MessageFlags } from 'discord.js';
 import { config } from '../config.js';
@@ -484,6 +486,11 @@ export function createInteractionHandler(deps: InteractionDeps = {}) {
     else if (interaction.commandName === 'update') await handleUpdate(interaction, run);
     else if (interaction.commandName === 'lab') await handleLab(interaction, lab);
     else if (interaction.commandName === 'report') await handleReport(interaction);
+    else if (interaction.commandName === 'render') {
+      await interaction.deferReply();
+      const gateway = gatewayFromEnv(process.env.LLM_GATEWAY_URL, process.env.LLM_GATEWAY_TOKEN);
+      await interaction.editReply(await setRenderMode(gateway, interaction.options.getString('mode', true) === 'on'));
+    }
   };
 }
 
