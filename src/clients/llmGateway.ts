@@ -63,6 +63,11 @@ function answered(status: number, text: string): GatewayAnswered {
 const DEFERRED_EVERY_MS = 10 * 60_000;
 const DEFERRED_TRIES = 60;
 
+/** True for a call that render mode turned away. It ran nowhere, so it counts as no try and no answer. */
+export function isDeferred(err: unknown): boolean {
+  return err instanceof GatewayAnswered && err.status === 503 && !!err.detail?.startsWith('deferred:');
+}
+
 /**
  * For a scheduled job that can wait. While the lab is in render mode, the gateway turns a local call away with
  * `deferred:`, and this runs it again later. The wait lives in memory, so a restart drops it until the next schedule.
@@ -72,7 +77,7 @@ export async function afterRender<T>(call: () => Promise<T>, wait: (ms: number) 
     try {
       return await call();
     } catch (err) {
-      if (!(err instanceof GatewayAnswered && err.status === 503 && err.detail?.startsWith('deferred:')) || tries >= DEFERRED_TRIES) throw err;
+      if (!isDeferred(err) || tries >= DEFERRED_TRIES) throw err;
       await wait(DEFERRED_EVERY_MS);
     }
   }
@@ -94,6 +99,8 @@ export interface ChatCall extends JobHint {
 export interface OllamaLike {
   message: { content: string; tool_calls?: Array<{ function: { name: string; arguments: unknown } }> };
   done_reason?: string;
+  /** A hosted model answered in place of the local one. */
+  hosted?: boolean;
   prompt_eval_count?: number;
   eval_count?: number;
 }
@@ -136,7 +143,7 @@ export async function gatewayChat(s: GatewaySettings, call: ChatCall, timeoutMs:
   // An older gateway refuses the job fields with a 400 before it runs anything, so one retry without them is safe.
   if (res.status === 400 && refusedJobField(call, text)) return gatewayChat(s, { ...call, job: undefined, idempotent: undefined }, timeoutMs, signal, fetchImpl);
   if (!res.ok) throw answered(res.status, text);
-  let j: { text?: string; toolCalls?: OllamaLike['message']['tool_calls']; doneReason?: string | null; tokensIn?: number; tokensOut?: number };
+  let j: { text?: string; toolCalls?: OllamaLike['message']['tool_calls']; doneReason?: string | null; tokensIn?: number; tokensOut?: number; record?: { provider?: string } };
   try {
     j = JSON.parse(text);
   } catch {
@@ -145,6 +152,7 @@ export async function gatewayChat(s: GatewaySettings, call: ChatCall, timeoutMs:
   return {
     message: { content: j.text ?? '', ...(j.toolCalls?.length ? { tool_calls: j.toolCalls } : {}) },
     ...(j.doneReason ? { done_reason: j.doneReason } : {}),
+    ...(j.record?.provider && j.record.provider !== 'ollama' ? { hosted: true } : {}),
     prompt_eval_count: j.tokensIn ?? 0,
     eval_count: j.tokensOut ?? 0,
   };

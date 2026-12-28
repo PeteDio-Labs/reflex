@@ -10,7 +10,7 @@
  * The prompt and the reply are never logged by this tool.
  */
 import { z } from 'zod';
-import { GatewayAnswered, gatewayAsk, type GatewaySettings, gatewayLater } from '../../clients/llmGateway.js';
+import { GatewayAnswered, gatewayAsk, type GatewaySettings, gatewayLater, isDeferred } from '../../clients/llmGateway.js';
 import { LabToolError, type LabTool } from './types.js';
 
 export const MAX_PROMPT_CHARS = 12_000;
@@ -113,7 +113,7 @@ export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {})
         try {
           text = (await gatewayAsk(settings, call, opts.timeoutMs ?? TIMEOUT_MS, opts.fetch ?? fetch)).trim();
         } catch (err) {
-          if (!(err instanceof GatewayAnswered && err.status === 503 && err.detail?.startsWith('deferred:'))) throw err;
+          if (!isDeferred(err)) throw err;
           return await queue();
         }
         if (!text) throw new LabToolError('the gateway answered with no text');
