@@ -59,6 +59,25 @@ function answered(status: number, text: string): GatewayAnswered {
   return new GatewayAnswered(`llm gateway answered HTTP ${status}: ${text.slice(0, 200)}`, status, typeof rec.result === 'string' ? rec.result : null, typeof rec.error === 'string' ? rec.error.slice(0, 200) : null);
 }
 
+/** How often, and for how long, a deferred job asks again. A render mode lasts at most 8 hours. */
+const DEFERRED_EVERY_MS = 10 * 60_000;
+const DEFERRED_TRIES = 60;
+
+/**
+ * For a scheduled job that can wait. While the lab is in render mode, the gateway turns a local call away with
+ * `deferred:`, and this runs it again later. The wait lives in memory, so a restart drops it until the next schedule.
+ */
+export async function afterRender<T>(call: () => Promise<T>, wait: (ms: number) => Promise<unknown> = (ms) => Bun.sleep(ms)): Promise<T> {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await call();
+    } catch (err) {
+      if (!(err instanceof GatewayAnswered && err.status === 503 && err.detail?.startsWith('deferred:')) || tries >= DEFERRED_TRIES) throw err;
+      await wait(DEFERRED_EVERY_MS);
+    }
+  }
+}
+
 export interface ChatCall extends JobHint {
   caller: string;
   messages: unknown[];
