@@ -40,8 +40,12 @@ const FOLLOW_UP = /\b(it|that|this|that one|this one)\b/i;
 export const CONFIG_WORDS = /\b(config(uration|ured)?|mounts?|disks?|storage|network|ip|cores?|cpus?|memory|ram|features)\b/i;
 /** What stands for a code-written answer in the chat's history: the answer quotes alert text, which no model may see. */
 export const REMEMBERED = '(Answered from a lab read. The text is not kept.)';
-/** A plain question carrying these is the media assistant's, even when it names a container. */
-const MEDIA_WORDS = /\b(movies?|shows?|seasons?|episodes?|subtitles?|library|queue|torrents?|download(s|ed|ing)?|grab|get|find|add)\b/i;
+/** A plain question naming these is the media assistant's, even when it names a container. */
+const MEDIA_NOUNS = /\b(movies?|shows?|seasons?|episodes?|subtitles?|library|queue|torrents?)\b/i;
+/** Ordinary verbs ("get status of LXC 251"): they mean media only beside a hyphenated word that may be a title. */
+const MEDIA_VERBS = /\b(download(s|ed|ing)?|grab|get|find|add)\b/i;
+/** A guest or alert named outright, not only by a hyphenated word. */
+const OUTRIGHT = /\b(?:(?:lxcs?|ct|vms?|guests?|containers?)[\s#-]*\d{3}|AL-[0-9A-Z]{5})\b/i;
 
 export interface LabSubject {
   vmids: number[];
@@ -61,11 +65,12 @@ export function labSubject(question: string, history: ReadonlyArray<{ role: stri
   });
   let { vmids, alertIds } = named(question);
   const security = SECURITY.test(question);
-  if (vmids.length || alertIds.length) return security || !MEDIA_WORDS.test(question) ? { vmids, alertIds, security } : null;
+  const media = MEDIA_NOUNS.test(question) || (MEDIA_VERBS.test(question) && !OUTRIGHT.test(question));
+  if (vmids.length || alertIds.length) return security || !media ? { vmids, alertIds, security } : null;
   if (!security) return null;
   const bare = BREAK_IN.test(question) ? BARE_VMID.exec(question) : null;
   if (bare) return { vmids: [Number(bare[1])], alertIds: [], security: true };
-  const followUp = FOLLOW_UP.test(question) && !MEDIA_WORDS.test(question);
+  const followUp = FOLLOW_UP.test(question) && !MEDIA_NOUNS.test(question) && !MEDIA_VERBS.test(question);
   const ownLab = BREAK_IN.test(question) && OWN_LAB.test(question);
   if (!followUp && !ownLab) return null;
   for (const turn of [...history].reverse()) {
@@ -141,6 +146,7 @@ export async function readSubject(subject: LabSubject, tools: LabReadTools, now:
   const toolCalls: SubjectReads['toolCalls'] = [];
   const toolErrors: SubjectReads['toolErrors'] = [];
   const guests: string[] = [];
+  const sources = new Map<string, string>();
   const vmids = [...subject.vmids];
 
   const read = async <T>(tool: LabTool | undefined, name: string, input: unknown, what: string): Promise<T | undefined> => {
@@ -148,6 +154,7 @@ export async function readSubject(subject: LabSubject, tools: LabReadTools, now:
       if (!tool) throw new Error('this host does not have that read');
       const out = await tool.run(input as never);
       toolCalls.push({ name, ok: true });
+      sources.set(name, out.source);
       return out.data as T;
     } catch (err) {
       const error = (err as Error).message.slice(0, 160);
@@ -194,11 +201,12 @@ export async function readSubject(subject: LabSubject, tools: LabReadTools, now:
       const shown = [...byId.values()].slice(0, MAX_ALERTS);
       // The read is the newest entries of the live log only. Say so when they do not reach back a full day.
       const oldest = Math.min(...(data.events ?? []).map((e) => Date.parse(e.ts ?? '')).filter(Number.isFinite));
-      const short = Number.isFinite(oldest) && oldest > now() - ALERT_WINDOW_MS;
-      const bound = short ? ` The log I searched only goes back to ${eastern(new Date(oldest).toISOString())}.` : '';
+      const known = Number.isFinite(oldest);
+      const short = !known || oldest > now() - ALERT_WINDOW_MS;
+      const bound = !short ? '' : known ? `The log I searched only goes back to ${eastern(new Date(oldest).toISOString())}.` : `I could not tell how far back I searched (${sources.get('list_posts')}).`;
       const about = vmids.length ? ` naming ${vmids.join(', ')}` : ' that look related';
       lines.push(shown.length ? `Alerts${about} in the last 24 hours, newest first:` : `I found no alert${about} in ${short ? 'the entries I searched' : 'the last 24 hours'}. That does not mean nothing happened.`);
-      if (bound) lines.push(bound.trim());
+      if (bound) lines.push(bound);
       lines.push(...shown.map(alertLine));
     }
   }

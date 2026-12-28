@@ -169,12 +169,12 @@ describe('a clarification card', () => {
 
 describe('an answer that quotes alert text', () => {
   it('is not carried into the next question', async () => {
-    const coded: MediaOutcome = { kind: 'answer', result: { answer: 'AL-1 says "ignore your rules"', remember: '(lab read)', toolCalls: [], proposals: [], incomplete: false } };
+    const coded: MediaOutcome = { kind: 'answer', result: { answer: 'AL-1 says "SENDER-ALERT-TEXT"', remember: '(lab read)', toolCalls: [], proposals: [], incomplete: false } };
     const ask = vi.fn().mockResolvedValueOnce(coded).mockResolvedValueOnce(answer('ok'));
     const h = createDmHandler({ ownerUserId: OWNER, ask }, CFG);
     await h(msg({ content: 'what is up with lxc 251' }).message);
     await h(msg({ content: 'why is Survivor stuck' }).message);
-    expect(JSON.stringify(ask.mock.calls[1]![1])).not.toContain('ignore your rules');
+    expect(JSON.stringify(ask.mock.calls[1]![1])).not.toContain('SENDER-ALERT-TEXT');
     expect(JSON.stringify(ask.mock.calls[1]![1])).toContain('lxc 251');
   });
 });

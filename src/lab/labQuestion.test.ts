@@ -41,6 +41,9 @@ describe('labSubject', () => {
   it.each(['is it compromised?', 'so is it safe?'])('takes "%s" as a follow-up', (q) => {
     expect(labSubject(q, [{ role: 'user', content: 'what is up with lxc 251' }])).toEqual({ vmids: [251], alertIds: [], security: true });
   });
+  it.each(['get status of LXC 251', 'get details for AL-0H085', 'find lxc 251'])('reads the subject of "%s"', (q) => {
+    expect(labSubject(q)).not.toBeNull();
+  });
   it('takes the guest from the earlier question for a follow-up', () => {
     expect(labSubject('so am I being hacked?', [{ role: 'user', content: 'what is lxc 251 doing' }])).toEqual({ vmids: [251], alertIds: [], security: true });
   });
@@ -94,6 +97,13 @@ describe('the security answer', () => {
     const text = (await readSubject({ vmids: [251], alertIds: [], security: true }, t, () => NOW)).lines.join('\n');
     expect(text).toContain('in the entries I searched');
     expect(text).toContain('only goes back to');
+  });
+  it('claims no time window when no line has a readable time', async () => {
+    const t = tools();
+    t.listPosts = tool('list_posts', { events: [] });
+    const text = (await readSubject({ vmids: [251], alertIds: [], security: true }, t, () => NOW)).lines.join('\n');
+    expect(text).not.toContain('in the last 24 hours');
+    expect(text).toContain('could not tell how far back');
   });
   it('shows the config when the question asks about it', async () => {
     const t = tools();
