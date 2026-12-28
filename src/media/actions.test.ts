@@ -294,6 +294,11 @@ describe('download proposals and clarification cards', () => {
     const bad = await runProposal({ action: 'download', kind: 'series', title: 'Y', label: 'l', confirm: true }, { media, download: async () => ({ kind: 'failed', reason: 'tracerr says no' }) });
     expect(bad).toMatchObject({ kind: 'text', ok: false });
   });
+  it('keeps a long question on a choice card whole', () => {
+    const label = 'Are you experiencing issues with your LXC container or are you concerned about security breaches?';
+    const out = parseProposals([{ action: 'choose', label, options: [{ label: 'A', reply: 'Download A' }, { label: 'B', reply: 'Download B' }] }]);
+    expect(out[0]!.label).toBe(label);
+  });
   it('keeps a valid download and choose proposal, and drops a card with one option', async () => {
     const { parseProposals } = await import('../clients/mediaAgent.js');
     const out = parseProposals([

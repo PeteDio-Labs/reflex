@@ -31,7 +31,7 @@ import { readAnswers, recordAlert } from '../server/alertLog.js';
 import { getReports } from '../reports/index.js';
 import { REPORT_NAMES, type ReportName } from '../reports/settings.js';
 import { askMedia } from '../clients/mediaAgent.js';
-import { chunk, describe } from '../media/dmHandler.js';
+import { asksByCard, chunk, describe } from '../media/dmHandler.js';
 import { createPresenter, type Replier } from '../media/present.js';
 import type { Proposal } from '../lab/tools/propose.js';
 import { mediaPending, parseButton, runProposal, type PendingStore, type ProposalResult } from '../media/actions.js';
@@ -352,7 +352,7 @@ async function handlePick(interaction: ButtonInteraction, proposal: Proposal | u
   try {
     const outcome = await askMedia(option.reply, [], { ...config.lab, timeoutMs: config.media.timeoutMs });
     if (outcome.kind === 'failed') logger.error(`[media] pick failed: ${outcome.reason}`);
-    for (const part of chunk(describe(outcome))) await interaction.followUp(part);
+    if (!asksByCard(outcome)) for (const part of chunk(describe(outcome))) await interaction.followUp(part);
     if (outcome.kind === 'answer' && outcome.result.proposals.length > 0) {
       // A re-ask from a button runs no update check on its own: that path needs a typed message.
       const offered = outcome.result.proposals.filter((p) => p.action !== 'update_check');

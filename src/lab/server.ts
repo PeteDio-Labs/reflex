@@ -31,6 +31,7 @@ import { PublicSpec } from './machine/sceneSpec.js';
 import type { RenderQueue } from './renderQueue.js';
 import { PROPOSE_TOOL } from './tools/propose.js';
 import { currentRequestId } from '../utils/requestId.js';
+import { CONFIG_WORDS, REMEMBERED, labSubject, readSubject, subjectAnswer } from './labQuestion.js';
 import { ask, ASK_DEADLINE_MS, MEDIA_SYSTEM_PROMPT, type AskResult, type CallModel } from './agent.js';
 import { ModelError } from './ollama.js';
 import type { DriftOutcome } from './drift.js';
@@ -40,6 +41,8 @@ import type { StagingState } from './stagingClock.js';
 import { acceptRequestId, withRequestId } from '../utils/requestId.js';
 
 export type Check = () => Promise<string>;
+
+const NO_USAGE = { input: 0, output: 0, cacheRead: 0 };
 
 export interface LabServerDeps {
   askToken: string;
@@ -53,6 +56,8 @@ export interface LabServerDeps {
   deadlineMs?: number;
   /** The media assistant's tools (PET-869): tracerr and search. Absent, /v1/media/ask answers 404. */
   mediaTools?: Map<string, LabTool>;
+  /** get_alert and list_posts over Reflex's alert log, for a question about an alert or a guest. */
+  alertTools?: { getAlert: LabTool; listPosts: LabTool };
   /** LAB_SKILL_ALERT. Absent means off, and POST /v1/skill/alert answers 404. */
   skillAlert?: 'off' | 'on';
   /** LAB_SKILL_SCENE. Absent means off, and POST /v1/skill/scene answers 404. */
@@ -353,7 +358,14 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
         const signal = AbortSignal.any([req.signal, AbortSignal.timeout(deps.deadlineMs ?? ASK_DEADLINE_MS)]);
         // The machine's model gets no tools and plans read tools only. Code alone calls request_action, for the search card
         // on a missing title (PET-1069), so the map keeps it. It only builds a card, and a tap runs it.
-        const machineTools = isMedia && deps.machine === 'on' ? deps.mediaTools : undefined;
+        // A guest named by number, an alert ID or a break-in question is read by code first (src/lab/labQuestion.ts).
+        // /lab keeps its own loop for a plain question: it has the guest tools and no alert text.
+        const found = labSubject(body.question, body.history);
+        const subject = found && (isMedia || found.security) ? found : null;
+        const reads = subject
+          ? await readSubject(subject, { getGuest: deps.tools.get('get_guest'), getAlert: deps.alertTools?.getAlert, listPosts: deps.alertTools?.listPosts }, undefined, CONFIG_WORDS.test(body.question))
+          : undefined;
+        const machineTools = isMedia && deps.machine === 'on' && !subject ? deps.mediaTools : undefined;
         let machineRun: Awaited<ReturnType<typeof runMachine>> | undefined;
         if (machineTools) {
           machineRun = await runMachine(body.question, machineTools, deps.callModel, deps.model, signal, {
@@ -363,13 +375,16 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
           });
           if (machineRun.kind === 'handoff') log('machine handoff', { reason: machineRun.reason, intent: machineRun.intent, requestId: currentRequestId() });
         }
-        const result: AskResult & { machine?: unknown } =
-          machineRun?.kind === 'done'
-            ? machineRun.result
-            : isMedia
-              ? await ask(body.question, deps.mediaTools!, deps.callModel, deps.model, signal, { system: MEDIA_SYSTEM_PROMPT, history: body.history })
-              : await ask(body.question, deps.tools, deps.callModel, deps.model, signal);
-        if (isMedia && deps.machine === 'shadow') {
+        // A guest or alert question is answered by code alone: no model, and so no verdict and no proposal.
+        const result: AskResult & { machine?: unknown; remember?: string } =
+          subject
+            ? { answer: subjectAnswer(subject, reads!), remember: REMEMBERED, turns: 0, toolCalls: reads!.toolCalls, toolErrors: reads!.toolErrors, proposals: [], incomplete: false, usage: NO_USAGE }
+            : machineRun?.kind === 'done'
+              ? machineRun.result
+              : isMedia
+                ? await ask(body.question, deps.mediaTools!, deps.callModel, deps.model, signal, { system: MEDIA_SYSTEM_PROMPT, history: body.history })
+                : await ask(body.question, deps.tools, deps.callModel, deps.model, signal);
+        if (isMedia && deps.machine === 'shadow' && !subject) {
           // One plan call beside the answer, logged and discarded. It runs no tool and never delays the reply.
           const planTools = [...deps.mediaTools!.keys()].filter((n) => n !== PROPOSE_TOOL);
           const used = result.toolCalls.map((t) => t.name);

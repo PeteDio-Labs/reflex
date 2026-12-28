@@ -147,3 +147,34 @@ describe('askMedia', () => {
     expect((out as { reason: string }).reason).toContain('unreachable (ECONNREFUSED)');
   });
 });
+
+describe('a clarification card', () => {
+  const card: MediaOutcome = { kind: 'answer', result: { answer: 'Which do you mean?', toolCalls: [], incomplete: false, proposals: [{ action: 'choose', label: 'Which do you mean?', options: [{ label: 'A', reply: 'Download A' }, { label: 'B', reply: 'Download B' }], confirm: false }] } };
+
+  it('is sent alone, so the question is asked once', async () => {
+    const present = vi.fn().mockResolvedValue(undefined);
+    const m = msg();
+    await createDmHandler({ ownerUserId: OWNER, ask: vi.fn().mockResolvedValue(card), present }, CFG)(m.message);
+    expect(present).toHaveBeenCalledTimes(1);
+    expect(m.reply).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the text when the card cannot be shown', async () => {
+    const present = vi.fn().mockRejectedValue(new Error('discord 500'));
+    const m = msg();
+    await createDmHandler({ ownerUserId: OWNER, ask: vi.fn().mockResolvedValue(card), present }, CFG)(m.message);
+    expect(m.reply.mock.calls.map((c) => c[0] as string).join('\n')).toContain('Which do you mean?');
+  });
+});
+
+describe('an answer that quotes alert text', () => {
+  it('is not carried into the next question', async () => {
+    const coded: MediaOutcome = { kind: 'answer', result: { answer: 'AL-1 says "SENDER-ALERT-TEXT"', remember: '(lab read)', toolCalls: [], proposals: [], incomplete: false } };
+    const ask = vi.fn().mockResolvedValueOnce(coded).mockResolvedValueOnce(answer('ok'));
+    const h = createDmHandler({ ownerUserId: OWNER, ask }, CFG);
+    await h(msg({ content: 'what is up with lxc 251' }).message);
+    await h(msg({ content: 'why is Survivor stuck' }).message);
+    expect(JSON.stringify(ask.mock.calls[1]![1])).not.toContain('SENDER-ALERT-TEXT');
+    expect(JSON.stringify(ask.mock.calls[1]![1])).toContain('lxc 251');
+  });
+});

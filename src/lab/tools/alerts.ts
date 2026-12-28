@@ -69,6 +69,8 @@ export function alertTool(logPath: string, loki?: LokiConfig): LabTool {
         notes.push(`${tail.lines.length} lines from ${i === 0 ? 'the log' : 'the rotated log'} (${tail.whole ? 'all ' : 'last '}${tail.bytes} bytes, ${unreadable} unreadable)`);
       }
       const examined = `${total} log lines: ${notes.join('; ')}`;
+      // The rotated log is read second and holds the older lines, so order by time before any cap.
+      events.sort((a, b) => (Date.parse(String((a as { ts?: string }).ts)) || 0) - (Date.parse(String((b as { ts?: string }).ts)) || 0));
       if (events.length === 0) throw new LabToolError(`no alert ${id} in ${examined}`);
       // Each event carries the request ID in scope when it was posted. The same ID sits on the
       // journal lines Reflex wrote then, so it is the key for the logs of that request in Loki.

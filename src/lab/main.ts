@@ -375,6 +375,7 @@ const handler = createLabHandler({
   callModel,
   model: cfg.model,
   mediaTools,
+  alertTools: cfg.alertLogPath ? { getAlert: alertTool(cfg.alertLogPath, cfg.loki ?? undefined), listPosts: listPostsTool(cfg.alertLogPath) } : undefined,
   machine: cfg.machine,
   machinePropose: cfg.machinePropose,
   skillAlert: cfg.skillAlert,
