@@ -108,7 +108,7 @@ export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {})
       const call = { caller: CALLER, provider: 'ollama' as const, ...(system ? { system } : {}), prompt, priority: PRIORITY, maxTokens: maxTokens ?? 512, ...(useLane ? { lane: useLane } : {}), ...(ctx ? { numCtx: ctx } : {}), ...(job ? { job } : {}), ...(schema ? { jsonSchema: schema } : {}), ...(urgent ? { now: true } : {}) };
       const settings = job ? { ...gateway, jobs: 'all' as const } : gateway;
       const queue = async () => {
-        const id = await gatewayLater(settings, call, opts.fetch ?? fetch);
+        const id = await gatewayLater(settings, { ...call, now: undefined }, opts.fetch ?? fetch); // a queued job is for later
         return { source: `llm gateway queue, caller ${CALLER}`, data: { queued: true, id } };
       };
       try {

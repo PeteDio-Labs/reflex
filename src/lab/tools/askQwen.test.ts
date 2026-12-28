@@ -114,6 +114,16 @@ describe('ask_qwen later', () => {
     await askQwenTool(gw, { fetch: f }).run({ prompt: 'p', now: true });
     expect(sent.now).toBe(true);
     await expect(askQwenTool(gw, { fetch: f }).run({ prompt: 'p', now: true, later: true })).rejects.toThrow('not both');
+
+    // With no card to lend, the prompt is queued, and the queued job does not ask for now.
+    const turned = (async (_u: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      if (!body.later) return Response.json({ record: { result: 'error', error: 'deferred: the lab is rendering' } }, { status: 503 });
+      sent = body;
+      return Response.json({ id: 'job-2' }, { status: 202 });
+    }) as unknown as typeof fetch;
+    expect((await askQwenTool(gw, { fetch: turned }).run({ prompt: 'p', now: true })).data).toEqual({ queued: true, id: 'job-2' });
+    expect(sent.now).toBeUndefined();
   });
 
   it('queues a prompt the gateway turned away for a render', async () => {
