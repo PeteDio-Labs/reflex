@@ -16,6 +16,8 @@ export interface MediaTurn {
 
 export interface MediaAnswer {
   answer: string;
+  /** Stands for the answer in the chat history, when the answer must not reach a model. */
+  remember?: string;
   toolCalls: Array<{ name: string; ok: boolean }>;
   /** Changes the model proposed. None has run. */
   proposals: Proposal[];
@@ -69,6 +71,7 @@ export async function askMedia(
     kind: 'answer',
     result: {
       answer: a.answer,
+      ...(typeof a.remember === 'string' ? { remember: a.remember.slice(0, 200) } : {}),
       toolCalls: Array.isArray(a.toolCalls) ? a.toolCalls : [],
       proposals: parseProposals(a.proposals),
       incomplete: Boolean(a.incomplete),

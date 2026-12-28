@@ -31,7 +31,7 @@ import { PublicSpec } from './machine/sceneSpec.js';
 import type { RenderQueue } from './renderQueue.js';
 import { PROPOSE_TOOL } from './tools/propose.js';
 import { currentRequestId } from '../utils/requestId.js';
-import { labSubject, readSubject, subjectAnswer } from './labQuestion.js';
+import { CONFIG_WORDS, REMEMBERED, labSubject, readSubject, subjectAnswer } from './labQuestion.js';
 import { ask, ASK_DEADLINE_MS, MEDIA_SYSTEM_PROMPT, type AskResult, type CallModel } from './agent.js';
 import { ModelError } from './ollama.js';
 import type { DriftOutcome } from './drift.js';
@@ -359,9 +359,11 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
         // The machine's model gets no tools and plans read tools only. Code alone calls request_action, for the search card
         // on a missing title (PET-1069), so the map keeps it. It only builds a card, and a tap runs it.
         // A guest named by number, an alert ID or a break-in question is read by code first (src/lab/labQuestion.ts).
-        const subject = labSubject(body.question, body.history);
+        // /lab keeps its own loop for a plain question: it has the guest tools and no alert text.
+        const found = labSubject(body.question, body.history);
+        const subject = found && (isMedia || found.security) ? found : null;
         const reads = subject
-          ? await readSubject(subject, { getGuest: deps.tools.get('get_guest'), getAlert: deps.alertTools?.getAlert, listPosts: deps.alertTools?.listPosts })
+          ? await readSubject(subject, { getGuest: deps.tools.get('get_guest'), getAlert: deps.alertTools?.getAlert, listPosts: deps.alertTools?.listPosts }, undefined, CONFIG_WORDS.test(body.question))
           : undefined;
         const machineTools = isMedia && deps.machine === 'on' && !subject ? deps.mediaTools : undefined;
         let machineRun: Awaited<ReturnType<typeof runMachine>> | undefined;
@@ -374,9 +376,9 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
           if (machineRun.kind === 'handoff') log('machine handoff', { reason: machineRun.reason, intent: machineRun.intent, requestId: currentRequestId() });
         }
         // A guest or alert question is answered by code alone: no model, and so no verdict and no proposal.
-        const result: AskResult & { machine?: unknown } =
+        const result: AskResult & { machine?: unknown; remember?: string } =
           subject
-            ? { answer: subjectAnswer(subject, reads!), turns: 0, toolCalls: reads!.toolCalls, toolErrors: reads!.toolErrors, proposals: [], incomplete: false, usage: NO_USAGE }
+            ? { answer: subjectAnswer(subject, reads!), remember: REMEMBERED, turns: 0, toolCalls: reads!.toolCalls, toolErrors: reads!.toolErrors, proposals: [], incomplete: false, usage: NO_USAGE }
             : machineRun?.kind === 'done'
               ? machineRun.result
               : isMedia

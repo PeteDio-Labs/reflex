@@ -80,6 +80,26 @@ describe('the security answer', () => {
     const reads = await readSubject({ vmids: [251], alertIds: [], security: true }, { listPosts }, () => NOW);
     expect(reads.lines.join('\n')).toContain('AL-0H085');
   });
+  it('ranks alerts by their latest event, not their first', async () => {
+    const at = (h: number, id: string) => ({ ts: `2026-12-28T0${h}:00:00Z`, id, kind: 'down', detail: `${id} code-ide-251` });
+    const t = tools();
+    t.listPosts = tool('list_posts', { events: [at(7, 'AL-AAAA1'), at(6, 'AL-BBBB1'), at(5, 'AL-CCCC1'), at(4, 'AL-DDDD1'), at(2, 'AL-AAAA1')] });
+    const text = (await readSubject({ vmids: [251], alertIds: [], security: true }, t, () => NOW)).lines.join('\n');
+    expect(text).toContain('AL-AAAA1');
+    expect(text).not.toContain('AL-DDDD1');
+  });
+  it('says how far back it searched when that is less than a day', async () => {
+    const t = tools();
+    t.listPosts = tool('list_posts', { events: [{ ts: '2026-12-28T07:00:00Z', id: 'AL-1', kind: 'down', detail: 'plex' }] });
+    const text = (await readSubject({ vmids: [251], alertIds: [], security: true }, t, () => NOW)).lines.join('\n');
+    expect(text).toContain('in the entries I searched');
+    expect(text).toContain('only goes back to');
+  });
+  it('shows the config when the question asks about it', async () => {
+    const t = tools();
+    t.getGuest = tool('get_guest', { name: 'code-ide-251', config: { mp0: '/data' } });
+    expect((await readSubject({ vmids: [251], alertIds: [], security: false }, t, () => NOW, true)).lines.join('\n')).toContain('mp0: /data');
+  });
   it('reads the guest an alert ID names', async () => {
     const t = tools();
     const reads = await readSubject({ vmids: [], alertIds: ['AL-0H085'], security: true }, t, () => NOW);
@@ -113,5 +133,11 @@ describe('POST /v1/media/ask', () => {
     expect(body.proposals).toEqual([]);
     expect(body.answer).toContain('Guest 251 (code-ide-251)');
     expect(body.answer).toContain('not inside guest 251');
+  });
+
+  it('leaves a plain question on /v1/ask to the lab loop', async () => {
+    const callModel = vi.fn(async (_b: Record<string, unknown>) => ({ content: [{ type: 'text', text: 'mp0.' }], stop_reason: 'end_turn' }));
+    const res = await build(callModel)(new Request('http://x/v1/ask', { method: 'POST', headers: { authorization: `Bearer ${ASK}` }, body: JSON.stringify({ question: 'what are the mounts of lxc 251' }) }));
+    expect(((await res.json()) as { answer: string }).answer).toBe('mp0.');
   });
 });

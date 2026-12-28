@@ -36,6 +36,10 @@ const OWN_LAB = /\b(lab|homelab|server|network|box|machine|node|pve\d*|plex|some
 const BARE_VMID = /\b(?:is|was|has|my)\s+(?:the\s+)?([12]\d\d)\b/i;
 /** A follow-up about the thing already named: "so is it safe?". */
 const FOLLOW_UP = /\b(it|that|this|that one|this one)\b/i;
+/** A question that asks how the guest is set up gets its config lines too. */
+export const CONFIG_WORDS = /\b(config(uration|ured)?|mounts?|disks?|storage|network|ip|cores?|cpus?|memory|ram|features)\b/i;
+/** What stands for a code-written answer in the chat's history: the answer quotes alert text, which no model may see. */
+export const REMEMBERED = '(Answered from a lab read. The text is not kept.)';
 /** A plain question carrying these is the media assistant's, even when it names a container. */
 const MEDIA_WORDS = /\b(movies?|shows?|seasons?|episodes?|subtitles?|library|queue|torrents?|download(s|ed|ing)?|grab|get|find|add)\b/i;
 
@@ -89,6 +93,7 @@ interface GuestData {
   cpus?: number;
   memMiB?: number;
   maxMemMiB?: number;
+  config?: Record<string, unknown>;
 }
 
 export interface LabReadTools {
@@ -116,6 +121,8 @@ const oneLine = (s: string) => {
 };
 const age = (sec: number) => (sec >= 86_400 ? `${Math.floor(sec / 86_400)}d` : sec >= 3600 ? `${Math.floor(sec / 3600)}h` : `${Math.floor(sec / 60)}m`);
 
+const byTime = (a: Post, b: Post) => (Date.parse(a.ts ?? '') || 0) - (Date.parse(b.ts ?? '') || 0);
+
 function alertLine(e: Post): string {
   // The text is whatever a sender wrote: quoted as the alert's words, with no live link or mention.
   const said = oneLine(e.detail || (e.monitors ?? []).join(', ')).replace(/[[\]`]/g, '').replace(/:\/\//g, ':\u200b//').replace(/@/g, '@\u200b');
@@ -129,7 +136,7 @@ function mentions(e: Post, vmid: number, name: string | undefined): boolean {
 }
 
 /** Reads the named alerts, the named guests and the recent posts that mention them. A failed read is a line, never a gap. */
-export async function readSubject(subject: LabSubject, tools: LabReadTools, now: () => number = Date.now): Promise<SubjectReads> {
+export async function readSubject(subject: LabSubject, tools: LabReadTools, now: () => number = Date.now, withConfig = false): Promise<SubjectReads> {
   const lines: string[] = [];
   const toolCalls: SubjectReads['toolCalls'] = [];
   const toolErrors: SubjectReads['toolErrors'] = [];
@@ -154,7 +161,7 @@ export async function readSubject(subject: LabSubject, tools: LabReadTools, now:
   for (const id of subject.alertIds) {
     const data = await read<{ events?: Post[] }>(tools.getAlert, 'get_alert', { id }, `alert ${id}`);
     // A button tap adds an `answer` line under the same ID: the alert's own text is the one before it.
-    const last = data?.events?.filter((e) => e.kind !== 'answer').at(-1);
+    const last = data?.events?.filter((e) => e.kind !== 'answer').sort(byTime).at(-1);
     if (!last) continue;
     lines.push(alertLine({ ...last, id }));
     // An alert asked about by ID names its own guest, such as "code-ide-251".
@@ -172,6 +179,7 @@ export async function readSubject(subject: LabSubject, tools: LabReadTools, now:
     guests.push(`guest ${vmid}${g.name ? ` ${g.name}` : ''}`);
     const up = g.status === 'running' ? `, up ${age(g.uptimeSec ?? 0)}, memory ${g.memMiB ?? '?'} of ${g.maxMemMiB ?? '?'} MiB, ${g.cpus ?? '?'} CPUs` : '';
     lines.push(`Guest ${vmid}${g.name ? ` (${g.name})` : ''}: ${g.status ?? 'unknown'} on ${g.node ?? 'an unknown node'}${up}.`);
+    if (withConfig) lines.push(...Object.entries(g.config ?? {}).map(([k, v]) => `  ${k}: ${String(v).slice(0, 200)}`));
   }
 
   // A security question that names nothing still gets the latest alerts, to look at.
@@ -181,9 +189,16 @@ export async function readSubject(subject: LabSubject, tools: LabReadTools, now:
       const recent = (data.events ?? []).filter((e) => e.kind !== 'answer' && now() - Date.parse(e.ts ?? '') <= ALERT_WINDOW_MS && !subject.alertIds.includes(e.id ?? ''));
       const hits = vmids.length ? recent.filter((e) => vmids.some((v) => mentions(e, v, names.get(v)))) : recent.filter((e) => e.kind === 'down' || SECURITY.test(e.detail ?? ''));
       // The log holds one line per post or edit: the newest line of each ID stands for it.
-      const shown = [...new Map(hits.reverse().map((e) => [e.id, e])).values()].reverse().slice(0, MAX_ALERTS);
+      const byId = new Map<string | undefined, Post>();
+      for (const e of [...hits].sort(byTime).reverse()) if (!byId.has(e.id)) byId.set(e.id, e);
+      const shown = [...byId.values()].slice(0, MAX_ALERTS);
+      // The read is the newest entries of the live log only. Say so when they do not reach back a full day.
+      const oldest = Math.min(...(data.events ?? []).map((e) => Date.parse(e.ts ?? '')).filter(Number.isFinite));
+      const short = Number.isFinite(oldest) && oldest > now() - ALERT_WINDOW_MS;
+      const bound = short ? ` The log I searched only goes back to ${eastern(new Date(oldest).toISOString())}.` : '';
       const about = vmids.length ? ` naming ${vmids.join(', ')}` : ' that look related';
-      lines.push(shown.length ? `Alerts${about} in the last 24 hours, newest first:` : `I found no alert${about} in the last 24 hours. That does not mean nothing happened.`);
+      lines.push(shown.length ? `Alerts${about} in the last 24 hours, newest first:` : `I found no alert${about} in ${short ? 'the entries I searched' : 'the last 24 hours'}. That does not mean nothing happened.`);
+      if (bound) lines.push(bound.trim());
       lines.push(...shown.map(alertLine));
     }
   }

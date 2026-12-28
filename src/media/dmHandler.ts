@@ -117,7 +117,7 @@ export function createDmHandler(deps: DmHandlerDeps, cfg: Parameters<typeof askM
         }
       }
       if (outcome.kind === 'answer') {
-        history = [...history, { role: 'user' as const, content: text }, { role: 'assistant' as const, content: outcome.result.answer }].slice(-HISTORY_TURNS);
+        history = [...history, { role: 'user' as const, content: text }, { role: 'assistant' as const, content: outcome.result.remember ?? outcome.result.answer }].slice(-HISTORY_TURNS);
         lastAt = now();
       }
     } finally {
