@@ -76,6 +76,29 @@ export interface CodexQueueOptions {
   onRun?: (run: import('./codex-usage.js').CodexRun) => void;
   /** The reset time while Codex is out of quota. A held call opens no ssh and reports no run. */
   hold?: () => string | null;
+  /** True when the PR's head already has a Codex review, so a run would only repeat it. A throw runs the review. */
+  covered?: (repo: string, pr: number) => Promise<boolean>;
+}
+
+/** Lower runs first. A review already running is never interrupted. */
+export const PRIORITY = { urgent: 0, normal: 1, docs: 2 } as const;
+
+/** A fix for something broken goes ahead of the line: the `urgent` label, or a title that starts as a fix or a revert. */
+export function priorityOf(pull: { title: string; labels: string[] }, tier?: number): number {
+  if (pull.labels?.includes('urgent') || /^\s*(?:(?:PET|CHG)-\d+:?\s*)?(?:fix|hotfix|revert)\b/i.test(pull.title ?? '')) return PRIORITY.urgent;
+  return tier === 0 ? PRIORITY.docs : PRIORITY.normal;
+}
+
+const EFFORT_RANK: Record<Effort, number> = { low: 0, medium: 1, high: 2 };
+
+interface Waiting {
+  repo: string;
+  n: number;
+  effort: Effort;
+  priority: number;
+  seq: number;
+  result: Promise<QueueResult>;
+  resolve: (r: QueueResult) => void;
 }
 
 export function sshArgv(opts: CodexQueueOptions, repo: string, n: number, effort: Effort): string[] {
@@ -120,41 +143,71 @@ async function spawnWithTimeout(argv: string[], timeoutMs: number): Promise<{ ex
 /**
  * One review at a time. The gate on 248 already serializes runs under flock, so a second
  * ssh here would only hold a connection open for an hour while it waits.
+ *
+ * A run reads whatever head the PR has when it starts, so the line holds one entry per PR:
+ * a second ask joins the waiting one, and a head that already has a review runs nothing.
  */
 export class CodexQueue {
-  private chain: Promise<unknown> = Promise.resolve();
+  private waiting: Waiting[] = [];
+  private busy = false;
+  private seq = 0;
   private readonly spawn: NonNullable<CodexQueueOptions['spawn']>;
 
   constructor(private readonly opts: CodexQueueOptions) {
     this.spawn = opts.spawn ?? spawnWithTimeout;
   }
 
-  enqueue(repo: string, n: number, effort: Effort): Promise<QueueResult> {
-    const argv = sshArgv(this.opts, repo, n, effort);
-    const run = this.chain.then(async (): Promise<QueueResult> => {
-      const held = this.opts.hold?.();
-      if (held) return { ok: false, exitCode: null, tail: `held: Codex is out of quota until ${held}`, heldUntil: held };
-      const startedAt = Date.now();
-      const report = (exitCode: number | null, tail: string) => {
-        try {
-          this.opts.onRun?.({ repo, pr: n, effort, startedAt, seconds: (Date.now() - startedAt) / 1000, exitCode, tail });
-        } catch {
-          // A usage report never changes a review.
-        }
-      };
-      try {
-        const { exitCode, output } = await this.spawn(argv, this.opts.timeoutMs);
-        const tail = output.trim().split('\n').slice(-12).join('\n').slice(-1200);
-        report(exitCode, tail);
-        const heldUntil = exitCode === 0 ? null : this.opts.hold?.();
-        return { ok: exitCode === 0, exitCode, tail, ...(heldUntil ? { heldUntil } : {}) };
-      } catch (err) {
-        const tail = err instanceof Error ? err.message : String(err);
-        report(null, tail);
-        return { ok: false, exitCode: null, tail };
+  enqueue(repo: string, n: number, effort: Effort, priority: number = PRIORITY.normal): Promise<QueueResult> {
+    sshArgv(this.opts, repo, n, effort); // Refuses a bad name now, not when its turn comes.
+    const same = this.waiting.find((w) => w.repo === repo && w.n === n);
+    if (same) {
+      if (EFFORT_RANK[effort] > EFFORT_RANK[same.effort]) same.effort = effort;
+      same.priority = Math.min(same.priority, priority);
+      return same.result;
+    }
+    let resolve!: (r: QueueResult) => void;
+    const result = new Promise<QueueResult>((r) => (resolve = r));
+    this.waiting.push({ repo, n, effort, priority, seq: this.seq++, result, resolve });
+    queueMicrotask(() => void this.pump());
+    return result;
+  }
+
+  private async pump(): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      while (this.waiting.length > 0) {
+        this.waiting.sort((a, b) => a.priority - b.priority || a.seq - b.seq);
+        const next = this.waiting.shift()!;
+        next.resolve(await this.run(next).catch((err): QueueResult => ({ ok: false, exitCode: null, tail: String(err) })));
       }
-    });
-    this.chain = run.catch(() => undefined);
-    return run;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async run({ repo, n, effort }: Waiting): Promise<QueueResult> {
+    const held = this.opts.hold?.();
+    if (held) return { ok: false, exitCode: null, tail: `held: Codex is out of quota until ${held}`, heldUntil: held };
+    if (await this.opts.covered?.(repo, n).catch(() => false)) return { ok: true, exitCode: 0, tail: 'the head already has a Codex review' };
+    const startedAt = Date.now();
+    const report = (exitCode: number | null, tail: string) => {
+      try {
+        this.opts.onRun?.({ repo, pr: n, effort, startedAt, seconds: (Date.now() - startedAt) / 1000, exitCode, tail });
+      } catch {
+        // A usage report never changes a review.
+      }
+    };
+    try {
+      const { exitCode, output } = await this.spawn(sshArgv(this.opts, repo, n, effort), this.opts.timeoutMs);
+      const tail = output.trim().split('\n').slice(-12).join('\n').slice(-1200);
+      report(exitCode, tail);
+      const heldUntil = exitCode === 0 ? null : this.opts.hold?.();
+      return { ok: exitCode === 0, exitCode, tail, ...(heldUntil ? { heldUntil } : {}) };
+    } catch (err) {
+      const tail = err instanceof Error ? err.message : String(err);
+      report(null, tail);
+      return { ok: false, exitCode: null, tail };
+    }
   }
 }

@@ -208,3 +208,13 @@ describe('the merge gates', () => {
     expect(decide(facts({ classification: { tier: 2, reasons: [], pathCount: 1 }, unresolvedThreads: 2 })).kind).toBe('wait');
   });
 });
+
+describe('Codex waits for a settled head', () => {
+  it('waits while checks run or fail, and not after Review again', () => {
+    const running = { total: 1, passed: 0, pending: ['ci'], failed: [], skipped: [] };
+    const red = { total: 1, passed: 0, pending: [], failed: ['ci'], skipped: [] };
+    expect(decide(facts({ codex: [], checks: running })).kind).toBe('wait');
+    expect(decide(facts({ codex: [], checks: red })).kind).toBe('wait');
+    expect(decide(facts({ codex: [], checks: running, memory: { requeueSha: HEAD } })).kind).toBe('queue');
+  });
+});

@@ -265,6 +265,11 @@ export function decide(f: Facts): Decision {
         }
         return { kind: 'wait', reason: 'Codex finished but posted no review of the head yet' };
       }
+      // A head still being tested often changes again, and Codex would read it twice. "Review again" skips the wait.
+      if (f.memory.requeueSha !== sha) {
+        if (f.checks.failed.length) return { kind: 'wait', reason: `failing: ${f.checks.failed.join(', ')}; Codex waits for a green head` };
+        if (f.checks.pending.length) return { kind: 'wait', reason: `pending: ${f.checks.pending.join(', ')}; Codex waits for the checks` };
+      }
       return { kind: 'queue', sha, effort: effortFor(f.classification.tier) };
     }
   } else {
