@@ -69,6 +69,8 @@ export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {})
       jsonSchema: z.string().max(20_000).optional(),
       // Queue the prompt and return a job id at once; read the answer with qwen_queue.
       later: z.boolean().optional(),
+      // While the lab renders, borrow one card for this prompt instead of queueing it.
+      now: z.boolean().optional(),
     })
     .strict();
   return {
@@ -81,10 +83,12 @@ export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {})
       `At most ${RATE_MAX} calls an hour (${BOOST_RATE_MAX} until ${new Date(BOOST_UNTIL).toISOString().slice(0, 16)}Z, when a call with no lane runs on ${BOOST_LANE}) and ${MAX_IN_FLIGHT} at a time; send them together to use every GPU. Qwen has no tools and no memory here, so put everything it needs in the prompt. ` +
       'Pass job to use a gateway class, and jsonSchema (a JSON Schema as text) to hold the reply to a schema. ' +
       'Pass later to queue the prompt and get a job id; while the lab renders, a prompt is queued either way. Read it with qwen_queue. ' +
+      'Pass now only when the answer cannot wait for a render: it borrows one GPU back from the render, and the first such call takes about 30 seconds. ' +
       'Failed and timed-out calls count toward the limit. Review its answer before you act on it. Never send a secret.',
     input,
-    async run({ prompt, system, maxTokens, lane, numCtx, job, jsonSchema, later }: z.infer<typeof input>) {
+    async run({ prompt, system, maxTokens, lane, numCtx, job, jsonSchema, later, now: urgent }: z.infer<typeof input>) {
       const schema = jsonSchema === undefined ? undefined : parseSchema(jsonSchema);
+      if (later && urgent) throw new LabToolError('pass now or later, not both');
       // cortex/fast defaults to a 4096 context, and Ollama cuts an oversize prompt without an error.
       const ctx = numCtx ?? (job === 'cortex/fast' && prompt.length + (system?.length ?? 0) > 6_000 ? 8192 : undefined);
       if (prompt.length > MAX_PROMPT_CHARS && !lane) throw new LabToolError(`the prompt is over ${MAX_PROMPT_CHARS} characters; pin a lane to send up to ${MAX_BENCH_PROMPT_CHARS}`);
@@ -101,10 +105,10 @@ export function askQwenTool(gateway: GatewaySettings, opts: AskQwenOptions = {})
       }
       inFlight++;
       calls.push(t);
-      const call = { caller: CALLER, provider: 'ollama' as const, ...(system ? { system } : {}), prompt, priority: PRIORITY, maxTokens: maxTokens ?? 512, ...(useLane ? { lane: useLane } : {}), ...(ctx ? { numCtx: ctx } : {}), ...(job ? { job } : {}), ...(schema ? { jsonSchema: schema } : {}) };
+      const call = { caller: CALLER, provider: 'ollama' as const, ...(system ? { system } : {}), prompt, priority: PRIORITY, maxTokens: maxTokens ?? 512, ...(useLane ? { lane: useLane } : {}), ...(ctx ? { numCtx: ctx } : {}), ...(job ? { job } : {}), ...(schema ? { jsonSchema: schema } : {}), ...(urgent ? { now: true } : {}) };
       const settings = job ? { ...gateway, jobs: 'all' as const } : gateway;
       const queue = async () => {
-        const id = await gatewayLater(settings, call, opts.fetch ?? fetch);
+        const id = await gatewayLater(settings, { ...call, now: undefined }, opts.fetch ?? fetch); // a queued job is for later
         return { source: `llm gateway queue, caller ${CALLER}`, data: { queued: true, id } };
       };
       try {

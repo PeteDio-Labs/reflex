@@ -12,4 +12,12 @@ describe('setRenderMode', () => {
     expect(await setRenderMode(g, false, answer({}))).toContain('off');
     expect(await setRenderMode(null, true)).toStartWith('❌');
   });
+
+  test('says a refused spare card and a mode that has not let go', async () => {
+    const until = '2026-12-28T12:00:00Z';
+    expect(await setRenderMode(g, true, answer({ renderAllUntil: until }))).toContain('Every GPU renders');
+    expect(await setRenderMode(g, true, answer({ renderAllUntil: until, renderSpareRefused: true }))).toContain('refused the spare GPU');
+    expect(await setRenderMode(g, false, answer({ renderHolds: ['a', 'b'], lanes: [{}, {}] }))).toStartWith('Render mode is ending');
+    expect(await setRenderMode(g, false, answer({ renderHolds: ['a'], lanes: [{}, {}] }))).toStartWith('Render mode is off');
+  });
 });
