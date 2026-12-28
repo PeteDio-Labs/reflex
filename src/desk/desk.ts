@@ -430,7 +430,10 @@ export class MergeDesk {
       this.state.reposConfigured = this.deps.settings.repos.length;
       this.state.lastPollError = errors.length ? errors.slice(0, 3).join('; ').slice(0, 500) : null;
       for (const e of errors) this.deps.log.warn(`merge desk: ${e}`);
-      this.deps.log.info(`merge desk: read ${prs} open PRs in ${reposRead} of ${this.deps.settings.repos.length} repos, ${errors.length} errors`);
+      // Counts every read since the last line, thread requests and Discord taps included.
+      const usage = this.deps.github.takeUsage?.();
+      const spent = usage ? `; ${usage.reads} GitHub reads, ${usage.unchanged} unchanged and free, ${usage.remaining ?? 'unknown'} left this hour` : '';
+      this.deps.log.info(`merge desk: read ${prs} open PRs in ${reposRead} of ${this.deps.settings.repos.length} repos, ${errors.length} errors${spent}`);
     }
   }
 

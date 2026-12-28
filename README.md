@@ -331,6 +331,13 @@ Codex is still required for tier 2, and for any PR with a second opinion queued 
 desk saves a mark before the queue call) or any Codex review on it, so a Codex "Changes requested" is never walked
 past. With the variable empty, the desk behaves as before and reads no PR comments.
 
+### GitHub's hourly limit
+
+The desk's App has an hourly limit on reads, and a pass reads a few hundred things. The client keeps each answer and
+asks GitHub whether it changed. An unchanged answer (`304`) does not count against the limit. A new installation
+token, about once an hour, costs one full pass again. The poll line says how many reads were free and how many
+reads remain.
+
 ### The Codex line
 
 Codex runs one review at a time, and each run takes minutes. These rules keep the line short:
