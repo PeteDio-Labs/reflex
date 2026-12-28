@@ -331,6 +331,18 @@ Codex is still required for tier 2, and for any PR with a second opinion queued 
 desk saves a mark before the queue call) or any Codex review on it, so a Codex "Changes requested" is never walked
 past. With the variable empty, the desk behaves as before and reads no PR comments.
 
+### The Codex line
+
+Codex runs one review at a time, and each run takes minutes. These rules keep the line short:
+
+- **The desk waits for a green head.** While a check runs or fails, the desk queues nothing, for its own
+  repositories and for the review-only auto-queue. **Review again** skips the wait.
+- **One entry per PR.** A second ask joins the waiting entry, at the higher effort.
+- **No repeat of a head.** When a run's turn comes and the head already has a Codex review, nothing runs.
+- **Fixes go first.** A PR labelled `urgent`, or whose title starts with `fix`, `hotfix` or `revert` (after an
+  optional `PET-<n>:`), runs before other waiting PRs. Prose-only PRs run last. A running review is never
+  interrupted.
+
 ### Second-opinion Codex reviews
 
 Claude's review is the review of record. A thread that wants Codex as a second opinion calls the lab MCP's

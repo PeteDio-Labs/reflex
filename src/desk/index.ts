@@ -7,7 +7,7 @@ import { gatewayFromEnv } from '../clients/llmGateway.js';
 import { gatewayReviewer, ollamaReviewer, type QwenReviewer, type QwenSettings } from './qwen.js';
 import type { Client } from 'discord.js';
 import { loadDeskSettings, type DeskState, type DeskEnv } from './config.js';
-import { CodexQueue } from './codex.js';
+import { CodexQueue, codexReviews } from './codex.js';
 import { codexUsageReporter } from './codex-usage.js';
 import { CodexQuotaWatch, type CodexQuotaState } from './codex-quota.js';
 import { CodexReviewRequests, RESUME_AFTER_MS } from './review-requests.js';
@@ -80,6 +80,13 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
   const codex = new CodexQueue({
     ...s.codex,
     hold: () => codexQuota.heldUntil(),
+    covered: async (repo, pr) => {
+      const head = (await github.getPull(repo, pr)).headSha;
+      const memory = store.get(repo, pr);
+      // "Review again" asks for a second read of one head, so only reviews posted after the tap count.
+      const since = memory.requeueSha === head ? Date.parse(memory.requeuedAt ?? '') || 0 : 0;
+      return codexReviews(await github.listReviews(repo, pr)).some((r) => r.commitId === head && Date.parse(r.submittedAt) > since);
+    },
     onRun: (run) => {
       codexQuota.note(run);
       report?.(run);

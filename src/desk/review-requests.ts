@@ -18,7 +18,7 @@
  * `resume` queues it again after a restart. After MAX_AGE_MS it is dropped, and the log and ledger say so.
  * The wait before `resume` (RESUME_AFTER_MS) lets a run that outlived the restart on 248 post its review first.
  */
-import { codexReviews, type CodexQueue, type CodexReview, type Effort } from './codex.js';
+import { codexReviews, priorityOf, type CodexQueue, type CodexReview, type Effort } from './codex.js';
 import type { GitHubApp } from './github.js';
 import type { ReviewLedger, ReviewState } from './review-ledger.js';
 import type { DeskStore } from './store.js';
@@ -157,11 +157,11 @@ export class CodexReviewRequests {
     this.deps.onQueued?.(repo, pr, sha);
     void this.deps.ledger?.record({ repo, pr, sha, by: 'codex', type: 'R3', state: 'queued', effort, requestedBy: 'thread' });
     this.deps.log.info(`codex second opinion: queueing (${effort}) for ${repo}#${pr} at ${sha.slice(0, 7)}`);
-    void this.run(request, since ?? request.requestedAt);
+    void this.run(request, since ?? request.requestedAt, priorityOf(pull));
     return { kind: 'queued', request };
   }
 
-  private async run(request: ReviewRequest, since: string): Promise<void> {
+  private async run(request: ReviewRequest, since: string, priority: number): Promise<void> {
     const { repo, pr, sha } = request;
     const finish = (state: RequestState, detail: string) => {
       request.state = state;
@@ -176,7 +176,7 @@ export class CodexReviewRequests {
       });
     };
     try {
-      const r = await this.deps.queue.enqueue(repo, pr, request.effort);
+      const r = await this.deps.queue.enqueue(repo, pr, request.effort, priority);
       if (!r.ok && r.heldUntil) {
         this.holdUntil(request, r.heldUntil, since);
         return;

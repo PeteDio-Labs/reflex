@@ -19,7 +19,7 @@
  * the head, so a push after the review can never ride along with it.
  */
 import type { CodexQueue, QueueResult } from './codex.js';
-import { codexReviews } from './codex.js';
+import { codexReviews, priorityOf } from './codex.js';
 import { claudeOnHead, claudeReviews } from './claude-review.js';
 import type { ClassifierSource, RunPython } from './classify.js';
 import { classify } from './classify.js';
@@ -367,6 +367,12 @@ export class MergeDesk {
           let tier = (await classify(repo, files, this.classifierSource(), this.deps.settings.python, this.deps.runPython)).tier;
           if (tier < 2 && (await this.rulesGap())) tier = 2;
           if (tier < 2) continue;
+          // Wait for a green head. The backoff is lifted, so the next poll looks again.
+          const checks = await this.deps.github.checks(repo, head);
+          if (checks.failed.length || checks.pending.length) {
+            this.autoAsked.delete(key);
+            continue;
+          }
           const out = await ro.request(repo, pull.number, 'high');
           if (out.kind === 'queued') {
             asked++;
@@ -561,7 +567,7 @@ export class MergeDesk {
         store.update(repo, n, { queuedSha: d.sha, queuedAt: new Date().toISOString(), queueTries: tries, queueRunning: true, queueFailedSha: undefined, queueFailedAt: undefined, queueHeldUntil: undefined });
         log.info(`merge desk: queueing Codex (${d.effort}) for ${repo}#${n} at ${short(d.sha)}`);
         const run = this.deps.codex
-          .enqueue(repo, n, d.effort)
+          .enqueue(repo, n, d.effort, priorityOf(f.pull, f.classification.tier))
           .then((r) => this.afterQueue(repo, n, d.sha, r))
           .catch(async (err) => {
             // Whatever broke, the head must not wait forever on a review nobody is running.
