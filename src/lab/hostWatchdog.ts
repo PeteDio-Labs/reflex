@@ -206,6 +206,20 @@ async function readHeartbeat(cfg: WatchdogConfig, host: string, f: typeof fetch)
   return parseHeartbeat(await res.text());
 }
 
+/**
+ * Where the watchdog keeps its state. `LAB_WATCHDOG_STATE` wins. Otherwise the unit's own state directory:
+ * systemd sets `STATE_DIRECTORY` for `StateDirectory=lab-agent`, and under `ProtectSystem=strict` it is the one
+ * writable path. ⚠ A relative path lands in the working directory, which is read-only there: the save threw EROFS on
+ * every run, so no state persisted and a snooze tap was never read (2026-12-31).
+ */
+export function watchdogStatePath(env: Record<string, string | undefined>): string {
+  const set = env.LAB_WATCHDOG_STATE?.trim();
+  if (set) return set;
+  // systemd joins several state directories with a colon. The first one is the unit's own.
+  const dir = env.STATE_DIRECTORY?.split(':')[0]?.trim();
+  return dir ? `${dir.replace(/\/+$/, '')}/host-watchdog-state.json` : 'host-watchdog-state.json';
+}
+
 export async function runHostWatchdog(cfg: WatchdogConfig, deps: WatchdogDeps): Promise<WatchdogOutcome> {
   const f = deps.fetch ?? fetch;
   const now = (deps.now ?? (() => new Date()))();

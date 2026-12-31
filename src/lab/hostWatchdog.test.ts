@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { alertLogAnswers, evaluateHosts, parseHeartbeat, runHostWatchdog, type AnswerSource, type WatchdogState } from './hostWatchdog.js';
+import { alertLogAnswers, evaluateHosts, parseHeartbeat, runHostWatchdog, watchdogStatePath, type AnswerSource, type WatchdogState } from './hostWatchdog.js';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -197,5 +197,18 @@ describe('alertLogAnswers', () => {
     expect(await alertLogAnswers(p).answers('AL-AAAAA')).toEqual([{ action: 'snooze-bella', at: '2026-12-21T12:01:00Z' }]);
     expect(await alertLogAnswers('').answers('AL-AAAAA')).toEqual([]);
     expect(await alertLogAnswers(join(tmpdir(), 'nope.jsonl')).answers('AL-AAAAA')).toEqual([]);
+  });
+});
+
+describe('watchdogStatePath', () => {
+  it('uses the unit state directory when systemd sets one, and an explicit path over it', () => {
+    expect(watchdogStatePath({ STATE_DIRECTORY: '/var/lib/lab-agent' })).toBe('/var/lib/lab-agent/host-watchdog-state.json');
+    expect(watchdogStatePath({ STATE_DIRECTORY: '/var/lib/lab-agent/' })).toBe('/var/lib/lab-agent/host-watchdog-state.json');
+    expect(watchdogStatePath({ STATE_DIRECTORY: '/var/lib/a:/var/lib/b' })).toBe('/var/lib/a/host-watchdog-state.json');
+    expect(watchdogStatePath({ STATE_DIRECTORY: '/var/lib/lab-agent', LAB_WATCHDOG_STATE: '/tmp/x.json' })).toBe('/tmp/x.json');
+  });
+  it('keeps the relative default only when neither is set', () => {
+    expect(watchdogStatePath({})).toBe('host-watchdog-state.json');
+    expect(watchdogStatePath({ STATE_DIRECTORY: '  ' })).toBe('host-watchdog-state.json');
   });
 });
