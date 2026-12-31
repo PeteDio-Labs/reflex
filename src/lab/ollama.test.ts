@@ -81,6 +81,10 @@ describe('ollamaCaller', () => {
       await expect(ollamaCaller('http://o', 8192, f as unknown as typeof fetch, G)(body)).rejects.toBeInstanceOf(ModelError);
       expect(f.mock.calls.length).toBe(1);
     });
+    it('names a render-mode refusal, which sits late in the body', async () => {
+      const f = mock(async () => reply({ ok: false, text: '', record: { pad: 'x'.repeat(300), result: 'error', error: 'deferred: the lab is rendering' } }, 503));
+      await expect(ollamaCaller('http://o', 8192, f as unknown as typeof fetch, G)(body)).rejects.toThrow('deferred:');
+    });
     it('does not retry direct when the gateway answered with an error, so no call runs off the record', async () => {
       const f = mock(async () => reply({ error: 'budget' }, 502));
       await expect(ollamaCaller('http://o', 8192, f as unknown as typeof fetch, G)(body)).rejects.toBeInstanceOf(ModelError);

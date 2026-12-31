@@ -23,6 +23,8 @@ export type Route = 'media' | 'notes' | 'lab';
 
 /** Stands for a notes answer in the chat history: note text must not reach the model that can propose changes. */
 export const NOTES_REMEMBERED = '(Answered from the lab notes. The text is not kept.)';
+/** The same for a live answer: the /lab loop may quote a note. */
+export const LAB_REMEMBERED = '(Answered from a live lab read. The text is not kept.)';
 export const NOT_IN_NOTES = 'The notes don\'t answer that.';
 export const NOT_LIVE = 'This comes from the notes, not a live check.';
 
@@ -39,10 +41,12 @@ const SEARCH_TIMEOUT_MS = 35_000;
 /** "notes: ..." skips the router. */
 const PREFIX = /^\s*notes?\s*:\s*/i;
 /** Words that make a question media's with no model call. */
-const MEDIA = /\b(movies?|films?|shows?|series|seasons?|episodes?|subtitles?|subs|torrents?|queue|download\w*|grab|watch\w*|library|seerr|radarr|sonarr|bazarr|prowlarr|qbit\w*|indexers?|eta)\b/i;
+const MEDIA = /\b(movies?|films?|shows?(?! (me|us)\b)|series|seasons?|episodes?|subtitles?|subs|torrents?|(?<!\b(merge|render|apply|review) )queue|download\w*|grab|watch(ed|ing)?|library|plex|vpn|seerr|radarr|sonarr|bazarr|prowlarr|qbit\w*|indexers?|eta)\b/i;
 /** Words that ask what was written or decided. */
 const NOTES = /\b(how (do|does|did|to|should|is .* (set ?up|wired|configured))|what did|did (we|i)|why did (we|i)|decid(e|ed)|decision|notes?|vault|runbook|documented|written down|remind me|pet-\d+|chg-\d+)\b/i;
 const FOLLOW_UP = /\b(it|that|this|they|them|those|these|he|she|there)\b/i;
+/** Words that ask about the lab as it is, which a note cannot say. */
+const LIVE = /\b(now|currently|today|tonight|running|up|down|broken|failing|stuck)\b/i;
 
 export interface Turn {
   role: 'user' | 'assistant';
@@ -54,9 +58,9 @@ const textOf = (res: ModelResponse): string => res.content.map((b) => (b.type ==
 const ROUTE_SCHEMA = { type: 'object', properties: { route: { type: 'string', enum: ['media', 'notes', 'lab'] } }, required: ['route'] };
 
 const ROUTE_SYSTEM = `Pick where one chat question goes. Reply with JSON {"route": "..."}.
-media: a movie or TV title, whether it is available, downloads, playback, subtitles, the media apps, or a reply to the earlier media answer.
+media: a movie or TV title, whether it is available, downloads, playback, subtitles, Plex, the VPN, the other media apps, or a reply to the earlier media answer.
 notes: how something in the home lab is set up or done, what was decided, why something was built, what happened before.
-lab: whether a server or service is up right now, what is broken now, what changed today, or a question that needs both live state and notes.
+lab: whether a server or service outside the media apps is up right now, what is broken now, what changed today, or a question that needs both live state and notes.
 When unsure, pick media.`;
 
 /** Where a question goes. `lastAnswer` is the history's last assistant line. */
@@ -65,16 +69,23 @@ export async function routeQuestion(question: string, history: readonly Turn[], 
   const asksNotes = NOTES.test(question);
   const last = history.at(-1);
   const afterNotes = last?.role === 'assistant' && last.content === NOTES_REMEMBERED;
-  if (afterNotes && FOLLOW_UP.test(question) && !MEDIA.test(question)) return 'notes';
+  const afterLab = last?.role === 'assistant' && last.content === LAB_REMEMBERED;
+  if (FOLLOW_UP.test(question) && !MEDIA.test(question) && !LIVE.test(question)) {
+    if (afterNotes) return 'notes';
+    if (afterLab) return 'lab';
+  }
   if (!asksNotes) {
     if (MEDIA.test(question)) return 'media';
     // A short reply answers the media assistant's own question ("The body").
-    if (last && !afterNotes && !question.includes('?') && question.trim().split(/\s+/).length <= 4) return 'media';
+    if (last && !afterNotes && !afterLab && !question.includes('?') && question.trim().split(/\s+/).length <= 4) return 'media';
   }
   const timeout = AbortSignal.timeout(ROUTE_TIMEOUT_MS);
+  // The earlier question gives "and since when?" its subject.
+  const earlier = history.filter((t) => t.role === 'user').at(-1)?.content;
+  const content = earlier ? `Earlier question: ${earlier.slice(0, 300)}\nQuestion: ${question}` : question;
   try {
     const res = await callModel(
-      { model, max_tokens: 40, format: ROUTE_SCHEMA, system: [{ type: 'text', text: ROUTE_SYSTEM }], messages: [{ role: 'user', content: question }] },
+      { model, max_tokens: 40, format: ROUTE_SCHEMA, system: [{ type: 'text', text: ROUTE_SYSTEM }], messages: [{ role: 'user', content }] },
       signal ? AbortSignal.any([signal, timeout]) : timeout,
     );
     const { route } = JSON.parse(textOf(res)) as { route?: unknown };
@@ -181,7 +192,7 @@ export async function answerFromNotes(
   previous?: string,
 ): Promise<CueAnswer> {
   const asked = question.replace(PREFIX, '').trim() || question;
-  const full = previous && FOLLOW_UP.test(asked) ? `${previous.replace(PREFIX, '')} ${asked}` : asked;
+  const full = previous && FOLLOW_UP.test(asked) ? `${previous.replace(PREFIX, '').slice(0, 400)} ${asked}` : asked;
   const done = (answer: string, readOk: boolean, incomplete = false): CueAnswer => ({ answer, toolCalls: [{ name: 'search_knowledge', ok: readOk }], proposals: [], incomplete, remember: NOTES_REMEMBERED });
 
   let found: NoteSearch;

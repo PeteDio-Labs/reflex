@@ -280,7 +280,7 @@ flowchart TD
   dm[Your DM to Pete bot] --> code{Guest, alert or break-in?}
   code -->|yes| read[Code reads it: no model]
   code -->|no| route{Route}
-  route -->|media, or any doubt| media[Media assistant, as before]
+  route -->|media, or any doubt| media[Media assistant]
   route -->|live, or live plus notes| lab[/lab tool loop: live reads and note search/]
   route -->|notes| search[Recall search and rerank]
   search -->|nothing answers it| none[Says the notes do not answer it, lists the closest]

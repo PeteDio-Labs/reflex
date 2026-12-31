@@ -31,7 +31,7 @@ import { PublicSpec } from './machine/sceneSpec.js';
 import type { RenderQueue } from './renderQueue.js';
 import { PROPOSE_TOOL } from './tools/propose.js';
 import { currentRequestId } from '../utils/requestId.js';
-import { answerFromNotes, routeQuestion, type NoteSearch, type Route } from './cue.js';
+import { answerFromNotes, LAB_REMEMBERED, NOT_LIVE, routeQuestion, type NoteSearch, type Route } from './cue.js';
 import { CONFIG_WORDS, REMEMBERED, labSubject, readSubject, subjectAnswer } from './labQuestion.js';
 import { ask, ASK_DEADLINE_MS, MEDIA_SYSTEM_PROMPT, type AskResult, type CallModel } from './agent.js';
 import { ModelError } from './ollama.js';
@@ -131,6 +131,13 @@ const ActBody = z.union([
   z.object({ action: z.literal('download'), title: z.string().trim().min(1).max(200), season: z.number().int().min(0).max(100).optional(), kind: z.enum(['series', 'movie']).optional() }).strict(),
 ]);
 const CHECK_TIMEOUT_MS = 10_000;
+
+/** The /lab loop for a DM. A note it quotes stays out of the chat history, and notes alone are marked as not live. */
+async function labAnswer(question: string, history: Array<{ role: 'user' | 'assistant'; content: string }>, deps: LabServerDeps, signal: AbortSignal): Promise<AskResult & { remember: string }> {
+  const r = await ask(question, deps.tools, deps.callModel, deps.model, signal, { history });
+  const readLive = r.toolCalls.some((t) => t.ok && t.name !== 'search_knowledge');
+  return { ...r, answer: readLive ? r.answer : `${r.answer}\n${NOT_LIVE}`, remember: LAB_REMEMBERED };
+}
 
 const digest = (s: string) => createHash('sha256').update(s).digest();
 
@@ -388,7 +395,7 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
             : route === 'notes'
               ? { ...(await answerFromNotes(body.question, deps.noteSearch!, deps.callModel, deps.model, signal, body.history.filter((t) => t.role === 'user').at(-1)?.content)), turns: 1, toolErrors: [], usage: NO_USAGE }
               : route === 'lab'
-                ? await ask(body.question, deps.tools, deps.callModel, deps.model, signal, { history: body.history })
+                ? await labAnswer(body.question, body.history, deps, signal)
                 : machineRun?.kind === 'done'
               ? machineRun.result
               : isMedia

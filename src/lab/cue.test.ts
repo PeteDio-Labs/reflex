@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'bun:test';
 import { z } from 'zod';
 import type { CallModel, ModelResponse } from './agent.js';
-import { answerFromNotes, NOT_IN_NOTES, NOT_LIVE, NOTES_REMEMBERED, routeQuestion, searchNotes, type NoteSearch } from './cue.js';
+import { answerFromNotes, LAB_REMEMBERED, NOT_IN_NOTES, NOT_LIVE, NOTES_REMEMBERED, routeQuestion, searchNotes, type NoteSearch } from './cue.js';
 import { createLabHandler } from './server.js';
 import type { LabTool } from './tools/index.js';
 
@@ -22,6 +22,20 @@ describe('routeQuestion', () => {
     const call = model({ route: 'notes' });
     expect(await routeQuestion(q, [], call, 'm')).toBe('media');
     expect(call).not.toHaveBeenCalled();
+  });
+  it.each(['is the VPN up?', 'is plex working', 'is anything in the queue'])('keeps "%s" with media', async (q) => {
+    expect(await routeQuestion(q, [], model({ route: 'lab' }), 'm')).toBe('media');
+  });
+  it.each(['is the host watchdog running?', 'is the merge queue stuck?', 'show me what is down'])('lets the model place "%s"', async (q) => {
+    expect(await routeQuestion(q, [], model({ route: 'lab' }), 'm')).toBe('lab');
+  });
+  it('does not force a live follow-up back to the notes', async () => {
+    expect(await routeQuestion('is it running right now?', [{ role: 'assistant', content: NOTES_REMEMBERED }], model({ route: 'lab' }), 'm')).toBe('lab');
+  });
+  it('gives the router the earlier question', async () => {
+    const call = model({ route: 'lab' });
+    await routeQuestion('and since when?', [{ role: 'user', content: 'is vault up' }, { role: 'assistant', content: LAB_REMEMBERED }], call, 'm');
+    expect(JSON.stringify(call.mock.calls[0]![0].messages)).toContain('Earlier question: is vault up');
   });
   it('keeps a short reply to a media question', async () => {
     const call = model({ route: 'notes' });
@@ -142,7 +156,9 @@ describe('POST /v1/media/ask with Cue', () => {
   });
   it('gives a live question the lab tools', async () => {
     const call = vi.fn<CallModel>(async (body) => said(body.format ? '{"route":"lab"}' : 'Vault is up.'));
-    await make(call)(post('is vault up right now?'));
+    const body = (await (await make(call)(post('is vault up right now?'))).json()) as { answer: string; remember: string };
+    expect(body.remember).toBe(LAB_REMEMBERED);
+    expect(body.answer).toContain(NOT_LIVE);
     expect((call.mock.calls[1]![0].tools as Array<{ name: string }>).map((t) => t.name)).toEqual(['list_guests']);
   });
 });
