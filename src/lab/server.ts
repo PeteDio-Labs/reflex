@@ -31,6 +31,7 @@ import { PublicSpec } from './machine/sceneSpec.js';
 import type { RenderQueue } from './renderQueue.js';
 import { PROPOSE_TOOL } from './tools/propose.js';
 import { currentRequestId } from '../utils/requestId.js';
+import { answerFromNotes, LAB_REMEMBERED, NOT_LIVE, routeQuestion, type NoteSearch, type Route } from './cue.js';
 import { CONFIG_WORDS, REMEMBERED, labSubject, readSubject, subjectAnswer } from './labQuestion.js';
 import { ask, ASK_DEADLINE_MS, MEDIA_SYSTEM_PROMPT, type AskResult, type CallModel } from './agent.js';
 import { ModelError } from './ollama.js';
@@ -56,6 +57,8 @@ export interface LabServerDeps {
   deadlineMs?: number;
   /** The media assistant's tools (PET-869): tracerr and search. Absent, /v1/media/ask answers 404. */
   mediaTools?: Map<string, LabTool>;
+  /** Cue: the notes search behind a DM question. Absent, every DM stays with the media assistant. */
+  noteSearch?: (query: string, signal?: AbortSignal) => Promise<NoteSearch>;
   /** get_alert and list_posts over Reflex's alert log, for a question about an alert or a guest. */
   alertTools?: { getAlert: LabTool; listPosts: LabTool };
   /** LAB_SKILL_ALERT. Absent means off, and POST /v1/skill/alert answers 404. */
@@ -128,6 +131,15 @@ const ActBody = z.union([
   z.object({ action: z.literal('download'), title: z.string().trim().min(1).max(200), season: z.number().int().min(0).max(100).optional(), kind: z.enum(['series', 'movie']).optional() }).strict(),
 ]);
 const CHECK_TIMEOUT_MS = 10_000;
+/** The tools that read the lab as it is. A vault note, a Plane item or the git history is a record, not a check. */
+const LIVE_TOOLS = new Set(['get_overview', 'list_guests', 'get_guest', 'list_backup_jobs', 'get_node_network', 'check_monitors', 'check_services', 'check_merge_desk', 'check_secrets']);
+
+/** The /lab loop for a DM. A note it quotes stays out of the chat history, and notes alone are marked as not live. */
+async function labAnswer(question: string, history: Array<{ role: 'user' | 'assistant'; content: string }>, deps: LabServerDeps, signal: AbortSignal): Promise<AskResult & { remember: string }> {
+  const r = await ask(question, deps.tools, deps.callModel, deps.model, signal, { history });
+  const readLive = r.toolCalls.some((t) => t.ok && LIVE_TOOLS.has(t.name));
+  return { ...r, answer: readLive ? r.answer : `${r.answer}\n${NOT_LIVE}`, remember: LAB_REMEMBERED };
+}
 
 const digest = (s: string) => createHash('sha256').update(s).digest();
 
@@ -365,7 +377,10 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
         const reads = subject
           ? await readSubject(subject, { getGuest: deps.tools.get('get_guest'), getAlert: deps.alertTools?.getAlert, listPosts: deps.alertTools?.listPosts }, undefined, CONFIG_WORDS.test(body.question))
           : undefined;
-        const machineTools = isMedia && deps.machine === 'on' && !subject ? deps.mediaTools : undefined;
+        // A DM that is not about media is answered from the notes (Cue) or by the /lab loop (src/lab/cue.ts).
+        const route: Route = isMedia && !subject && deps.noteSearch ? await routeQuestion(body.question, body.history, deps.callModel, deps.model, signal) : 'media';
+        if (route !== 'media') log('dm routed', { route, requestId: currentRequestId() });
+        const machineTools = isMedia && deps.machine === 'on' && !subject && route === 'media' ? deps.mediaTools : undefined;
         let machineRun: Awaited<ReturnType<typeof runMachine>> | undefined;
         if (machineTools) {
           machineRun = await runMachine(body.question, machineTools, deps.callModel, deps.model, signal, {
@@ -379,12 +394,16 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
         const result: AskResult & { machine?: unknown; remember?: string } =
           subject
             ? { answer: subjectAnswer(subject, reads!), remember: REMEMBERED, turns: 0, toolCalls: reads!.toolCalls, toolErrors: reads!.toolErrors, proposals: [], incomplete: false, usage: NO_USAGE }
-            : machineRun?.kind === 'done'
+            : route === 'notes'
+              ? { ...(await answerFromNotes(body.question, deps.noteSearch!, deps.callModel, deps.model, signal, body.history.filter((t) => t.role === 'user').at(-1)?.content)), turns: 1, toolErrors: [], usage: NO_USAGE }
+              : route === 'lab'
+                ? await labAnswer(body.question, body.history, deps, signal)
+                : machineRun?.kind === 'done'
               ? machineRun.result
               : isMedia
                 ? await ask(body.question, deps.mediaTools!, deps.callModel, deps.model, signal, { system: MEDIA_SYSTEM_PROMPT, history: body.history })
                 : await ask(body.question, deps.tools, deps.callModel, deps.model, signal);
-        if (isMedia && deps.machine === 'shadow' && !subject) {
+        if (isMedia && deps.machine === 'shadow' && !subject && route === 'media') {
           // One plan call beside the answer, logged and discarded. It runs no tool and never delays the reply.
           const planTools = [...deps.mediaTools!.keys()].filter((n) => n !== PROPOSE_TOOL);
           const used = result.toolCalls.map((t) => t.name);
@@ -408,7 +427,7 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
             )
             .catch((err: unknown) => log('machine shadow failed', { requestId, error: (err as Error)?.name ?? 'unknown' }));
         }
-        const derived = isMedia && deps.metrics ? deps.metrics.recordAsk(result, [...deps.mediaTools!.keys()]) : undefined;
+        const derived = isMedia && route === 'media' && deps.metrics ? deps.metrics.recordAsk(result, [...deps.mediaTools!.keys()]) : undefined;
         log(isMedia ? 'media ask answered' : 'ask answered', { ms: Date.now() - started, turns: result.turns, tools: result.toolCalls, toolErrors: result.toolErrors, usage: result.usage, incomplete: result.incomplete, ...(derived && { toolsOffered: deps.mediaTools!.size, retries: derived.retries, noTool: derived.noTool }) });
         return json(result);
       } catch (err) {

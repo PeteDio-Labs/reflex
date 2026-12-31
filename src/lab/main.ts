@@ -10,6 +10,7 @@
  * Built as its own binary: `bun run build:lab-binary`.
  */
 import { ollamaCaller } from './ollama.js';
+import { searchNotes } from './cue.js';
 import { installLaneAuth } from '../utils/laneAuth.js';
 import { loadLabConfig, type LabConfig } from './config.js';
 import { AccessVerifier } from './access.js';
@@ -375,6 +376,7 @@ const handler = createLabHandler({
   callModel,
   model: cfg.model,
   mediaTools,
+  noteSearch: cfg.search ? (query, signal) => searchNotes(cfg.search!, query, signal) : undefined,
   alertTools: cfg.alertLogPath ? { getAlert: alertTool(cfg.alertLogPath, cfg.loki ?? undefined), listPosts: listPostsTool(cfg.alertLogPath) } : undefined,
   machine: cfg.machine,
   machinePropose: cfg.machinePropose,

@@ -13,7 +13,7 @@
  * ⚠ `think: false`. A Qwen3 model that thinks spends the 1024-token output limit on
  * reasoning and returns an empty answer, which `ask` marks incomplete.
  */
-import { GatewayUnreachable, gatewayChat, type GatewaySettings, type OllamaLike } from '../clients/llmGateway.js';
+import { GatewayUnreachable, gatewayChat, isDeferred, type GatewaySettings, type OllamaLike } from '../clients/llmGateway.js';
 import type { CallModel, ContentBlock, ModelResponse } from './agent.js';
 
 const OLLAMA_TIMEOUT_MS = 60_000;
@@ -104,6 +104,8 @@ export function ollamaCaller(baseUrl: string, numCtx: number, fetchImpl: typeof 
         );
       } catch (err) {
         if (signal?.aborted) throw new ModelError('stopped: the answer ran past its deadline or the asker went away');
+        // Render mode's word sits late in the body, past what the message keeps, so it is named here.
+        if (isDeferred(err)) throw new ModelError('deferred: the lab is rendering');
         if (!(err instanceof GatewayUnreachable)) throw new ModelError((err as Error).message);
         console.warn(`lab-agent: ${err.message}; asking Ollama direct, this call is not audited`);
       }

@@ -269,6 +269,32 @@ the tools, any failed reads and the tokens. Reflex runs no model for it and give
 `lab-agent` none of its own credentials. With `LAB_ASK_TOKEN` empty, `/lab` answers "not
 configured". `lab-agent` refuses to start on a missing or malformed setting.
 
+## Cue: a DM answered from the notes
+
+Ask Pete bot a plain question in the DM. Pulse picks where it goes (`src/lab/cue.ts`), and Cue answers from the lab
+notes with their refs. No model is trained on the notes: [petedio-search](https://github.com/PeteDio-Labs/petedio-search)
+finds them for each question, and Qwen reads only those passages.
+
+```mermaid
+flowchart TD
+  dm[Your DM to Pete bot] --> code{Guest, alert or break-in?}
+  code -->|yes| read[Code reads it: no model]
+  code -->|no| route{Route}
+  route -->|media, or any doubt| media[Media assistant]
+  route -->|live, or live plus notes| lab[/lab tool loop: live reads and note search/]
+  route -->|notes| search[Recall search and rerank]
+  search -->|nothing answers it| none[Says the notes do not answer it, lists the closest]
+  search -->|passages| qwen[Qwen through Thalamus reads only those passages]
+  qwen -->|cites a passage| answer[Answer with sources, marked as not a live check]
+  qwen -->|no citation| none
+```
+
+- **Route:** media words decide in code, with no model call. Otherwise Qwen picks `media`, `notes` or `lab`, and a
+  failure means `media`. Start a message with `notes:` to skip the router.
+- **Sources:** the model names passage numbers, and code writes the refs. An answer that cites nothing is not sent.
+- **Render mode:** Qwen is deferred, so Cue lists the closest notes and says so.
+- **History:** a notes answer is stored as a placeholder, so note text never reaches the model that proposes changes.
+
 ## Barrier: one key for an agent
 
 Barrier (`src/barrier/`, CHG-0032) is a door for an outside agent, such as Muse. The agent sends one bearer token, and Barrier offers only the tools its permission list grants. Those are read tools, plus two writes under a `write` level: a journal message, and `request_media` for one movie or show (10 a day). The agent never holds a service key. Barrier is its own binary (`bun run build:barrier-binary`) for its own host, with its own read-only credentials. The `barrier` job in `deploy.yml` deploys it to LXC 225: on a dispatch with `barrier` set, or on every push once the repository variable `BARRIER_DEPLOY` is `on`. The host steps are in `petedio-iac` `docs/runbooks/barrier.md`.
