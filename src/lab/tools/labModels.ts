@@ -75,7 +75,7 @@ export function cortexStatusTool(gw: GatewaySettings, opts: ModelToolOptions = {
 export function renderStatusTool(gw: GatewaySettings, opts: ModelToolOptions = {}): LabTool {
   return {
     name: 'render_status',
-    description: 'Read how far the GPU render is: the job id, frames done and total, seconds left, the GPUs on it, whether render mode is on and until when, and how many queued Qwen jobs wait. Use it when someone asks about a render.',
+    description: 'Read how far the GPU render is: the job id, frames done and total, seconds left, the GPUs held for rendering, whether render mode is on and until when, and how many queued Qwen jobs wait. Use it when someone asks about a render.',
     input: z.object({}).strict(),
     async run() {
       try {

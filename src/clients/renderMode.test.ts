@@ -30,9 +30,9 @@ describe('renderStatus', () => {
   test('says the frames, the finish time, the cards, the mode and the queue', async () => {
     const text = await renderStatus(g, answer(view), 0);
     expect(text).toContain('**bus-clay**: 100 of 466 frames, done about <t:600:t>.');
-    expect(text).toContain('GPUs on it: laptop, 3060ti.');
+    expect(text).toContain('GPUs held for rendering: laptop, 3060ti.');
     expect(text).toContain('Render mode is on until');
-    expect(text).toContain('Qwen jobs waiting: 2.');
+    expect(text).toContain('Qwen jobs: 2 waiting, 0 running.');
   });
 
   test('says unknown when the relay or the gateway does not answer', async () => {

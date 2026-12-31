@@ -30,7 +30,7 @@ export interface RenderView {
   renderMode: boolean;
   renderAllUntil: string | null;
   cards: string[];
-  relay: 'ok' | 'unreachable' | 'none';
+  relay: 'ok' | 'old' | 'unreachable' | 'none';
   job: { id: string; done: number; total: number; secondsLeft?: number } | null;
   queue: { waiting: number; running: number } | null;
 }
@@ -62,11 +62,12 @@ export async function renderStatus(g: GatewaySettings | null, fetchImpl: typeof 
   const lines: string[] = [];
   const j = v.job;
   if (v.relay === 'unreachable') lines.push('The render relay did not answer, so the job is unknown.');
+  else if (v.relay !== 'ok') lines.push('The render relay does not report its job, so the job is unknown.');
   else if (!j) lines.push('No job is on the relay.');
   else if (j.done >= j.total) lines.push(`**${j.id}**: all ${j.total} frames are rendered.`);
   else lines.push(`**${j.id}**: ${j.done} of ${j.total} frames${j.secondsLeft === undefined ? '' : `, done about ${at(now + j.secondsLeft * 1000)}`}.`);
-  lines.push(v.cards.length ? `GPUs on it: ${v.cards.join(', ')}.` : 'No GPU is rendering.');
+  lines.push(v.cards.length ? `GPUs held for rendering: ${v.cards.join(', ')}.` : 'No GPU is held for rendering.');
   lines.push(v.renderAllUntil ? `Render mode is on until ${at(Date.parse(v.renderAllUntil))}.` : 'Render mode is off.');
-  if (v.queue) lines.push(`Qwen jobs waiting: ${v.queue.waiting + v.queue.running}.`);
+  if (v.queue) lines.push(`Qwen jobs: ${v.queue.waiting} waiting, ${v.queue.running} running.`);
   return lines.join('\n');
 }
