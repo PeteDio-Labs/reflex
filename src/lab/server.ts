@@ -131,11 +131,13 @@ const ActBody = z.union([
   z.object({ action: z.literal('download'), title: z.string().trim().min(1).max(200), season: z.number().int().min(0).max(100).optional(), kind: z.enum(['series', 'movie']).optional() }).strict(),
 ]);
 const CHECK_TIMEOUT_MS = 10_000;
+/** The tools that read the lab as it is. A vault note, a Plane item or the git history is a record, not a check. */
+const LIVE_TOOLS = new Set(['get_overview', 'list_guests', 'get_guest', 'list_backup_jobs', 'get_node_network', 'check_monitors', 'check_services', 'check_merge_desk', 'check_secrets']);
 
 /** The /lab loop for a DM. A note it quotes stays out of the chat history, and notes alone are marked as not live. */
 async function labAnswer(question: string, history: Array<{ role: 'user' | 'assistant'; content: string }>, deps: LabServerDeps, signal: AbortSignal): Promise<AskResult & { remember: string }> {
   const r = await ask(question, deps.tools, deps.callModel, deps.model, signal, { history });
-  const readLive = r.toolCalls.some((t) => t.ok && t.name !== 'search_knowledge');
+  const readLive = r.toolCalls.some((t) => t.ok && LIVE_TOOLS.has(t.name));
   return { ...r, answer: readLive ? r.answer : `${r.answer}\n${NOT_LIVE}`, remember: LAB_REMEMBERED };
 }
 

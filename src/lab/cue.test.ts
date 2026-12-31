@@ -32,6 +32,9 @@ describe('routeQuestion', () => {
   it('does not force a live follow-up back to the notes', async () => {
     expect(await routeQuestion('is it running right now?', [{ role: 'assistant', content: NOTES_REMEMBERED }], model({ route: 'lab' }), 'm')).toBe('lab');
   });
+  it.each(['is it working?', 'is that healthy?'])('lets the model place "%s" after a notes answer', async (q) => {
+    expect(await routeQuestion(q, [{ role: 'assistant', content: NOTES_REMEMBERED }], model({ route: 'lab' }), 'm')).toBe('lab');
+  });
   it('gives the router the earlier question', async () => {
     const call = model({ route: 'lab' });
     await routeQuestion('and since when?', [{ role: 'user', content: 'is vault up' }, { role: 'assistant', content: LAB_REMEMBERED }], call, 'm');
@@ -154,8 +157,19 @@ describe('POST /v1/media/ask with Cue', () => {
     expect(search).not.toHaveBeenCalled();
     expect((call.mock.calls[0]![0].tools as Array<{ name: string }>).map((t) => t.name)).toEqual(['list_queue']);
   });
+  it('still marks an answer read from a stored note as not live', async () => {
+    let turn = 0;
+    const call = vi.fn<CallModel>(async (body) => {
+      if (body.format) return said('{"route":"lab"}');
+      return ++turn === 1 ? { content: [{ type: 'tool_use', id: 't1', name: 'get_host_note', input: {} }], stop_reason: 'tool_use' } : said('The note says it is up.');
+    });
+    const handler = createLabHandler({ askToken: ASK, tools: new Map([['get_host_note', tool('get_host_note')]]), mediaTools: new Map(), callModel: call, model: 'm', checks: {}, noteSearch: searching() });
+    const body = (await (await handler(post('is vault up right now?'))).json()) as { answer: string };
+    expect(body.answer).toContain(NOT_LIVE);
+  });
   it('gives a live question the lab tools', async () => {
     const call = vi.fn<CallModel>(async (body) => said(body.format ? '{"route":"lab"}' : 'Vault is up.'));
+    // No live tool ran here, so the answer is marked.
     const body = (await (await make(call)(post('is vault up right now?'))).json()) as { answer: string; remember: string };
     expect(body.remember).toBe(LAB_REMEMBERED);
     expect(body.answer).toContain(NOT_LIVE);

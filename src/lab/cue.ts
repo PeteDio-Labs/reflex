@@ -38,6 +38,8 @@ const ROUTE_TIMEOUT_MS = 8_000;
 /** A search that reranks can wait 25 s inside petedio-search. */
 const SEARCH_TIMEOUT_MS = 35_000;
 
+/** A follow-up to a notes answer stays with the notes only when it asks about the past or the reason. */
+const PAST = /\b(when|why|who|did|was|were|decid\w*|chang\w*)\b/i;
 /** "notes: ..." skips the router. */
 const PREFIX = /^\s*notes?\s*:\s*/i;
 /** Words that make a question media's with no model call. */
@@ -71,7 +73,7 @@ export async function routeQuestion(question: string, history: readonly Turn[], 
   const afterNotes = last?.role === 'assistant' && last.content === NOTES_REMEMBERED;
   const afterLab = last?.role === 'assistant' && last.content === LAB_REMEMBERED;
   if (FOLLOW_UP.test(question) && !MEDIA.test(question) && !LIVE.test(question)) {
-    if (afterNotes) return 'notes';
+    if (afterNotes && PAST.test(question)) return 'notes';
     if (afterLab) return 'lab';
   }
   if (!asksNotes) {
