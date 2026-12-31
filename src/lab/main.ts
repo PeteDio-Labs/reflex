@@ -39,7 +39,7 @@ import { renderSceneTool } from './tools/renderScene.js';
 import { alertTool, listPostsTool } from './tools/alerts.js';
 import { notifyPedroTool } from './tools/notifyPedro.js';
 import { runHippocampusTidy } from './hippocampusTidy.js';
-import { alertLogAnswers, runHostWatchdog } from './hostWatchdog.js';
+import { alertLogAnswers, runHostWatchdog, watchdogStatePath } from './hostWatchdog.js';
 import { runLogDigest } from './logDigest.js';
 import { askQwenTool } from './tools/askQwen.js';
 import { qwenQueueTool } from './tools/qwenQueue.js';
@@ -47,6 +47,8 @@ import { cortexStatusTool, renderStatusTool, embedTool, transcribeTool } from '.
 import { askClaudeTool, claudeBatchReadTool, claudeBatchSubmitTool, claudeUsageTool } from './tools/askClaude.js';
 import { busInboxTool } from './tools/busInbox.js';
 import { runBellWatch } from './bellWatch.js';
+import { accessSync, constants as fsConstants } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { catchUpTool, journalAppendTool, journalReadTool, noteReadTool, noteWriteTool, notesListTool } from './tools/hippocampus.js';
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
 import { openPrTool } from './tools/openPr.js';
@@ -262,8 +264,14 @@ if (cfg.hippocampusTidy && cfg.drift.notifyUrl && cfg.drift.notifyToken) {
     tidyToken: tidyCfg.tidyToken,
     notifyUrl: cfg.drift.notifyUrl,
     notifyToken: cfg.drift.notifyToken,
-    statePath: process.env.LAB_WATCHDOG_STATE ?? 'host-watchdog-state.json',
+    statePath: watchdogStatePath(process.env),
   };
+  // Say at start-up, not after the first lost save, when the state cannot be written.
+  try {
+    accessSync(dirname(resolve(wdCfg.statePath)), fsConstants.W_OK);
+  } catch (err) {
+    log('host watchdog state path is not writable: it will fail on every run', { level: 'error', state: wdCfg.statePath, error: (err as Error).message });
+  }
   const sentLog: number[] = [];
   const answers = alertLogAnswers(cfg.alertLogPath ?? '');
   const runWatchdog = singleFlight(() => runHostWatchdog(wdCfg, { answers, sentLog, log }));
