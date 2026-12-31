@@ -8,7 +8,7 @@ export const renderCommand = new SlashCommandBuilder()
   .setName('render')
   .setDescription('Give every GPU to the render, and hold Qwen jobs until it ends')
   .addStringOption((option) =>
-    option.setName('mode').setDescription('on or off').setRequired(true).addChoices({ name: 'on', value: 'on' }, { name: 'off', value: 'off' }),
+    option.setName('mode').setDescription('on, off or status').setRequired(true).addChoices({ name: 'on', value: 'on' }, { name: 'off', value: 'off' }, { name: 'status', value: 'status' }),
   )
   .setIntegrationTypes([ApplicationIntegrationType.UserInstall])
   .setContexts([

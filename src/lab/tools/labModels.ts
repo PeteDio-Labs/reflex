@@ -12,6 +12,7 @@
  */
 import { z } from 'zod';
 import type { GatewaySettings } from '../../clients/llmGateway.js';
+import { readRender } from '../../clients/renderMode.js';
 import { fetchWithTimeout, LabToolError, type LabTool } from './types.js';
 
 export const MAX_EMBED_INPUTS = 16;
@@ -67,6 +68,21 @@ export function cortexStatusTool(gw: GatewaySettings, opts: ModelToolOptions = {
       }
       if (!Array.isArray(body.lanes)) throw new LabToolError('the gateway answered with no lanes field');
       return { source: `${body.lanes.length} lanes from llm gateway /v1/cortex`, data: body };
+    },
+  };
+}
+
+export function renderStatusTool(gw: GatewaySettings, opts: ModelToolOptions = {}): LabTool {
+  return {
+    name: 'render_status',
+    description: 'Read how far the GPU render is: the job id, frames done and total, seconds left, the GPUs held for rendering, whether render mode is on and until when, and how many queued Qwen jobs wait. Use it when someone asks about a render.',
+    input: z.object({}).strict(),
+    async run() {
+      try {
+        return { source: 'llm gateway /v1/render', data: await readRender(gw, opts.fetch ?? fetch) };
+      } catch (err) {
+        throw new LabToolError((err as Error).message);
+      }
     },
   };
 }

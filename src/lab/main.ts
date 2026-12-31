@@ -43,7 +43,7 @@ import { alertLogAnswers, runHostWatchdog } from './hostWatchdog.js';
 import { runLogDigest } from './logDigest.js';
 import { askQwenTool } from './tools/askQwen.js';
 import { qwenQueueTool } from './tools/qwenQueue.js';
-import { cortexStatusTool, embedTool, transcribeTool } from './tools/labModels.js';
+import { cortexStatusTool, renderStatusTool, embedTool, transcribeTool } from './tools/labModels.js';
 import { askClaudeTool, claudeBatchReadTool, claudeBatchSubmitTool, claudeUsageTool } from './tools/askClaude.js';
 import { busInboxTool } from './tools/busInbox.js';
 import { runBellWatch } from './bellWatch.js';
@@ -435,6 +435,7 @@ if (cfg.mcp) {
   if (cfg.llmGateway) mcpTools.set('qwen_queue', qwenQueueTool(cfg.llmGateway));
   // PET-1077: the Cortex pool read, and the embedding and Whisper doors. The doors need their own bearer, so they stay out until it is set.
   if (cfg.llmGateway) mcpTools.set('cortex_status', cortexStatusTool(cfg.llmGateway));
+  if (cfg.llmGateway) mcpTools.set('render_status', renderStatusTool(cfg.llmGateway));
   if (cfg.llmDoor) for (const t of [embedTool(cfg.llmDoor), transcribeTool(cfg.llmDoor)]) mcpTools.set(t.name, t);
   // The hosted Claude lanes (CHG-0012), through the same gateway: priced, audited and held to its $50 monthly cap. A gateway with the hosted lanes off answers 4xx and the tool reports it.
   if (cfg.llmGateway) for (const t of [askClaudeTool(cfg.llmGateway), claudeBatchSubmitTool(cfg.llmGateway), claudeBatchReadTool(cfg.llmGateway), claudeUsageTool(cfg.llmGateway)]) mcpTools.set(t.name, t);
