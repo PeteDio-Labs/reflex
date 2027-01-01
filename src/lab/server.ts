@@ -428,7 +428,7 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
             .catch((err: unknown) => log('machine shadow failed', { requestId, error: (err as Error)?.name ?? 'unknown' }));
         }
         const derived = isMedia && route === 'media' && deps.metrics ? deps.metrics.recordAsk(result, [...deps.mediaTools!.keys()]) : undefined;
-        log(isMedia ? 'media ask answered' : 'ask answered', { ms: Date.now() - started, turns: result.turns, tools: result.toolCalls, toolErrors: result.toolErrors, usage: result.usage, incomplete: result.incomplete, ...(derived && { toolsOffered: deps.mediaTools!.size, retries: derived.retries, noTool: derived.noTool }) });
+        log(isMedia ? 'media ask answered' : 'ask answered', { ms: Date.now() - started, turns: result.turns, tools: result.toolCalls, toolErrors: result.toolErrors, usage: result.usage, incomplete: result.incomplete, ...(derived && { toolsOffered: deps.mediaTools!.size, retries: derived.retries, noTool: derived.noTool }), ...('machine' in result && { notes: (result as { machine?: { notes?: string[] } }).machine?.notes }) });
         return json(result);
       } catch (err) {
         const message = err instanceof ModelError ? err.message : `internal error (${(err as Error)?.name ?? 'unknown'})`;

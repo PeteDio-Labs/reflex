@@ -29,6 +29,8 @@ export const MAX_MODEL_CALLS = 5;
 const MAX_TOKENS = 700;
 const MAX_ERROR_CHARS = 300;
 const RESULT_CHARS = 2500;
+/** The most of one read's own words that a code-built answer prints. */
+const TEMPLATE_CHARS = 1500;
 /** Words a report must not contain: tool names are the model's, not the reader's. */
 const ALWAYS_BANNED = ['request_action', 'tool_call'];
 /** "Use choose" and "choose card" are card jargon. The word alone is plain English. */
@@ -96,6 +98,16 @@ const REPORT_SYSTEM = `You write the answer to Pedro's question from the results
 - seerr is a cache: Sonarr and Radarr hold the truth. An empty queue never proves a title is not wanted.
 - A follow-up question gets the shortest direct answer.
 - At most 8 short lines. No preamble.`;
+
+/** A tracerr result's own text, or null for a result that holds only fields. */
+function wordsOf(result: string): string | null {
+  try {
+    const text = (JSON.parse(result) as { data?: { result?: { text?: unknown } } }).data?.result?.text;
+    return typeof text === 'string' && text.trim() ? text.trim() : null;
+  } catch {
+    return null;
+  }
+}
 
 /** The same number written two ways reads the same: list markers go, "1,234" is 1234 and "06" is 6. */
 const plainNumbers = (s: string): string => s.replace(/^\s*\d+[.)]\s+/gm, '').replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/\d+/g, (d) => String(Number(d)));
@@ -222,6 +234,8 @@ async function runMachineInner(
     }
 
     const tried = new Set<string>();
+    // What each read said in words, kept whole enough to print when the model's report is rejected.
+    const readText = new Map<string, string>();
     for (;;) {
       const v = validatePlan({ ...plan, intent: intent as Plan['intent'] }, question, available);
       notes.push(...v.notes);
@@ -244,6 +258,8 @@ async function runMachineInner(
               try { doctorData = (JSON.parse(r.text) as { data?: unknown }).data; } catch { notes.push('no search card: the doctor result did not parse'); }
             }
             const src = /"source":\s*"([^"]{0,200})/.exec(r.text)?.[1];
+            const said = wordsOf(r.text);
+            if (said) readText.set(s.tool, said);
             return { tool: s.tool, ok: true, source: src, data: r.text.slice(0, RESULT_CHARS) };
           }
           if (!closed) toolErrors.push({ name: s.tool, error: r.error.slice(0, MAX_ERROR_CHARS) });
@@ -271,7 +287,11 @@ async function runMachineInner(
     const banned = [...ALWAYS_BANNED, ...tools.keys()];
     const template = (): string =>
       [
-        ...records.filter((r) => r.ok).map((r) => `• ${r.source ?? `${r.tool} read`}`),
+        ...records.filter((r) => r.ok).map((r) => {
+          const said = readText.get(r.tool);
+          if (!said) return `• ${r.source ?? `${r.tool} read`}`;
+          return said.length <= TEMPLATE_CHARS ? said : `${said.slice(0, said.lastIndexOf('\n', TEMPLATE_CHARS) + 1 || TEMPLATE_CHARS).trimEnd()}\n… (more not shown)`;
+        }),
         ...records.filter((r) => !r.ok).map((r) => `• Could not read ${plain(r.tool)}: ${r.failed}.`),
         ...(records.length === 0 ? ['• No read ran, so I have no answer.'] : []),
       ].join('\n');
@@ -289,7 +309,8 @@ async function runMachineInner(
       const invented = unsupportedNumbers(plainNumbers(said), plainNumbers(`${JSON.stringify(history)} ${payload} ${records.map((r) => `${r.source ?? ''} ${r.data ?? ''}`).join(' ')}`));
       answer = !said || names || invented.length ? template() : said;
       if (names) notes.push('report named a tool; used the template');
-      else if (invented.length) notes.push(`report wrote ${invented.length} number(s) the reads do not hold; used the template`);
+      else if (invented.length) notes.push(`report wrote ${invented.length} number(s) the reads do not hold (${invented.slice(0, 5).join(', ')}); used the template`);
+      else if (!said) notes.push('report was empty; used the template');
     }
     // PROPOSE: only for "why is X missing", only when the doctor found the stack healthy and the title missing.
     // The card comes from request_action, so its dry run and library match apply. Nothing runs until a tap.
