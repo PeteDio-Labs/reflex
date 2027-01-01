@@ -99,7 +99,7 @@ export function parseProposals(raw: unknown): Proposal[] {
     if (p.action === 'subtitles' && (p.kind === 'series' || p.kind === 'movie') && Number.isInteger(p.id) && typeof p.title === 'string') {
       out.push({ action: 'subtitles', kind: p.kind, id: p.id as number, title: p.title.slice(0, 120), label, confirm: true });
     } else if (p.action === 'download' && (p.kind === 'series' || p.kind === 'movie') && typeof p.title === 'string' && (p.season === undefined || (Number.isInteger(p.season) && (p.season as number) >= 0 && (p.season as number) <= 100))) {
-      out.push({ action: 'download', kind: p.kind, title: p.title.slice(0, 120), ...(p.season !== undefined ? { season: p.season as number } : {}), ...(typeof p.preview === 'string' ? { preview: p.preview.slice(0, 200) } : {}), label, confirm: true });
+      out.push({ action: 'download', kind: p.kind, title: p.title.slice(0, 120), ...(p.season !== undefined ? { season: p.season as number } : {}), ...(typeof p.preview === 'string' ? { preview: p.preview.slice(0, 400) } : {}), label, confirm: true });
     } else if (p.action === 'replace' && typeof p.title === 'string' && p.title.length >= 1 && p.title.length <= 200 && Number.isInteger(p.fileId) && Number.isInteger(p.grabId) && typeof p.release === 'string' && p.release) {
       // The title is the exact string the dry run resolved: never shortened, only display text is.
       out.push({ action: 'replace', title: p.title, ...(Number.isInteger(p.year) ? { year: p.year as number } : {}), fileId: p.fileId as number, grabId: p.grabId as number, file: typeof p.file === 'string' ? p.file : null, release: p.release, label, confirm: true });

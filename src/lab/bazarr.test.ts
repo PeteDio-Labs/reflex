@@ -287,6 +287,38 @@ describe('the dry run before a download card', () => {
   });
 });
 
+describe('a whole show in one ask', () => {
+  const tracerrSays = (text: string, bodies: unknown[]) => ({
+    baseUrl: 'http://t',
+    token: 'x',
+    fetch: (async (_u: string, init: { body: string }) => {
+      bodies.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ ok: true, result: { tool: 'search_missing', timing: { toolMs: 3 }, text } }), { status: 200 });
+    }) as never,
+  });
+  const turn = (input: Record<string, unknown>) => scripted([
+    { content: [{ type: 'tool_use', id: 't1', name: 'request_action', input }], stop_reason: 'tool_use' },
+    { content: [{ type: 'text', text: 'Sonarr has episodes missing.' }], stop_reason: 'end_turn' },
+  ]);
+  const run = async (text: string, input: Record<string, unknown>, bodies: unknown[] = []) =>
+    ask('get all seasons of Survivor', new Map<string, LabTool>([['request_action', proposeActionTool({ ...CFG, fetch: router() as never }, tracerrSays(text, bodies))]]), turn(input), 'm');
+
+  it('reads season 0 as the whole show and offers one card', async () => {
+    const bodies: unknown[] = [];
+    const res = await run('Dry run: would ask Sonarr to search all missing episodes of "Survivor". Missing: season 1 (2).', { action: 'download', title: 'Survivor', season: 0 }, bodies);
+    expect(bodies).toEqual([{ title: 'Survivor', kind: 'series', dry_run: true }]);
+    expect(res.proposals[0]).toMatchObject({ action: 'download', label: 'Search for missing episodes of Survivor (Sonarr)', preview: expect.stringContaining('season 1 (2)') });
+    expect(res.proposals[0]).not.toHaveProperty('season');
+    expect(res.answer).toBe('Sonarr has episodes missing.');
+  });
+  it('says why when the search is refused, whatever the model wrote', async () => {
+    const why = 'Sonarr has no season 9 of "Survivor" (it has seasons 1 to 5), so nothing was changed.';
+    const res = await run(why, { action: 'download', title: 'Survivor', season: 9 });
+    expect(res.proposals).toEqual([]);
+    expect(res.answer).toBe(`Sonarr has episodes missing.\n\nNothing was started: ${why}`);
+  });
+});
+
 describe('replacing a wrong movie', () => {
   const ASK = 'a'.repeat(40);
   const noTool: LabTool = { name: 'x', description: 'd', input: z.object({}), run: async () => ({ source: 's', data: {} }) };

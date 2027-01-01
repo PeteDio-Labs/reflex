@@ -28,7 +28,7 @@
 import { knownFixesBlock } from './knownFixes.js';
 import { callTool, type LabTool } from './tools/index.js';
 import { toolDefinitions } from './tools/index.js';
-import { PROPOSE_TOOL, type Proposal } from './tools/propose.js';
+import { PROPOSE_TOOL, refusalLine, type Proposal } from './tools/propose.js';
 
 export const MAX_TURNS = 8;
 /** A tool error longer than this is cut before it reaches the journal. */
@@ -146,6 +146,7 @@ export async function ask(
   const toolErrors: NonNullable<AskResult['toolErrors']> = [];
   const usage = { input: 0, output: 0, cacheRead: 0 };
   const proposals: Proposal[] = [];
+  let refused: string | null = null;
 
   const stopped = (turns: number, why: string): AskResult => ({
     answer: `${why} Tools called: ${toolCalls.map((t) => `${t.name}${t.ok ? '' : ' (failed)'}`).join(', ') || 'none'}.`,
@@ -186,7 +187,8 @@ export async function ask(
         return stopped(turn, 'I could not finish: the model ended on an unfinished tool call, so I have no answer to give you.');
       }
       const incomplete = Boolean(note) || !text;
-      return { answer: (text || '(The model returned no text.)') + note, turns: turn, toolCalls, toolErrors, proposals, incomplete, usage };
+      const said = proposals.length === 0 && refused ? `\n\n${refused}` : '';
+      return { answer: (text || '(The model returned no text.)') + note + said, turns: turn, toolCalls, toolErrors, proposals, incomplete, usage };
     }
     if (last) {
       // tool_choice none should prevent this; if the model still asks, it gets no more reads.
@@ -202,6 +204,7 @@ export async function ask(
         : ({ ok: false, error: `no tool named ${use.name}` } as const);
       toolCalls.push({ name: use.name ?? '?', ok: result.ok });
       if (!result.ok) toolErrors.push({ name: use.name ?? '?', error: result.error.slice(0, MAX_ERROR_CHARS) });
+      if (!result.ok && use.name === PROPOSE_TOOL) refused = refusalLine(result.error) ?? refused;
       if (result.ok && use.name === PROPOSE_TOOL) {
         // The proposal is read from the tool's own JSON output, not from anything the model wrote.
         try {
