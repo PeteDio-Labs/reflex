@@ -19,6 +19,20 @@ import { LabToolError, type LabTool } from './types.js';
 /** How tracerr compares titles: no accents, no leading article, & as and, punctuation as a space. */
 const tracerrNorm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/^(the|a|an)\s+/, '').replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
 
+/**
+ * The sentence to add under an answer when a proposal was refused, or null. The model has dropped a refusal
+ * before, so the reply does not depend on it. A badly formed call ("needs a title") is the model's to fix.
+ */
+export function refusalLine(error: string): string | null {
+  if (!/nothing was changed|tracerr /i.test(error)) return null;
+  const reason = error
+    .replace(/^(request_action: )+/, '')
+    .replace(/^nothing was changed\. Tell the user why.*?Reason: /s, '')
+    .replace(/ Tell the user\b.*$/s, '')
+    .replace(/^tracerr would not [a-z ]+the [a-z]+: /, '');
+  return `Nothing was started: ${reason}`;
+}
+
 /** Mirrors UPDATE_TARGETS in src/clients/githubActions.ts. A test keeps the two equal. */
 export const PROPOSE_TARGETS = ['plex', 'sonarr', 'radarr', 'prowlarr', 'bazarr', 'arr', 'plex-and-arr'] as const;
 export const PROPOSE_TOOL = 'request_action';
@@ -57,7 +71,7 @@ export function proposeActionTool(bazarr: BazarrConfig | undefined, tracerr?: Tr
   const input = z.object({
     action: z.enum(['subtitles', 'download', 'replace', 'blocklist', 'grab_release', 'plex_refresh', 'seerr_sync', 'choose', 'update_check', 'update_apply']),
     kind: z.enum(['series', 'movie']).optional().describe('For download or subtitles: series or movie, to tell apart two items with one title'),
-    season: z.number().int().min(0).max(100).optional().describe('For download of a show: the season number. Leave out for a movie or the whole show.'),
+    season: z.number().int().min(0).max(100).optional().describe('For download of a show: the season number. Leave out for a movie, and for the whole show or all its seasons.'),
     question: z.string().min(3).max(200).optional().describe('For choose: the question to put on the card'),
     options: z
       .array(z.object({ label: z.string().min(1).max(40), reply: z.string().min(3).max(200).describe('A full sentence that answers the question on its own, sent back as the user\'s next message') }))
@@ -84,7 +98,10 @@ export function proposeActionTool(bazarr: BazarrConfig | undefined, tracerr?: Tr
       'When the user says update, install or upgrade, call update_apply for the named service, not update_check. ' +
       'Tell the user what you proposed. For subtitles and update_apply, say a Confirm button will follow. For update_check, say the check is starting.',
     input,
-    async run({ action, title, target, season, question, options, kind, year }: z.infer<typeof input>) {
+    async run({ action, title, target, season: asked, question, options, kind, year }: z.infer<typeof input>) {
+      // The model sends season 0 for "all the seasons". Sonarr's season 0 is the specials, which a show may not
+      // have, so 0 means the whole show: one card that covers every season with episodes missing.
+      const season = asked || undefined;
       if (action === 'choose') {
         if (!question || !options) throw new LabToolError('request_action: choose needs a question and two to four options');
         const proposal: Proposal = { action: 'choose', label: question, options, confirm: false };
@@ -191,7 +208,7 @@ export function proposeActionTool(bazarr: BazarrConfig | undefined, tracerr?: Tr
           kind: m.kind,
           title: m.title,
           ...(sn !== undefined ? { season: sn } : {}),
-          ...(preview ? { preview: preview.slice(0, 200) } : {}),
+          ...(preview ? { preview: preview.slice(0, 400) } : {}),
           label: `Search for ${m.kind === 'series' ? (sn !== undefined ? `season ${sn} of ` : 'missing episodes of ') : ''}${m.title} (${m.kind === 'series' ? 'Sonarr' : 'Radarr'})`,
           confirm: true,
         };

@@ -14,7 +14,7 @@
  */
 import { callTool, type LabTool } from '../tools/index.js';
 import type { AskResult, CallModel, HistoryTurn } from '../agent.js';
-import type { Proposal } from '../tools/propose.js';
+import { refusalLine, type Proposal } from '../tools/propose.js';
 import { currentRequestId } from '../../utils/requestId.js';
 import { classifyError, type StepRecord } from './check.js';
 import { READ_INTENTS, isReadIntent } from './intents.js';
@@ -320,6 +320,8 @@ async function runMachineInner(
           toolCalls.push({ name: 'request_action', ok: false });
           if (!r.ok) toolErrors.push({ name: 'request_action', error: r.error.slice(0, MAX_ERROR_CHARS) });
           notes.push('no search card: the library did not give one');
+          const why = r.ok ? null : refusalLine(r.error);
+          if (why) answer = `${answer}\n\n${why}`;
         }
       }
     }
