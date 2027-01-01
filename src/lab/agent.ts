@@ -146,10 +146,12 @@ export async function ask(
   const toolErrors: NonNullable<AskResult['toolErrors']> = [];
   const usage = { input: 0, output: 0, cacheRead: 0 };
   const proposals: Proposal[] = [];
-  let refused: string | null = null;
+  // Refusals by title, so a card for one show does not hide why another got none.
+  const refused = new Map<string, string>();
+  const refusals = (): string => [...new Set(refused.values())].map((r) => `\n\n${r}`).join('');
 
   const stopped = (turns: number, why: string): AskResult => ({
-    answer: `${why} Tools called: ${toolCalls.map((t) => `${t.name}${t.ok ? '' : ' (failed)'}`).join(', ') || 'none'}.`,
+    answer: `${why} Tools called: ${toolCalls.map((t) => `${t.name}${t.ok ? '' : ' (failed)'}`).join(', ') || 'none'}.${refusals()}`,
     turns,
     toolCalls,
     toolErrors,
@@ -187,8 +189,7 @@ export async function ask(
         return stopped(turn, 'I could not finish: the model ended on an unfinished tool call, so I have no answer to give you.');
       }
       const incomplete = Boolean(note) || !text;
-      const said = proposals.length === 0 && refused ? `\n\n${refused}` : '';
-      return { answer: (text || '(The model returned no text.)') + note + said, turns: turn, toolCalls, toolErrors, proposals, incomplete, usage };
+      return { answer: (text || '(The model returned no text.)') + note + refusals(), turns: turn, toolCalls, toolErrors, proposals, incomplete, usage };
     }
     if (last) {
       // tool_choice none should prevent this; if the model still asks, it gets no more reads.
@@ -204,7 +205,12 @@ export async function ask(
         : ({ ok: false, error: `no tool named ${use.name}` } as const);
       toolCalls.push({ name: use.name ?? '?', ok: result.ok });
       if (!result.ok) toolErrors.push({ name: use.name ?? '?', error: result.error.slice(0, MAX_ERROR_CHARS) });
-      if (!result.ok && use.name === PROPOSE_TOOL) refused = refusalLine(result.error) ?? refused;
+      if (use.name === PROPOSE_TOOL) {
+        const title = String((use.input as { title?: unknown } | undefined)?.title ?? '').toLowerCase();
+        const why = result.ok ? null : refusalLine(result.error);
+        if (why) refused.set(title, why);
+        else if (result.ok) refused.delete(title);
+      }
       if (result.ok && use.name === PROPOSE_TOOL) {
         // The proposal is read from the tool's own JSON output, not from anything the model wrote.
         try {

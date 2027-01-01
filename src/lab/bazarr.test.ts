@@ -317,6 +317,16 @@ describe('a whole show in one ask', () => {
     expect(res.proposals).toEqual([]);
     expect(res.answer).toBe(`Sonarr has episodes missing.\n\nNothing was started: ${why}`);
   });
+  it('keeps one title\'s refusal when another title gets a card', async () => {
+    const t = proposeActionTool({ ...CFG, fetch: router() as never }, tracerrSays('Dry run: would ask Sonarr to search all missing episodes of "Survivor".', []));
+    const use = (id: string, input: Record<string, unknown>) => ({ type: 'tool_use', id, name: 'request_action', input });
+    const res = await ask('get Survivor and Nope Nope', new Map<string, LabTool>([['request_action', t]]), scripted([
+      { content: [use('t1', { action: 'download', title: 'Nope Nope' }), use('t2', { action: 'download', title: 'Survivor' })], stop_reason: 'tool_use' },
+      { content: [{ type: 'text', text: 'One card.' }], stop_reason: 'end_turn' },
+    ]), 'm');
+    expect(res.proposals).toHaveLength(1);
+    expect(res.answer).toContain('Nothing was started: "Nope Nope" is not in the library');
+  });
 });
 
 describe('replacing a wrong movie', () => {
