@@ -146,7 +146,7 @@ export async function ask(
   const toolErrors: NonNullable<AskResult['toolErrors']> = [];
   const usage = { input: 0, output: 0, cacheRead: 0 };
   const proposals: Proposal[] = [];
-  // Refusals by title, so a card for one show does not hide why another got none.
+  // Refusals by what was asked, so a card for one show or season does not hide why another got none.
   const refused = new Map<string, string>();
   const refusals = (): string => [...new Set(refused.values())].map((r) => `\n\n${r}`).join('');
 
@@ -206,10 +206,12 @@ export async function ask(
       toolCalls.push({ name: use.name ?? '?', ok: result.ok });
       if (!result.ok) toolErrors.push({ name: use.name ?? '?', error: result.error.slice(0, MAX_ERROR_CHARS) });
       if (use.name === PROPOSE_TOOL) {
-        const title = String((use.input as { title?: unknown } | undefined)?.title ?? '').toLowerCase();
+        const a = (use.input ?? {}) as Record<string, unknown>;
+        // Season 0 and no season are one ask (the whole show), as propose.ts reads them.
+        const asked = JSON.stringify([a.action, String(a.title ?? '').toLowerCase(), a.kind, a.season || null]);
         const why = result.ok ? null : refusalLine(result.error);
-        if (why) refused.set(title, why);
-        else if (result.ok) refused.delete(title);
+        if (why) refused.set(asked, why);
+        else if (result.ok) refused.delete(asked);
       }
       if (result.ok && use.name === PROPOSE_TOOL) {
         // The proposal is read from the tool's own JSON output, not from anything the model wrote.

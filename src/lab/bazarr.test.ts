@@ -327,6 +327,24 @@ describe('a whole show in one ask', () => {
     expect(res.proposals).toHaveLength(1);
     expect(res.answer).toContain('Nothing was started: "Nope Nope" is not in the library');
   });
+  it('keeps one season\'s refusal when another season of the show gets a card', async () => {
+    const why = 'Sonarr has no season 9 of "Survivor" (it has seasons 1 to 5), so nothing was changed.';
+    const t = proposeActionTool({ ...CFG, fetch: router() as never }, {
+      baseUrl: 'http://t',
+      token: 'x',
+      fetch: (async (_u: string, init: { body: string }) => {
+        const text = (JSON.parse(init.body) as { season?: number }).season === 9 ? why : 'Dry run: would ask Sonarr to search season 2 of "Survivor".';
+        return new Response(JSON.stringify({ ok: true, result: { tool: 'search_missing', timing: { toolMs: 3 }, text } }), { status: 200 });
+      }) as never,
+    });
+    const use = (id: string, season: number) => ({ type: 'tool_use', id, name: 'request_action', input: { action: 'download', title: 'Survivor', season } });
+    const res = await ask('get seasons 9 and 2 of Survivor', new Map<string, LabTool>([['request_action', t]]), scripted([
+      { content: [use('t1', 9), use('t2', 2)], stop_reason: 'tool_use' },
+      { content: [{ type: 'text', text: 'One card.' }], stop_reason: 'end_turn' },
+    ]), 'm');
+    expect(res.proposals).toHaveLength(1);
+    expect(res.answer).toContain(why);
+  });
 });
 
 describe('replacing a wrong movie', () => {
