@@ -211,6 +211,13 @@ describe('runMachine', () => {
     }
   });
 
+  it('prints what the read said when the report is rejected, not only its name', async () => {
+    const m = scripted([plan({ intent: 'queue', steps: [{ tool: 'list_queue', args: {} }] }), text('47 downloads are stuck.')]);
+    const said = '1 torrent(s) downloading or in the queue:\n  Show.S01E07 [downloading]';
+    const out = await runMachine('what is downloading', toolMap(ok('list_queue', { ok: true, result: { text: said } })), m.call, 'qwen', ctrl());
+    expect(out.kind === 'done' && out.result.answer).toBe(said);
+  });
+
   it('keeps a report that writes the same numbers another way', async () => {
     const said = '1. Season 02 has 1,234 files.';
     const m = scripted([plan({ intent: 'queue', steps: [{ tool: 'list_queue', args: {} }] }), text(said)]);
